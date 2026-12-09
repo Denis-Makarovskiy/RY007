@@ -64,4 +64,6 @@ bash scripts/check_secrets.sh
 cd server && pip install -r requirements.txt && python -m pytest -q
 ```
 
+Бот родителя (отдельный процесс, нужен `RY007_BOT_TOKEN`, в тестах не запускается): `cd server && python -m ry007.bot`. MCP — часть веб-сервера, путь `/mcp`.
+
 Команды сборки агента и Mini App появятся вместе с кодом.

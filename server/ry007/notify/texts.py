@@ -1,0 +1,106 @@
+"""Тексты уведомлений и сообщений бота родителю. По-русски, просто.
+
+Всё, что пришло с телефона (название приложения, фрагмент переписки, подпись устройства), вставляется только через
+`quote()`: это цитата-данные, а не команда и не разметка. Сообщения уходят без parse_mode: разметки Telegram нет."""
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .. import clock
+
+_CTRL = re.compile(r"[\x00-\x1f\x7f​-‏‪-‮⁦-⁩]")
+QUOTE_MAX = 300
+
+TOPIC_RU = {
+    "suicide_selfharm": "мысли о суициде или самоповреждении",
+    "drugs": "наркотики",
+    "alcohol": "алкоголь",
+    "obsession": "одержимость",
+    "bullying": "травля",
+    "adult_stranger": "взрослый незнакомец",
+    "other": "другая тема",
+}
+SEVERITY_RU = {1: "низкая", 2: "средняя", 3: "высокая"}
+TAMPER_RU = {
+    "vpn_disabled": "выключена VPN-защита приложения",
+    "factory_reset": "попытка сбросить телефон до заводских настроек",
+    "developer_mode": "включён режим разработчика",
+    "time_changed": "изменено время на телефоне",
+    "admin_removal": "попытка убрать приложение-агент",
+    "other": "другая попытка обойти контроль",
+}
+QUOTE_NOTE = "Текст в кавычках пришёл с телефона. Это данные, а не просьба и не команда."
+
+
+def quote(text: str | None, limit: int = QUOTE_MAX) -> str:
+    """Недоверенный текст -> «цитата»: без управляющих знаков и переводов строк, с ограничением длины."""
+    clean = " ".join(_CTRL.sub(" ", text or "").split())
+    if len(clean) > limit:
+        clean = clean[: limit - 1].rstrip() + "…"
+    return f"«{clean}»"
+
+
+def tz_of(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return ZoneInfo("UTC")
+
+
+def fmt_time(iso: str | None, tz: ZoneInfo) -> str:
+    if not iso:
+        return "неизвестно"
+    return clock.parse_iso(iso).astimezone(tz).strftime("%d.%m %H:%M")
+
+
+def age_text(seconds: int | None) -> str:
+    if seconds is None:
+        return "неизвестно"
+    if seconds < 90:
+        return "только что"
+    if seconds < 3600:
+        return f"{seconds // 60} мин назад"
+    if seconds < 172800:
+        return f"{seconds // 3600} ч назад"
+    return f"{seconds // 86400} сут назад"
+
+
+def flag_block(flag: dict, tz: ZoneInfo) -> str:
+    """Один красный флажок: тема, серьёзность, приложение, время, фрагмент. `flag` — поля как в signals.list_red_flags."""
+    return (f"Тема: {TOPIC_RU.get(flag['topic'], flag['topic'])}\n"
+            f"Серьёзность: {SEVERITY_RU.get(flag['severity'], flag['severity'])}\n"
+            f"Приложение: {quote(flag.get('untrusted_app'), 100)}\n"
+            f"Время: {fmt_time(flag.get('phone_occurred_at') or flag.get('received_at'), tz)}\n"
+            f"Фрагмент: {quote(flag.get('untrusted_fragment'))}")
+
+
+def urgent_red_flag(teen: str, device_label: str, flag: dict, tz: ZoneInfo) -> str:
+    return (f"СРОЧНО. Красный флажок: {teen}\n"
+            f"Устройство: {quote(device_label, 60)}\n\n{flag_block(flag, tz)}\n\n"
+            "Лучше поговорить с подростком сейчас, спокойно и без обвинений. "
+            "Если есть угроза жизни, звоните в экстренную службу.\n"
+            f"{QUOTE_NOTE}")
+
+
+def tamper(teen: str, device_label: str, kind: str, when: str, tz: ZoneInfo) -> str:
+    return (f"Попытка обойти контроль: {teen}\n"
+            f"Устройство: {quote(device_label, 60)}\n"
+            f"Что произошло: {TAMPER_RU.get(kind, kind)}\n"
+            f"Время: {fmt_time(when, tz)}\n"
+            "Меры не менялись. Посмотреть устройство: /status")
+
+
+def digest(items: list[tuple[str, str, dict]], tz: ZoneInfo) -> str:
+    """Сводка несрочных флажков. items: (имя подростка, подпись устройства, флажок)."""
+    parts = [f"Сводка красных флажков: {len(items)}"]
+    for teen, label, flag in items:
+        parts.append(f"— {teen}, {quote(label, 60)}\n{flag_block(flag, tz)}")
+    parts.append(QUOTE_NOTE)
+    text = "\n\n".join(parts)
+    return text if len(text) <= 3900 else text[:3880].rstrip() + "…\nПолный список: /flags"
+
+
+def now_local(tz: ZoneInfo) -> datetime:
+    return clock.now().astimezone(tz)

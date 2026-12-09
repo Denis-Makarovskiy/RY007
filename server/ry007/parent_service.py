@@ -1,0 +1,131 @@
+"""Сервисный слой родителя: одна реализация операций для HTTP (Mini App), бота и MCP (и будущего ИИ).
+
+Каналы (`Actor.channel`: http | bot | mcp) отличаются только пометкой в аудите; права и проверки одни и те же.
+Функции без `ctx` работают в уже открытой транзакции (`con`); изменяющие вызывающий оборачивает идемпотентностью
+(`api_common.run_idempotent` для HTTP, `call` для бота и MCP)."""
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Callable
+
+from . import audit, clock, devices, families, measures, signals
+from . import api_common, idempotency
+from .config import Settings
+from .ctx import Ctx
+from .errors import ApiError
+
+
+@dataclass(frozen=True)
+class Actor:
+    family_id: str
+    parent_id: str
+    channel: str   # http | bot | mcp
+
+    def scope(self) -> str:
+        return f"parent:{self.parent_id}"
+
+
+def call(ctx: Ctx, actor: Actor, *, endpoint: str, key: str, body: Any, handler: Callable[..., tuple[int, Any]],
+         rid: str, redact: Callable | None = None, reissue: Callable | None = None) -> idempotency.IdempotentResult:
+    """Идемпотентное изменение не из HTTP (бот, MCP). Область ключа та же, что у HTTP: `parent:<id>`."""
+    return api_common.call_idempotent(ctx, scope=actor.scope(), key=key, body=body, endpoint=endpoint, handler=handler,
+                                      rid=rid, redact=redact, reissue=reissue)
+
+
+# --- чтение -----------------------------------------------------------------------------------------------------------
+def overview(con: sqlite3.Connection, actor: Actor) -> dict:
+    return families.overview(con, actor.family_id, actor.parent_id)
+
+
+def list_devices(con: sqlite3.Connection, actor: Actor) -> list[dict]:
+    return devices.list_devices(con, actor.family_id)
+
+
+def device_state(con: sqlite3.Connection, actor: Actor, device_id: str, settings: Settings) -> dict:
+    state = signals.device_state(con, actor.family_id, device_id, settings.unknown_after_seconds)
+    if state is None:
+        raise ApiError(404, "not_found", "Устройство не найдено.")
+    return state
+
+
+def list_measures(con: sqlite3.Connection, actor: Actor, device_id: str | None = None) -> list[dict]:
+    return measures.list_active(con, actor.family_id, device_id)
+
+
+def list_signals(con: sqlite3.Connection, actor: Actor, **kw: Any) -> list[dict]:
+    return signals.list_signals(con, actor.family_id, **kw)
+
+
+def list_red_flags(con: sqlite3.Connection, actor: Actor, **kw: Any) -> list[dict]:
+    return signals.list_red_flags(con, actor.family_id, **kw)
+
+
+# --- изменения (внутри транзакции) ------------------------------------------------------------------------------------
+def set_show_reasons(con: sqlite3.Connection, actor: Actor, *, value: bool, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return families.set_show_reasons(con, family_id=actor.family_id, parent_id=actor.parent_id, value=value,
+                                         request_id=request_id)
+
+
+def issue_enroll_code(con: sqlite3.Connection, actor: Actor, *, teen_id: str, ttl_seconds: int,
+                      request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return devices.issue_code(con, family_id=actor.family_id, teen_id=teen_id, parent_id=actor.parent_id,
+                                  ttl_seconds=ttl_seconds, request_id=request_id)
+
+
+def redact_enroll_code(resp: dict) -> dict:
+    """Код (секрет) в журнал ключей не пишем."""
+    return {"code_id": resp["code_id"], "expires_at": resp["expires_at"]}
+
+
+def reissue_enroll_code(con: sqlite3.Connection, actor: Actor, stored: dict, *, ttl_seconds: int,
+                        request_id: str | None) -> tuple[int, dict]:
+    """Повтор запроса гасит прежний код и выдаёт новый."""
+    with audit.channel(actor.channel):
+        return devices.reissue_code(con, stored, parent_id=actor.parent_id, family_id=actor.family_id,
+                                    ttl_seconds=ttl_seconds, request_id=request_id)
+
+
+def revoke_device(con: sqlite3.Connection, actor: Actor, *, device_id: str, reason: str, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return devices.revoke(con, family_id=actor.family_id, device_id=device_id, parent_id=actor.parent_id,
+                              reason=reason, request_id=request_id)
+
+
+def create_measure(con: sqlite3.Connection, actor: Actor, settings: Settings, *, device_id: str, target_kind: str,
+                   target: str, kind: str, params: dict, reason: str, expires_at: datetime,
+                   principle_ref: str | None = None, request_id: str | None = None,
+                   reject_duplicate: bool = False) -> dict:
+    """`reject_duplicate`: такая же действующая мера на том же устройстве — 409 (страховка от двойного вызова)."""
+    with audit.channel(actor.channel):
+        created = measures.create(
+            con, family_id=actor.family_id, device_id=device_id, target_kind=target_kind, target=target, kind=kind,
+            params=params, reason=reason, expires_at=expires_at, created_by="parent", created_by_id=actor.parent_id,
+            max_days=settings.measure_max_days, principle_ref=principle_ref, request_id=request_id)
+    if reject_duplicate:
+        same = [m for m in measures.list_active(con, actor.family_id, device_id)
+                if m["id"] != created["id"] and m["kind"] == created["kind"] and m["target"] == created["target"]
+                and m["params"] == created["params"]]
+        if same:
+            raise ApiError(409, "conflict", "Такая мера на этом устройстве уже действует.")
+    return created
+
+
+def revoke_measure(con: sqlite3.Connection, actor: Actor, *, measure_id: str, reason: str, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return measures.revoke(con, family_id=actor.family_id, measure_id=measure_id, actor_type="parent",
+                               actor_id=actor.parent_id, reason=reason, request_id=request_id)
+
+
+def derived_key(*parts: Any) -> str:
+    """UUID, одинаковый для одинаковых частей: ключ идемпотентности для входов без заголовка (бот, MCP)."""
+    digest = hashlib.sha256(idempotency.canonical_json(list(parts)).encode("utf-8")).digest()
+    import uuid
+    return str(uuid.UUID(bytes=digest[:16], version=5))
+
+
+__all__ = ["Actor", "call", "derived_key"]

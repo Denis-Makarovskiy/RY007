@@ -1,0 +1,72 @@
+"""Транспорт бота: long polling через python-telegram-bot. Тонкая обёртка над `BotHandler` и `outbox.flush`;
+в тестах не запускается (там нужна сеть). Запуск: `python -m ry007.bot` (отдельный процесс, общая база с веб-сервером)."""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from .. import migrations
+from ..config import Settings
+from ..ctx import Ctx
+from ..db import Database
+from ..notify import outbox
+from .handler import BotHandler, Reply
+
+log = logging.getLogger("ry007.bot")
+FLUSH_INTERVAL_SECONDS = 10
+
+
+class TelegramSender:
+    """Реализация `outbox.Sender` поверх Bot API. Без parse_mode: текст уходит как есть, разметки нет."""
+
+    def __init__(self, bot) -> None:  # noqa: ANN001 — telegram.Bot
+        self.bot = bot
+
+    async def send(self, chat_id: int, text: str, *, button: tuple[str, str] | None = None) -> None:
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, WebAppInfo
+        markup = None
+        if button:
+            markup = InlineKeyboardMarkup([[InlineKeyboardButton(button[0], web_app=WebAppInfo(url=button[1]))]])
+        await self.bot.send_message(chat_id=chat_id, text=text, reply_markup=markup,
+                                    link_preview_options=LinkPreviewOptions(is_disabled=True))
+
+
+async def _flush_loop(ctx: Ctx, sender: TelegramSender) -> None:
+    while True:
+        try:
+            await outbox.flush(ctx.db, sender, digest_window_seconds=ctx.settings.digest_window_seconds)
+        except Exception:  # noqa: BLE001 — цикл не должен умирать из-за одного сбоя
+            log.exception("outbox flush failed")
+        await asyncio.sleep(FLUSH_INTERVAL_SECONDS)
+
+
+def build_application(settings: Settings):  # noqa: ANN201
+    from telegram.ext import Application, MessageHandler, filters
+
+    if not settings.telegram_bot_token:
+        raise RuntimeError("не задан RY007_BOT_TOKEN")
+    db = Database(settings.db_path)
+    with db.read() as con:
+        migrations.run(con)
+    ctx = Ctx(settings=settings, db=db, signer=None)
+    handler = BotHandler(ctx)
+
+    async def on_message(update, context) -> None:  # noqa: ANN001
+        replies: list[Reply] = handler.handle_update(update.to_dict())
+        sender = TelegramSender(context.bot)
+        for r in replies:
+            await sender.send(r.chat_id, r.text, button=r.button)
+
+    async def post_init(app) -> None:  # noqa: ANN001
+        app.bot_data["flush_task"] = asyncio.create_task(_flush_loop(ctx, TelegramSender(app.bot)))
+
+    app = Application.builder().token(settings.telegram_bot_token).post_init(post_init).build()
+    app.add_handler(MessageHandler(filters.TEXT & filters.ChatType.PRIVATE, on_message))
+    return app
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    # httpx пишет адреса запросов (в них токен бота) на уровне INFO: приглушаем
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    build_application(Settings.from_env()).run_polling(allowed_updates=["message"])

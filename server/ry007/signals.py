@@ -7,7 +7,8 @@ import sqlite3
 import uuid
 
 from . import clock, health
-from .schemas import RedFlagEvent, SignalEvent
+from .notify import outbox
+from .schemas import RedFlagEvent, SignalEvent, TamperEvent
 
 LIST_LIMIT_MAX = 200
 
@@ -24,12 +25,18 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
             "INSERT INTO signal(id, family_id, device_id, type, phone_occurred_at, received_at, payload_json) VALUES(?,?,?,?,?,?,?)",
             (sid, family_id, device_id, ev.type, phone_time, received, json.dumps(payload, ensure_ascii=False, sort_keys=True)))
         if isinstance(ev, RedFlagEvent):
+            flag_id = str(uuid.uuid4())
             con.execute(
                 "INSERT INTO red_flag(id, signal_id, family_id, device_id, topic, severity, untrusted_app, "
                 "phone_occurred_at, received_at, untrusted_fragment) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (str(uuid.uuid4()), sid, family_id, device_id, ev.topic, ev.severity, ev.untrusted_app, phone_time,
+                (flag_id, sid, family_id, device_id, ev.topic, ev.severity, ev.untrusted_app, phone_time,
                  received, fragment))
             flags += 1
+            # в очередь уведомлений, в той же транзакции; от Telegram приём не зависит
+            outbox.enqueue_red_flag(con, family_id=family_id, device_id=device_id, red_flag_id=flag_id, topic=ev.topic)
+        elif isinstance(ev, TamperEvent):
+            outbox.enqueue_tamper(con, family_id=family_id, device_id=device_id, signal_id=sid, kind=ev.kind,
+                                  occurred_at=phone_time)
     health.record(con, "signals", "success", family_id=family_id, device_id=device_id, count=len(events))
     return {"accepted": len(events), "red_flags": flags, "server_time": received}
 

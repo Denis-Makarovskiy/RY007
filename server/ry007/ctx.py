@@ -43,9 +43,11 @@ class Ctx:
     db: Database
     signer: Signer | None
     enroll_limiter: RateLimiter = field(init=False)
+    mcp_limiter: RateLimiter = field(init=False)
 
     def __post_init__(self) -> None:
         self.enroll_limiter = RateLimiter(self.settings.enroll_attempts_per_minute)
+        self.mcp_limiter = RateLimiter(self.settings.mcp_failed_auth_per_minute)   # считает только неверные токены
 
 
 def get_ctx(request: Request) -> Ctx:

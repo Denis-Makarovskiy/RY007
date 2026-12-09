@@ -30,13 +30,26 @@ class Settings:
     unknown_after_seconds: int = 1800
     max_body_bytes: int = 1_000_000
     enroll_attempts_per_minute: int = 10
+    # Ссылка на Mini App для кнопки бота. Нет — кнопки нет.
+    miniapp_url: str = ""
+    # RY007-ASSUMPTION: часовой пояс новой семьи по умолчанию UTC (бот его не спрашивает; родитель сменит в Mini App).
+    default_timezone: str = "UTC"
+    # Если список не пуст, /start доступен только этим Telegram ID (закрытый пилот). Пусто — открыто всем.
+    bot_allowed_telegram_ids: tuple[int, ...] = ()
+    # RY007-ASSUMPTION: несрочные красные флажки копим 30 минут и отдаём одной сводкой.
+    digest_window_seconds: int = 1800
+    # RY007-ASSUMPTION: не больше 5 действующих MCP-токенов на родителя.
+    mcp_max_tokens_per_parent: int = 5
+    # Допустимые значения Host для /mcp (через запятую). Пусто — проверка Host выключена: защищает Bearer-токен.
+    mcp_allowed_hosts: tuple[str, ...] = ()
+    mcp_failed_auth_per_minute: int = 30
 
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
             env=os.getenv("RY007_ENV", "dev"),
             db_path=Path(os.getenv("RY007_DB_PATH", "data/ry007.sqlite3")),
-            telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
+            telegram_bot_token=(os.getenv("RY007_BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN", "")).strip(),
             signing_key_file=os.getenv("RY007_SIGNING_KEY_FILE", "").strip(),
             signing_key_pem=os.getenv("RY007_SIGNING_KEY_PEM", ""),
             signing_key_id=os.getenv("RY007_SIGNING_KEY_ID", "").strip(),
@@ -45,4 +58,10 @@ class Settings:
             enroll_code_ttl_seconds=_int("RY007_ENROLL_CODE_TTL_SECONDS", 900),
             init_data_max_age_seconds=_int("RY007_INIT_DATA_MAX_AGE_SECONDS", 86400),
             unknown_after_seconds=_int("RY007_UNKNOWN_AFTER_SECONDS", 1800),
+            miniapp_url=os.getenv("RY007_MINIAPP_URL", "").strip(),
+            default_timezone=os.getenv("RY007_DEFAULT_TIMEZONE", "UTC").strip() or "UTC",
+            bot_allowed_telegram_ids=tuple(int(x) for x in os.getenv("RY007_BOT_ALLOWED_TELEGRAM_IDS", "").replace(" ", "").split(",") if x),
+            digest_window_seconds=_int("RY007_DIGEST_WINDOW_SECONDS", 1800),
+            mcp_max_tokens_per_parent=_int("RY007_MCP_MAX_TOKENS_PER_PARENT", 5),
+            mcp_allowed_hosts=tuple(x for x in os.getenv("RY007_MCP_ALLOWED_HOSTS", "").replace(" ", "").split(",") if x),
         )

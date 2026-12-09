@@ -10,7 +10,7 @@ from .errors import ApiError
 
 
 def create_family(con: sqlite3.Connection, *, name: str, timezone: str, parent_telegram_user_id: int,
-                  parent_display_name: str, teen_display_name: str, actor_type: str = "dev",
+                  parent_display_name: str, teen_display_name: str | None, actor_type: str = "dev",
                   request_id: str | None = None) -> dict:
     try:
         ZoneInfo(timezone)
@@ -20,11 +20,15 @@ def create_family(con: sqlite3.Connection, *, name: str, timezone: str, parent_t
         raise ApiError(409, "conflict", "Этот Telegram-аккаунт уже привязан к семье.")
     now = clock.iso(clock.now())
     family_id, parent_id, teen_id = (str(uuid.uuid4()) for _ in range(3))
+    # teen_display_name=None: подростка добавят позже (бот спрашивает имя при /add_phone)
     con.execute("INSERT INTO family(id, name, timezone, created_at) VALUES(?,?,?,?)", (family_id, name, timezone, now))
     con.execute("INSERT INTO parent(id, family_id, telegram_user_id, display_name, created_at) VALUES(?,?,?,?,?)",
                 (parent_id, family_id, parent_telegram_user_id, parent_display_name, now))
-    con.execute("INSERT INTO teen(id, family_id, display_name, created_at) VALUES(?,?,?,?)",
-                (teen_id, family_id, teen_display_name, now))
+    if teen_display_name is not None:
+        con.execute("INSERT INTO teen(id, family_id, display_name, created_at) VALUES(?,?,?,?)",
+                    (teen_id, family_id, teen_display_name, now))
+    else:
+        teen_id = None
     audit.write(con, family_id=family_id, actor_type=actor_type, actor_id=None, action="family.create",
                 object_type="family", object_id=family_id, request_id=request_id,
                 details={"parent_id": parent_id, "teen_id": teen_id})
@@ -49,3 +53,25 @@ def overview(con: sqlite3.Connection, family_id: str, parent_id: str) -> dict:
                    "show_reasons_to_teen": bool(fam["show_reasons_to_teen"])},
         "teens": [{"id": t["id"], "display_name": t["display_name"]} for t in teens],
     }
+
+
+def find_teen_by_name(con: sqlite3.Connection, family_id: str, name: str) -> dict | None:
+    """Подросток семьи по имени (без учёта регистра). Имена задаёт родитель; в сравнении они — обычные данные."""
+    wanted = name.strip().casefold()
+    for r in con.execute("SELECT id, display_name FROM teen WHERE family_id=? ORDER BY created_at, id", (family_id,)):
+        if r["display_name"].strip().casefold() == wanted:
+            return {"id": r["id"], "display_name": r["display_name"]}
+    return None
+
+
+def add_teen(con: sqlite3.Connection, *, family_id: str, parent_id: str, display_name: str,
+             request_id: str | None = None) -> dict:
+    name = display_name.strip()
+    if not name or len(name) > 100:
+        raise ApiError(422, "validation_error", "Имя подростка: от 1 до 100 знаков.")
+    teen_id = str(uuid.uuid4())
+    con.execute("INSERT INTO teen(id, family_id, display_name, created_at) VALUES(?,?,?,?)",
+                (teen_id, family_id, name, clock.iso(clock.now())))
+    audit.write(con, family_id=family_id, actor_type="parent", actor_id=parent_id, action="teen.add",
+                object_type="teen", object_id=teen_id, request_id=request_id, details={})
+    return {"id": teen_id, "display_name": name}
