@@ -62,5 +62,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: gradle/actions/wrapper-validation@v4
       - uses: android-actions/setup-android@v3
+        with:
+          # пакет "tools" больше не существует, установка по умолчанию падает
+          packages: platform-tools
       - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
