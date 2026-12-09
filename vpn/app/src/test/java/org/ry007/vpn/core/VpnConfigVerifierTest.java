@@ -116,11 +116,11 @@ public class VpnConfigVerifierTest {
         }
     }
 
-    private static String canon(JSONObject o) {
+    private static String canon(JSONObject o) throws Exception {
         return sortedString(o);
     }
 
-    private static String sortedString(Object o) {
+    private static String sortedString(Object o) throws Exception {
         if (o instanceof JSONObject) {
             JSONObject j = (JSONObject) o;
             java.util.TreeSet<String> keys = new java.util.TreeSet<>();
