@@ -231,6 +231,22 @@ def test_agent_signal_types_and_health(env, device):
     assert {"appeal", "agent_event"} <= types
 
 
+def test_vpn_agent_events_health(env, device):
+    events = [
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_applied", "reason": "dns"},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_dns_blocked", "count": 12},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_window_switches", "count": 40},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_apply_failed", "reason": "consent_missing"},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_dns_failed", "reason": "upstream", "count": 5},
+        {"type": "agent_event", "occurred_at": T0, "name": "measure_deferred", "reason": "slowdown_waits_for_site_block"},
+    ]
+    assert _post(env, device, events).status_code == 202
+    with env.ctx.db.read() as con:
+        s = health.summary(con)["features"]["agent"]
+        assert s["failure_reasons"] == {"vpn_apply_failed:consent_missing": 1, "vpn_dns_failed:upstream": 5}
+        assert s["success_reasons"] == {"vpn_applied": 1, "vpn_dns_blocked": 12, "vpn_window_switches": 40, "measure_deferred": 1}
+
+
 def test_agent_event_bad_values_rejected(env, device):
     assert _post(env, device, [{"type": "agent_event", "occurred_at": T0, "name": "wipe_phone"}]).status_code == 422
     assert _post(env, device, [{"type": "agent_event", "occurred_at": T0, "name": "policy_applied", "reason": "Bad Reason!"}]).status_code == 422

@@ -19,6 +19,7 @@ import org.ry007.agent.core.Measure;
 import org.ry007.agent.dpc.AgentAdminReceiver;
 import org.ry007.agent.sched.ExpiryReceiver;
 import org.ry007.agent.ui.BlockedDeviceActivity;
+import org.ry007.agent.vpn.VpnController;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,8 +29,9 @@ import java.util.Set;
 
 /**
  * Выполняет план мер на телефоне без сети: block_app (setPackagesSuspended), block_device (lock task + экран блокировки).
- * Предупреждения и паузы показывает {@code watch.WatchService} по плану. block_site и app_slowdown здесь только учитываются
- * («нужен VPN-модуль, шаг 1б-2») и не применяются. Всё идемпотентно: повторный вызов с тем же планом ничего не меняет.
+ * Предупреждения и паузы показывает {@code watch.WatchService} по плану. block_site и app_slowdown выполняет
+ * {@code vpn.VpnController} (локальный VPN, ADR-006); {@code Report.deferred} — сколько из них принято, но не применяется.
+ * Всё идемпотентно: повторный вызов с тем же планом ничего не меняет.
  */
 public final class Enforcer {
     public static final class Report {
@@ -66,7 +68,6 @@ public final class Enforcer {
     private Report reconcileLocked(EnforcementPlan plan) {
         Context c = agent.context;
         Report rep = new Report();
-        rep.deferred = plan.deferred.size();
         DevicePolicyManager dpm = (DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE);
         ComponentName admin = new ComponentName(c, AgentAdminReceiver.class);
         scheduleExpiry(plan);
@@ -104,6 +105,13 @@ public final class Enforcer {
         writeSet(K_SUSPENDED, ours);
         // 3. блокировка телефона
         reconcileLock(c, dpm, admin, plan, rep);
+        // 4. локальный VPN: блок сайтов и окна связи (сбой VPN не должен ронять остальные меры)
+        try {
+            rep.deferred = VpnController.reconcile(agent, dpm, admin, plan);
+        } catch (RuntimeException e) {
+            AgentLog.e("vpn reconcile", e);
+            agent.eventThrottled("enforcement_degraded", "vpn_reconcile_exception", 3_600_000);
+        }
         return rep;
     }
 

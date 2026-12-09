@@ -89,7 +89,6 @@ public final class PolicySync {
             Enforcer.Report rep = enforcer.reconcile(plan);
             if (rep.notOwner) agent.eventThrottled("enforcement_degraded", "not_device_owner", 3_600_000);
             if (!rep.failedPackages.isEmpty()) agent.eventThrottled("enforcement_degraded", "package_suspend_refused", 3_600_000);
-            if (rep.deferred > 0) agent.eventThrottled("measure_deferred", "needs_vpn_module", 6 * 3_600_000L);
             agent.policies.promote(envelopeJson, env);
             agent.state.put("applied_version", env.version);
             boolean leftSafe = g.applySucceeded(env.version);

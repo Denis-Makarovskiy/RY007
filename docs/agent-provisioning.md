@@ -9,7 +9,7 @@
 
 1. Подписанный APK агента (`org.ry007.agent`), выложенный по https-адресу, который телефон откроет при настройке (после первого экрана настройки у телефона уже есть Wi-Fi: его можно передать в QR).
 2. Адрес сервера RY007 (https).
-3. Отпечаток публичного ключа подписи политик (рекомендуется: закрепляет ключ сервера ещё до привязки). Получить:
+3. Отпечаток публичного ключа подписи политик (**обязателен для боевой сборки**: закрепляет ключ сервера ещё до привязки, иначе подмена адреса сервера в QR обошла бы подпись; ADR-006). Получить:
 
 ```
 curl -s https://HOST/v1/public-key | python3 -c "import sys,json,base64,hashlib; k=json.load(sys.stdin)['public_key']; print(hashlib.sha256(base64.urlsafe_b64decode(k+'='*(-len(k)%4))).hexdigest())"
@@ -22,6 +22,9 @@ python agent/tools/make_provisioning_json.py \
   --apk-url https://HOST/ry007-agent.apk --apk-file ./app-release.apk \
   --server-url https://HOST --key-sha256 <64 hex> [--wifi-ssid ИМЯ --wifi-password ПАРОЛЬ] > qr.json
 ```
+
+Без `--key-sha256` скрипт откажется собирать боевой QR. Для **отладочной** сборки агента отпечаток можно пропустить явным флагом
+`--debug-build-no-key`; боевая сборка такой QR отвергнет при привязке (`pin_required`: «В QR нет отпечатка ключа сервера»).
 
 Шаблон результата (значения в угловых скобках подставляются скриптом):
 
@@ -39,7 +42,7 @@ python agent/tools/make_provisioning_json.py \
 }
 ```
 
-Необязательные ключи extras: `org.ry007.agent.LOCATION_INTERVAL_MINUTES` (период геолокации; нет ключа — выключено),
+Ключ `org.ry007.agent.PUBLIC_KEY_SHA256` обязателен в боевом QR; необязательные ключи extras: `org.ry007.agent.LOCATION_INTERVAL_MINUTES` (период геолокации; нет ключа — выключено),
 `org.ry007.agent.DEV_ALLOW_DEBUGGING=1` (**только для разработки**: оставляет отладку по USB; боевой QR его не содержит).
 
 Контрольная сумма считается от того APK, который лежит по ссылке. Изменили APK — пересоберите QR.

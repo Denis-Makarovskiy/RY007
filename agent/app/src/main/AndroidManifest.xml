@@ -110,6 +110,16 @@
             android:exported="false"
             android:foregroundServiceType="systemExempted" />
 
+        <!-- Локальный VPN (ADR-006): блок сайтов по DNS и окна связи. Always-on включает владелец устройства. -->
+        <service
+            android:name=".vpn.RyVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".sched.BootReceiver"
             android:exported="true">

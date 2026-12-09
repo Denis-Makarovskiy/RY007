@@ -131,7 +131,8 @@ class AppealEvent(_Event):
 
 AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed", "policy_fetch_failed",
                      "safe_mode_entered", "safe_mode_exited", "signals_sent", "signals_send_failed",
-                     "enforcement_degraded", "measure_deferred", "setup_incomplete")
+                     "enforcement_degraded", "measure_deferred", "setup_incomplete",
+                     "vpn_applied", "vpn_apply_failed", "vpn_dns_blocked", "vpn_dns_failed", "vpn_window_switches")
 
 
 class AgentEvent(_Event):
@@ -139,7 +140,8 @@ class AgentEvent(_Event):
     type: Literal["agent_event"]
     name: Literal["policy_applied", "policy_rejected", "policy_apply_failed", "policy_fetch_failed",
                   "safe_mode_entered", "safe_mode_exited", "signals_sent", "signals_send_failed",
-                  "enforcement_degraded", "measure_deferred", "setup_incomplete"]
+                  "enforcement_degraded", "measure_deferred", "setup_incomplete",
+                  "vpn_applied", "vpn_apply_failed", "vpn_dns_blocked", "vpn_dns_failed", "vpn_window_switches"]
     reason: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
     count: int = Field(default=1, ge=1, le=100000)
 

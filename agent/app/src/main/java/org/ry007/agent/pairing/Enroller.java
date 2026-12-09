@@ -7,6 +7,7 @@ import org.json.JSONObject;
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.Base64Url;
+import org.ry007.agent.core.KeyPin;
 import org.ry007.agent.core.ServerUrl;
 import org.ry007.agent.net.ApiClient;
 
@@ -49,7 +50,12 @@ public final class Enroller {
             return new Result(false, "bad_key");
         }
         String pin = agent.state.get("key_pin_sha256");
-        if (pin != null && !pin.equals(sha256Hex(Base64Url.decode(publicKey)))) return new Result(false, "pin_mismatch");
+        // В боевой сборке отпечаток из QR обязателен (ADR-006): без него ключ сервера принимался бы на доверии.
+        switch (KeyPin.check(agent.isDebuggableBuild(), pin, sha256Hex(Base64Url.decode(publicKey)))) {
+            case PIN_REQUIRED: return new Result(false, "pin_required");
+            case PIN_MISMATCH: return new Result(false, "pin_mismatch");
+            default: break;
+        }
 
         String idem = agent.state.get("enroll_idem");
         if (idem == null) {

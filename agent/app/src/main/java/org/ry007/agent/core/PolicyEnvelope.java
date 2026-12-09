@@ -54,8 +54,32 @@ public final class PolicyEnvelope {
             int wait = 0;
             JSONObject params = m.optJSONObject("params");
             if (Measure.PAUSE.equals(kind)) wait = clamp(params == null ? 10 : params.optInt("wait_seconds", 10), 1, 120);
+            String slowMode = null;
+            int windowSeconds = 0, periodMinutes = 0, kbps = 0, delayMs = 0;
+            if (Measure.SLOWDOWN.equals(kind)) {
+                // числа из подписанной политики всё равно проверяем: непонятная мера пропускается, а не «угадывается»
+                slowMode = params == null ? null : params.optString("mode", "");
+                if (Measure.MODE_WINDOWS.equals(slowMode)) {
+                    windowSeconds = params.optInt("window_seconds", 0);
+                    periodMinutes = params.optInt("period_minutes", 0);
+                    if (windowSeconds < 1 || periodMinutes < 1 || periodMinutes > 60 || windowSeconds >= periodMinutes * 60) slowMode = null;
+                } else if (Measure.MODE_BANDWIDTH.equals(slowMode)) {
+                    kbps = params.optInt("kbps", 0);
+                    if (kbps < 1) slowMode = null;
+                } else if (Measure.MODE_LATENCY.equals(slowMode)) {
+                    delayMs = params.optInt("delay_ms", 0);
+                    if (delayMs < 1) slowMode = null;
+                } else {
+                    slowMode = null;
+                }
+                if (slowMode == null) {
+                    skipped++;
+                    continue;
+                }
+            }
             String reason = show && m.has("reason") && !m.isNull("reason") ? m.getString("reason") : null;
-            list.add(new Measure(m.getString("id"), kind, targetKind, target, wait, reason, m.optString("created_by", ""), exp));
+            list.add(new Measure(m.getString("id"), kind, targetKind, target, wait, reason, m.optString("created_by", ""), exp,
+                    slowMode, windowSeconds, periodMinutes, kbps, delayMs));
         }
         return new PolicyEnvelope(o.getString("device_id"), o.getString("version"), server, show, list, skipped);
     }
@@ -67,7 +91,7 @@ public final class PolicyEnvelope {
 
     static boolean validTarget(String kind, String targetKind, String target) {
         if (Measure.BLOCK_DEVICE.equals(kind)) return "device".equals(targetKind) && target.isEmpty();
-        if (Measure.BLOCK_SITE.equals(kind)) return "site".equals(targetKind) && !target.isEmpty();
+        if (Measure.BLOCK_SITE.equals(kind)) return "site".equals(targetKind) && DomainBlocklist.normalize(target) != null;
         return "app".equals(targetKind) && target.length() <= 255 && PACKAGE.matcher(target).matches();
     }
 

@@ -1,8 +1,6 @@
 package org.ry007.agent.core;
 
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -30,30 +28,33 @@ public final class EnforcementPlan {
     public final Set<String> refusedProtected;
     public final Measure blockDevice;
     public final Map<String, Gate> gates;
-    /** block_site и app_slowdown: приняты, но применять нечем до VPN-модуля (шаг 1б-2). */
-    public final List<Measure> deferred;
+    /** block_site: домен (нормализованный) -> мера; применяет VPN-модуль ({@link VpnPlan}). */
+    public final Map<String, Measure> sites;
+    /** app_slowdown: пакет -> действующая мера (при нескольких — строже: окна, затем позже истекающая). */
+    public final Map<String, Measure> slowdowns;
     /** Ближайшее истечение среди действующих мер, серверное мс; -1 если мер нет. */
     public final long nextExpiryMs;
     public final int skipped;
 
     EnforcementPlan(Map<String, Measure> suspend, Set<String> refused, Measure blockDevice, Map<String, Gate> gates,
-                    List<Measure> deferred, long nextExpiryMs, int skipped) {
+                    Map<String, Measure> sites, Map<String, Measure> slowdowns, long nextExpiryMs, int skipped) {
         this.suspend = Collections.unmodifiableMap(suspend);
         this.refusedProtected = Collections.unmodifiableSet(refused);
         this.blockDevice = blockDevice;
         this.gates = Collections.unmodifiableMap(gates);
-        this.deferred = Collections.unmodifiableList(deferred);
+        this.sites = Collections.unmodifiableMap(sites);
+        this.slowdowns = Collections.unmodifiableMap(slowdowns);
         this.nextExpiryMs = nextExpiryMs;
         this.skipped = skipped;
     }
 
     public static EnforcementPlan empty() {
         return new EnforcementPlan(new TreeMap<String, Measure>(), new TreeSet<String>(), null,
-                new TreeMap<String, Gate>(), new ArrayList<Measure>(), -1, 0);
+                new TreeMap<String, Gate>(), new TreeMap<String, Measure>(), new TreeMap<String, Measure>(), -1, 0);
     }
 
     public boolean isEmpty() {
-        return suspend.isEmpty() && blockDevice == null && gates.isEmpty() && deferred.isEmpty();
+        return suspend.isEmpty() && blockDevice == null && gates.isEmpty() && sites.isEmpty() && slowdowns.isEmpty();
     }
 
     /** Приложения, которые надо приостановить сверх уже приостановленных нами. */

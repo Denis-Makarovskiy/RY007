@@ -44,8 +44,9 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
 
 
 # Успехи работы агента; остальные имена — сбои с причиной (в журнале работы функции `agent`).
-_AGENT_OK = {"policy_applied", "signals_sent", "safe_mode_exited"}
-_AGENT_INFO = {"measure_deferred"}   # не сбой и не успех работы: мера принята, но применить её нечем (нужен VPN-модуль)
+# vpn_applied: туннель поднят; vpn_dns_blocked и vpn_window_switches — счётчики использования (сколько имён закрыто, сколько раз переключились окна).
+_AGENT_OK = {"policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches"}
+_AGENT_INFO = {"measure_deferred"}   # не сбой и не успех работы: мера принята, но применить её нечем (причина — в reason, ADR-006)
 
 
 def _record_agent_event(con: sqlite3.Connection, family_id: str, device_id: str, ev: AgentEvent) -> None:

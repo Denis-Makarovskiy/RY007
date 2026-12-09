@@ -10,7 +10,7 @@ import org.ry007.agent.core.ServerUrl;
 
 /**
  * Параметры из QR (EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE). Приходят только при физической настройке нового телефона.
- * Ключи: SERVER_URL (https), PUBLIC_KEY_SHA256 (необязательный отпечаток ключа подписи для закрепления), LOCATION_INTERVAL_MINUTES,
+ * Ключи: SERVER_URL (https), PUBLIC_KEY_SHA256 (отпечаток ключа подписи: в боевой сборке обязателен, без него привязка отказывает; отладочной можно без него), LOCATION_INTERVAL_MINUTES,
  * DEV_ALLOW_DEBUGGING ("1" оставляет отладку по USB включаемой; боевой QR этот ключ не содержит).
  */
 public final class ProvisioningExtras {
