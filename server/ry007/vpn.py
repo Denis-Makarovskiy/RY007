@@ -104,6 +104,28 @@ def envelope_bytes(cfg: dict[str, Any]) -> bytes:
 
 # ---- администрирование (только через ry007.vpn_admin; секреты читаются из stdin) ----
 
+PIPIDASTER_TRANSPORTS = ("tcp-reality", "vision", "xtls-rprx-vision")
+_PIPIDASTER_FIELDS = {"id", "address", "port", "sni", "public_key", "short_id", "fingerprint", "transport"}
+
+
+def adapt_pipidaster_endpoints(data: Any) -> list[dict[str, Any]]:
+    """Вывод `client-params` другого продукта `{v:1, endpoints:[{id, ..., transport}]}` -> список для `import_endpoints`.
+    id -> tag. `transport` отбрасывается, только если это поддерживаемый нами Reality/Vision поверх TCP; любое другое значение,
+    неизвестное поле или иная версия — отказ (лучше не импортировать, чем получить точку, к которой клиент не подключится)."""
+    if not isinstance(data, dict) or data.get("v") != 1 or set(data) - {"v", "endpoints"} or not isinstance(data.get("endpoints"), list):
+        raise _bad("pipidaster: ожидается {v:1, endpoints:[...]}.")
+    out: list[dict[str, Any]] = []
+    for e in data["endpoints"]:
+        if not isinstance(e, dict) or set(e) - _PIPIDASTER_FIELDS or "id" not in e:
+            raise _bad("pipidaster: неизвестные или пропущенные поля точки входа.")
+        if "transport" in e and e["transport"] not in PIPIDASTER_TRANSPORTS:
+            raise _bad("pipidaster: transport не поддерживается (нужен tcp-reality / vision).")
+        item = {k: v for k, v in e.items() if k not in ("id", "transport")}
+        item["tag"] = e["id"]
+        out.append(item)
+    return out
+
+
 def import_endpoints(con: sqlite3.Connection, items: list[dict[str, Any]]) -> int:
     """Полностью заменяет список точек входа. Проверка формы; значения секретами не считаем (публичный ключ Reality
     публичный), но в журнал и вывод не пишем."""

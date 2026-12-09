@@ -175,3 +175,55 @@ def test_stdin_tty_refused(env, monkeypatch):
     monkeypatch.setattr("sys.stdin", type("T", (), {"isatty": lambda self: True, "read": lambda self: "[]"})())
     with pytest.raises(SystemExit):
         vpn_admin._stdin_json()
+
+
+# ---- адаптер вывода client-params другого продукта (все значения выдуманные) ----
+
+PIPI = {"v": 1, "endpoints": [{"id": "kz-1", "address": "10.0.113.10", "port": 443, "sni": "example.com", "public_key": PUB,
+                               "short_id": "0123abcd", "fingerprint": "chrome", "transport": "tcp-reality"},
+                              {"id": "kz-2", "address": "10.0.113.10", "port": 8444, "sni": "example.com", "public_key": PUB,
+                               "short_id": "4567ef01", "fingerprint": "chrome", "transport": "vision"}]}
+
+
+def test_endpoint_import_from_pipidaster(env, device):
+    code, out = admin(env, "endpoint-import", "--from-pipidaster", stdin=json.dumps(PIPI))
+    assert code == 0 and "точек входа: 2" in out
+    admin(env, "client-new", "--device", device["device_id"])
+    _, cfg = fetch(env, device["device_token"])
+    assert [e["tag"] for e in cfg["tunnel"]["endpoints"]] == ["kz-1", "kz-2"]
+    assert [e["port"] for e in cfg["tunnel"]["endpoints"]] == [443, 8444]
+    # без флага формат другого продукта по-прежнему отвергается
+    assert admin(env, "endpoint-import", stdin=json.dumps(PIPI))[0] == 1
+
+
+def _p(**over):
+    e = {**PIPI["endpoints"][0], **over}
+    return {"v": 1, "endpoints": [e]}
+
+
+@pytest.mark.parametrize("bad", [
+    _p(transport="grpc"), _p(transport="ws"), {**PIPI, "v": 2}, {"endpoints": PIPI["endpoints"]}, {**PIPI, "extra": 1},
+    _p(extra="x"), _p(id="BAD ID"), _p(port=0), PIPI["endpoints"], {"v": 1, "endpoints": []},
+    {"v": 1, "endpoints": [{k: v for k, v in PIPI["endpoints"][0].items() if k != "id"}]}])
+def test_endpoint_import_from_pipidaster_rejects(env, bad):
+    assert admin(env, "endpoint-import", "--from-pipidaster", stdin=json.dumps(bad))[0] == 1
+
+
+def test_endpoint_import_from_pipidaster_without_transport_ok(env):
+    e = {k: v for k, v in PIPI["endpoints"][0].items() if k != "transport"}
+    assert admin(env, "endpoint-import", "--from-pipidaster", stdin=json.dumps({"v": 1, "endpoints": [e]}))[0] == 0
+
+
+def test_status_does_not_run_migrations(tmp_path):
+    db = Database(tmp_path / "empty.db")
+    out = io.StringIO()
+    assert vpn_admin.run(["status"], db, out) == 1 and "неизвестно" in out.getvalue()
+    with db.read() as con:
+        assert con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0] == 0
+
+
+def test_status_counts_after_setup(env, device):
+    admin(env, "endpoint-import", stdin=json.dumps([ENDPOINT]))
+    admin(env, "client-new", "--device", device["device_id"])
+    code, out = admin(env, "status")
+    assert code == 0 and json.loads(out) == {"endpoints": 1, "clients": 1, "routes_version": 0}
