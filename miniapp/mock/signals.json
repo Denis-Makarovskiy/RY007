@@ -1,0 +1,62 @@
+{
+ "signals": [
+  {
+   "id": "s-1",
+   "device_id": "d-1",
+   "type": "device_state",
+   "phone_occurred_at": "2026-12-09T09:58:00Z",
+   "received_at": "2026-12-09T09:58:02Z",
+   "payload": {
+    "battery_percent": 64,
+    "charging": false,
+    "network": "wifi"
+   }
+  },
+  {
+   "id": "s-2",
+   "device_id": "d-1",
+   "type": "app_usage",
+   "phone_occurred_at": "2026-12-09T09:30:00Z",
+   "received_at": "2026-12-09T09:30:05Z",
+   "payload": {
+    "untrusted_package": "com.example.shortvideo",
+    "untrusted_app_label": "Короткие видео",
+    "foreground_seconds": 1500
+   }
+  },
+  {
+   "id": "s-3",
+   "device_id": "d-1",
+   "type": "app_installed",
+   "phone_occurred_at": "2026-12-09T08:40:00Z",
+   "received_at": "2026-12-09T08:40:03Z",
+   "payload": {
+    "untrusted_package": "com.example.newgame",
+    "untrusted_app_label": "Новая игра"
+   }
+  },
+  {
+   "id": "s-4",
+   "device_id": "d-1",
+   "type": "tamper_attempt",
+   "phone_occurred_at": "2026-12-08T22:10:00Z",
+   "received_at": "2026-12-08T22:10:04Z",
+   "payload": {
+    "kind": "vpn_disabled",
+    "untrusted_detail": ""
+   }
+  },
+  {
+   "id": "s-5",
+   "device_id": "d-2",
+   "type": "device_state",
+   "phone_occurred_at": "2026-12-08T18:00:00Z",
+   "received_at": "2026-12-08T18:00:02Z",
+   "payload": {
+    "battery_percent": 12,
+    "charging": false,
+    "network": "mobile"
+   }
+  }
+ ]
+}

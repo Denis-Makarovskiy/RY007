@@ -1,0 +1,24 @@
+{
+ "red_flags": [
+  {
+   "id": "r-1",
+   "device_id": "d-1",
+   "topic": "bullying",
+   "severity": 2,
+   "untrusted_app": "com.example.chat",
+   "untrusted_fragment": "тебя все ненавидят <img src=x onerror=alert(1)>",
+   "phone_occurred_at": "2026-12-09T07:15:00Z",
+   "received_at": "2026-12-09T07:15:03Z"
+  },
+  {
+   "id": "r-2",
+   "device_id": "d-1",
+   "topic": "alcohol",
+   "severity": 1,
+   "untrusted_app": "com.example.messenger",
+   "untrusted_fragment": "может, купим что-нибудь на выходных",
+   "phone_occurred_at": "2026-12-07T16:00:00Z",
+   "received_at": "2026-12-07T16:00:02Z"
+  }
+ ]
+}

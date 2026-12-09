@@ -1,0 +1,40 @@
+{
+ "measures": [
+  {
+   "id": "m-a",
+   "device_id": "d-1",
+   "target_kind": "app",
+   "target": "com.example.shortvideo",
+   "kind": "app_slowdown",
+   "params": {
+    "mode": "windows",
+    "window_seconds": 30,
+    "period_minutes": 5
+   },
+   "reason": "Ночью листает ленту вместо сна",
+   "principle_ref": null,
+   "created_by": "parent",
+   "created_at": "2026-12-09T08:00:00Z",
+   "expires_at": "2099-12-09T20:00:00Z",
+   "status": "active",
+   "revoked_by": null,
+   "revoked_at": null
+  },
+  {
+   "id": "m-b",
+   "device_id": "d-1",
+   "target_kind": "site",
+   "target": "games.example.org",
+   "kind": "block_site",
+   "params": {},
+   "reason": "Сайт мешает учёбе в будни",
+   "principle_ref": "Учёба до 18:00",
+   "created_by": "ai",
+   "created_at": "2026-12-09T09:00:00Z",
+   "expires_at": "2099-12-10T09:00:00Z",
+   "status": "active",
+   "revoked_by": null,
+   "revoked_at": null
+  }
+ ]
+}

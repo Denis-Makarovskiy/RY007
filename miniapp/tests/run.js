@@ -1,0 +1,191 @@
+// Сквозной тест Mini App в мок-режиме (Playwright, без @playwright/test).
+// Запуск: node miniapp/tests/run.js   (сервер поднимается сам из venv: RY007_PYTHON, по умолчанию python3).
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const net = require('net');
+const assert = require('assert');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const SHOTS = process.env.RY007_SHOTS || '/tmp/ry007-shots';
+
+function freePort() {
+  return new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+}
+async function waitUp(url) {
+  for (let i = 0; i < 100; i += 1) {
+    try { if ((await fetch(url)).ok) return; } catch { /* ждём */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('сервер не поднялся');
+}
+
+async function main() {
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const port = await freePort();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ry007-ui-'));
+  const server = spawn(process.env.RY007_PYTHON || 'python3', ['-m', 'uvicorn', '--factory', 'ry007.app:create_app', '--port', String(port), '--log-level', 'warning'], {
+    cwd: path.join(ROOT, 'server'), stdio: ['ignore', 'inherit', 'inherit'],
+    env: { ...process.env, RY007_ENV: 'dev', RY007_DB_PATH: path.join(tmp, 't.sqlite3') },
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch();
+  let failed = false;
+  try {
+    await waitUp(`${base}/healthz`);
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'ru-RU' });
+    const page = await ctx.newPage();
+    const problems = [];
+    let dialogs = 0;
+    page.on('dialog', async (d) => { dialogs += 1; await d.dismiss(); });
+    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });
+    const ready = (s) => page.waitForSelector(`body[data-ready="${s}"]`);
+    const step = (name) => console.log(`ok  ${name}`);
+
+    // 1. Главная
+    await page.goto(`${base}/app/?mock=1&theme=light`);
+    await ready('home');
+    assert.equal(await page.locator('.card.device').count(), 4);
+    step('главная показывает 4 устройства');
+    // молчащее устройство: «Неизвестно», не «На связи»
+    const stale = page.locator('[data-device="d-2"]');
+    assert.match(await stale.innerText(), /Неизвестно/);
+    assert.doesNotMatch(await stale.innerText(), /На связи/);
+    assert.equal(await stale.locator('.badge').getAttribute('data-status'), 'unknown');
+    const never = page.locator('[data-device="d-3"]');
+    assert.match(await never.innerText(), /ни разу не выходил на связь/);
+    assert.match(await page.locator('[data-device="d-4"]').innerText(), /Отозвано/);
+    assert.match(await page.locator('[data-device="d-1"]').innerText(), /На связи/);
+    step('молчащее устройство: «Неизвестно» с причиной');
+    await page.screenshot({ path: path.join(SHOTS, 'home.png') });
+
+    // 2. Устройство
+    await page.locator('[data-device="d-1"]').click();
+    await ready('device');
+    assert.equal(await page.locator('.card.measure').count(), 2);
+    assert.match(await page.locator('[data-measure="m-b"]').innerText(), /Поставил ИИ/);
+    assert.match(await page.locator('[data-measure="m-a"]').innerText(), /Поставил родитель/);
+    assert.equal(await page.locator('.card.flag').count(), 2);
+    step('устройство: меры, кто поставил, флажки');
+    // XSS: фрагмент — текст
+    const xss = page.locator('[data-flag="r-1"] .quote');
+    assert.match(await xss.innerText(), /<img src=x onerror=alert\(1\)>/);
+    assert.equal(await page.locator('.quote img').count(), 0);
+    assert.equal(await page.locator('img').count(), 0);
+    assert.equal(dialogs, 0);
+    step('фрагмент флажка с <img onerror> выведен как текст');
+    // неизвестное устройство
+    await page.goto(`${base}/app/?mock=1#/device/d-2`);
+    await ready('device');
+    assert.match(await page.locator('.note.warn').innerText(), /Состояние неизвестно/);
+    step('экран молчащего устройства: «неизвестно»');
+
+    // 3. Новая мера: пустая причина -> ошибка
+    await page.goto(`${base}/app/?mock=1#/device/d-1/new`);
+    await ready('new_measure');
+    await page.locator('[data-kind="app_slowdown"]').click();
+    await page.locator('[data-mode="windows"]').click();
+    await page.fill('#target', 'com.example.shortvideo');
+    await page.screenshot({ path: path.join(SHOTS, 'new_measure.png'), fullPage: true });
+    await page.click('#next');
+    assert.match(await page.locator('#form-error').innerText(), /Напишите причину/);
+    assert.ok(page.url().includes('/new'));
+    step('пустая причина: ошибка, дальше не пускает');
+
+    // 4. Заполняем и подтверждаем
+    await page.fill('#reason', 'Ночью листает ленту вместо сна');
+    await page.locator('[data-dur="2h"]').click();
+    await page.click('#next');
+    await ready('confirm');
+    assert.match(await page.locator('#sum-who').innerText(), /Алекс/);
+    assert.match(await page.locator('#sum-what').innerText(), /Замедление приложения.*com\.example\.shortvideo.*окна связи/);
+    assert.match(await page.locator('#sum-until').innerText(), /2 ч/);
+    assert.match(await page.locator('#sum-why').innerText(), /Ночью листает/);
+    await page.screenshot({ path: path.join(SHOTS, 'confirm.png'), fullPage: true });
+    await page.click('#submit');
+    await ready('device');
+    assert.equal(await page.locator('.card.measure').count(), 3);
+    assert.match(await page.locator('.flash').innerText(), /Мера поставлена/);
+    const post = await page.evaluate(() => window.__mockLog.filter((l) => l.method === 'POST' && l.route === '/measures'));
+    assert.equal(post.length, 1);
+    assert.match(post[0].key, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(post[0].body.params, { mode: 'windows', window_seconds: 30, period_minutes: 5 });
+    assert.equal(post[0].body.kind, 'app_slowdown');
+    step('мера «замедление / окна связи» создана через подтверждение');
+
+    // 5. Снять меру
+    await page.locator('[data-measure="m-a"] button', { hasText: 'Снять' }).click();
+    await page.locator('[data-measure="m-a"] button', { hasText: 'Да, снять' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.card.measure').length === 2);
+    step('мера снята');
+
+    // 6. Повтор при сбое сети с тем же ключом
+    const page2 = await ctx.newPage();
+    await page2.goto(`${base}/app/?mock=1&mock_net_fail=1#/device/d-1/new`);
+    await page2.waitForSelector('body[data-ready="new_measure"]');
+    await page2.locator('[data-kind="block_app"]').click();
+    await page2.fill('#target', 'com.example.game');
+    await page2.fill('#reason', 'Уроки не сделаны');
+    await page2.click('#next');
+    await page2.waitForSelector('#submit');
+    await page2.click('#submit');
+    await page2.waitForSelector('body[data-ready="device"]');
+    const keys = await page2.evaluate(() => window.__mockLog.filter((l) => l.route === '/measures' && l.method === 'POST').map((l) => l.key));
+    assert.equal(keys.length, 2);
+    assert.equal(keys[0], keys[1]);
+    step('сбой сети: повтор с тем же Idempotency-Key');
+
+    // 7. Добавить телефон и настройки
+    await page.goto(`${base}/app/?mock=1#/add-phone`);
+    await ready('add_phone');
+    await page.selectOption('#teen', 't-2');
+    await page.click('#get-code');
+    await page.waitForSelector('#code');
+    assert.match(await page.locator('#code').innerText(), /^[A-Z0-9]{5}-[A-Z0-9]{5}$/);
+    assert.match(await page.locator('#code-box').innerText(), /Действует до/);
+    step('код привязки и срок');
+    await page.goto(`${base}/app/?mock=1#/settings`);
+    await ready('settings');
+    assert.equal(await page.locator('#show-reasons').isChecked(), true);
+    await page.locator('#show-reasons').click();
+    await page.waitForFunction(() => window.__mockLog.some((l) => l.route === '/family/settings'));
+    const st = await page.evaluate(() => window.__mockLog.find((l) => l.route === '/family/settings').body);
+    assert.deepEqual(st, { show_reasons_to_teen: false });
+    step('настройка показа причин');
+
+    // 8. События интерфейса ушли: только имя, экран, код; без текстов
+    await page.waitForFunction(() => window.__mockLog.some((l) => l.route === '/ui-events'));
+    const ev = await page.evaluate(() => window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events));
+    assert.ok(ev.some((e) => e.name === 'screen_opened' && e.screen === 'add_phone'));
+    assert.ok(ev.every((e) => Object.keys(e).every((k) => ['name', 'screen', 'code'].includes(k))));
+    step('события интерфейса отправлены без лишних полей');
+    await page.goto('about:blank');
+    // тёмная тема, скриншот
+    await page.goto(`${base}/app/?mock=1&theme=dark`);
+    await ready('home');
+    await page.screenshot({ path: path.join(SHOTS, 'home_dark.png') });
+
+    // 9. CSP и ошибки консоли
+    assert.deepEqual(problems.filter((p) => !/telegram\.org/.test(p)), [], 'в консоли ошибки/предупреждения (включая нарушения CSP)');
+    step('нет ошибок консоли и нарушений CSP');
+
+    // 10. Вне мока и вне Telegram — просьба открыть из Telegram, данных нет
+    const page3 = await ctx.newPage();
+    await page3.route('https://telegram.org/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '' }));
+    await page3.goto(`${base}/app/`);
+    await page3.waitForSelector('text=Откройте приложение из Telegram');
+    step('без Telegram и без мока: просьба открыть из Telegram');
+  } catch (e) {
+    failed = true;
+    console.error('FAIL', e);
+  } finally {
+    await browser.close();
+    server.kill();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  process.exit(failed ? 1 : 0);
+}
+main();

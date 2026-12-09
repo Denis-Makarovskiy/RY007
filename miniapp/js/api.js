@@ -1,0 +1,59 @@
+// Клиент сервера. Вход — заголовок X-Telegram-Init-Data; изменения идут с Idempotency-Key.
+import { initData, isMock } from './telegram.js';
+import { learnServerTime } from './util.js';
+import { mockRequest } from './mock.js';
+
+export class ApiError extends Error {
+  constructor(status, code, detail, network = false) {
+    super(detail || code);
+    this.status = status; this.code = code; this.detail = detail; this.network = network;
+  }
+}
+
+const RETRY_STATUS = new Set([502, 503, 504]);
+const RETRIES = 3;
+
+async function once(method, path, body, key) {
+  if (isMock()) return mockRequest(method, path, body, key);
+  const headers = { 'X-Telegram-Init-Data': initData() };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (key) headers['Idempotency-Key'] = key;
+  let res;
+  try {
+    res = await fetch(`/v1/parent${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit' });
+  } catch {
+    throw new ApiError(0, 'network', 'Нет связи с сервером.', true);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* пустой или не JSON */ }
+  if (!res.ok) throw new ApiError(res.status, (data && data.error) || 'error', (data && data.detail) || 'Ошибка сервера.');
+  if (data && data.server_time) learnServerTime(data.server_time);
+  return data;
+}
+
+/** Запрос с повтором при сбое сети или 502/503/504. Ключ идемпотентности тот же: повтор не создаст вторую меру. */
+export async function request(method, path, body, key) {
+  let last;
+  for (let attempt = 0; attempt < (key ? RETRIES : 1); attempt += 1) {
+    try { return await once(method, path, body, key); } catch (e) {
+      last = e;
+      const retryable = e instanceof ApiError && (e.network || RETRY_STATUS.has(e.status));
+      if (!retryable) throw e;
+      await new Promise((r) => setTimeout(r, isMock() ? 20 : 400 * (attempt + 1)));
+    }
+  }
+  throw last;
+}
+
+export const api = {
+  me: () => request('GET', '/me'),
+  devices: () => request('GET', '/devices/overview'),
+  measures: (deviceId) => request('GET', `/measures?device_id=${encodeURIComponent(deviceId)}`),
+  signals: (deviceId) => request('GET', `/signals?device_id=${encodeURIComponent(deviceId)}&limit=15`),
+  redFlags: (deviceId) => request('GET', `/red-flags?device_id=${encodeURIComponent(deviceId)}&limit=10`),
+  createMeasure: (body, key) => request('POST', '/measures', body, key),
+  revokeMeasure: (id, reason, key) => request('POST', `/measures/${encodeURIComponent(id)}/revoke`, { reason }, key),
+  enrollCode: (teenId, key) => request('POST', '/devices/enroll-codes', { teen_id: teenId }, key),
+  setShowReasons: (value, key) => request('POST', '/family/settings', { show_reasons_to_teen: value }, key),
+  uiEvents: (events) => request('POST', '/ui-events', { events }),
+};

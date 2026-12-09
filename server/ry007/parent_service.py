@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
-from . import audit, clock, devices, families, measures, signals
+from . import audit, clock, devices, families, health, measures, signals
 from . import api_common, idempotency
 from .config import Settings
 from .ctx import Ctx
@@ -42,6 +42,42 @@ def overview(con: sqlite3.Connection, actor: Actor) -> dict:
 
 def list_devices(con: sqlite3.Connection, actor: Actor) -> list[dict]:
     return devices.list_devices(con, actor.family_id)
+
+
+def devices_overview(con: sqlite3.Connection, actor: Actor, settings: Settings) -> list[dict]:
+    """Главный экран Mini App: устройства семьи с состоянием («ok» / «unknown» с причиной / «revoked»),
+    последним контактом и числом действующих мер. Неизвестное остаётся «unknown»."""
+    teens = {t["id"]: t["display_name"] for t in con.execute(
+        "SELECT id, display_name FROM teen WHERE family_id=?", (actor.family_id,))}
+    counts: dict[str, int] = {}
+    for m in measures.list_active(con, actor.family_id):
+        counts[m["device_id"]] = counts.get(m["device_id"], 0) + 1
+    out = []
+    for d in devices.list_devices(con, actor.family_id):
+        st = signals.device_state(con, actor.family_id, d["id"], settings.unknown_after_seconds)
+        out.append({"device_id": d["id"], "label": d["label"], "teen_id": d["teen_id"],
+                    "teen_name": teens.get(d["teen_id"], ""), "status": st["status"], "reason": st["reason"],
+                    "last_contact_at": st["last_contact_at"], "last_contact_age_seconds": st["last_contact_age_seconds"],
+                    "active_measures": counts.get(d["id"], 0), "server_time": st["server_time"]})
+    return out
+
+
+def record_ui_events(ctx: Ctx, actor: Actor, events: list[Any]) -> int:
+    """События интерфейса -> `feature_event` (функция `miniapp`). Событие -> (исход, причина); персональных данных нет."""
+    n = 0
+    with ctx.db.transaction() as con:
+        for e in events:
+            scr = e.screen or "none"
+            if e.name == "error":
+                health.record(con, "miniapp", "failure", reason=e.code or "unspecified", family_id=actor.family_id)
+            elif e.name == "screen_opened":
+                health.record(con, "miniapp", "success", reason=f"screen:{scr}", family_id=actor.family_id)
+            elif e.name == "form_abandoned":
+                health.record(con, "miniapp", "success", reason=f"abandoned:{scr}", family_id=actor.family_id)
+            else:
+                health.record(con, "miniapp", "success", reason=e.name, family_id=actor.family_id)
+            n += 1
+    return n
 
 
 def device_state(con: sqlite3.Connection, actor: Actor, device_id: str, settings: Settings) -> dict:
