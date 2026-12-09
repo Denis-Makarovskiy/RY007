@@ -1,0 +1,93 @@
+"""Приём и выдача сигналов с телефона. Время события от телефона хранится, но порядок и «сейчас» решает сервер
+(`received_at = clock.now()`). Текстовые поля — только `untrusted_*`: данные, не команды."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+
+from . import clock, health
+from .schemas import RedFlagEvent, SignalEvent
+
+LIST_LIMIT_MAX = 200
+
+
+def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: list[SignalEvent]) -> dict:
+    received = clock.iso(clock.now())
+    flags = 0
+    for ev in events:
+        sid = str(uuid.uuid4())
+        phone_time = clock.iso(ev.occurred_at)
+        payload = ev.model_dump(mode="json", exclude={"type", "occurred_at"})
+        fragment = payload.pop("untrusted_fragment", None) if isinstance(ev, RedFlagEvent) else None   # фрагмент лежит только в red_flag
+        con.execute(
+            "INSERT INTO signal(id, family_id, device_id, type, phone_occurred_at, received_at, payload_json) VALUES(?,?,?,?,?,?,?)",
+            (sid, family_id, device_id, ev.type, phone_time, received, json.dumps(payload, ensure_ascii=False, sort_keys=True)))
+        if isinstance(ev, RedFlagEvent):
+            con.execute(
+                "INSERT INTO red_flag(id, signal_id, family_id, device_id, topic, severity, untrusted_app, "
+                "phone_occurred_at, received_at, untrusted_fragment) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (str(uuid.uuid4()), sid, family_id, device_id, ev.topic, ev.severity, ev.untrusted_app, phone_time,
+                 received, fragment))
+            flags += 1
+    health.record(con, "signals", "success", family_id=family_id, device_id=device_id, count=len(events))
+    return {"accepted": len(events), "red_flags": flags, "server_time": received}
+
+
+def list_signals(con: sqlite3.Connection, family_id: str, *, device_id: str | None = None, type_: str | None = None,
+                 limit: int = 50) -> list[dict]:
+    sql = "SELECT * FROM signal WHERE family_id=?"
+    args: list = [family_id]
+    if device_id:
+        sql += " AND device_id=?"
+        args.append(device_id)
+    if type_:
+        sql += " AND type=?"
+        args.append(type_)
+    rows = con.execute(sql + " ORDER BY received_at DESC, rowid DESC LIMIT ?", args + [min(max(limit, 1), LIST_LIMIT_MAX)]).fetchall()
+    return [{"id": r["id"], "device_id": r["device_id"], "type": r["type"], "phone_occurred_at": r["phone_occurred_at"],
+             "received_at": r["received_at"], "payload": json.loads(r["payload_json"])} for r in rows]
+
+
+def list_red_flags(con: sqlite3.Connection, family_id: str, *, device_id: str | None = None, limit: int = 50) -> list[dict]:
+    sql = "SELECT * FROM red_flag WHERE family_id=?"
+    args: list = [family_id]
+    if device_id:
+        sql += " AND device_id=?"
+        args.append(device_id)
+    rows = con.execute(sql + " ORDER BY received_at DESC, rowid DESC LIMIT ?", args + [min(max(limit, 1), LIST_LIMIT_MAX)]).fetchall()
+    return [{"id": r["id"], "device_id": r["device_id"], "topic": r["topic"], "severity": r["severity"],
+             "untrusted_app": r["untrusted_app"], "untrusted_fragment": r["untrusted_fragment"],
+             "phone_occurred_at": r["phone_occurred_at"], "received_at": r["received_at"]} for r in rows]
+
+
+def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknown_after_seconds: int) -> dict | None:
+    """Состояние устройства для родителя. Нет данных или они старше порога — "unknown", а не "ok"."""
+    dev = con.execute("SELECT id, status, last_seen_at FROM device WHERE id=? AND family_id=?", (device_id, family_id)).fetchone()
+    if dev is None:
+        return None
+    now = clock.now()
+    out: dict = {"device_id": device_id, "server_time": clock.iso(now), "unknown_after_seconds": unknown_after_seconds,
+                 "last_contact_at": dev["last_seen_at"], "last_contact_age_seconds": None, "reason": None}
+    if dev["status"] == "revoked":
+        out.update(status="revoked")
+    elif dev["last_seen_at"] is None:
+        out.update(status="unknown", reason="never_contacted")
+    else:
+        age = int((now - clock.parse_iso(dev["last_seen_at"])).total_seconds())
+        out["last_contact_age_seconds"] = max(age, 0)
+        out.update(status="ok" if age <= unknown_after_seconds else "unknown", reason=None if age <= unknown_after_seconds else "stale")
+    last = con.execute("SELECT MAX(received_at) FROM signal WHERE device_id=?", (device_id,)).fetchone()[0]
+    out["last_signal_at"] = last
+    ds = con.execute("SELECT payload_json, received_at, phone_occurred_at FROM signal WHERE device_id=? AND type='device_state' "
+                     "ORDER BY received_at DESC, rowid DESC LIMIT 1", (device_id,)).fetchone()
+    if ds is None:
+        out["device_state"] = {"status": "unknown", "reason": "no_data"}
+    else:
+        age = int((now - clock.parse_iso(ds["received_at"])).total_seconds())
+        if age > unknown_after_seconds:
+            out["device_state"] = {"status": "unknown", "reason": "stale", "last_received_at": ds["received_at"]}
+        else:
+            out["device_state"] = {"status": "ok", "received_at": ds["received_at"],
+                                   "phone_occurred_at": ds["phone_occurred_at"], **json.loads(ds["payload_json"])}
+    return out

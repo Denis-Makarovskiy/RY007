@@ -1,5 +1,59 @@
-# server
+# Сервер RY007 (ядро)
 
-Сервер и ИИ-помощник: правила и меры со сроками, журнал и лента решений, база прецедентов, API для Mini App, бота и MCP.
+FastAPI + SQLite (stdlib) + `cryptography`. Пакет `ry007/`, тесты `tests/`. Решения: [ADR-001](../docs/decisions/ADR-001-architecture.md), опора на Pipidaster: [ADR-002](../docs/decisions/ADR-002-reuse-from-pipidaster.md).
 
-Статус: пусто, код появится на следующих шагах (см. [ТЗ](../docs/TZ.md)).
+## Тесты
+
+```
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+python -m pytest -q
+```
+
+## Dev-сервер
+
+```
+python -m ry007.genkey keys/policy.pem         # ключ подписи политики (в git не попадает: *.pem в .gitignore)
+cp .env.example .env                           # поправить значения; настоящий .env в git не кладём
+set -a; . ./.env; set +a
+RY007_DEV_ENDPOINTS=1 uvicorn --factory ry007.app:create_app --reload
+```
+
+`/dev/families` (создание семьи и родителя) работает только при `RY007_DEV_ENDPOINTS=1` и никогда при `RY007_ENV=prod`. Документация API — `/docs` (не в prod).
+
+## Что есть
+
+| Часть | Где |
+|---|---|
+| Время сервера (`clock.now()`, `clock.frozen()`) | `clock.py` |
+| База, миграции `migrations/NNNN_*.sql` с контрольными суммами | `db.py`, `migrations.py` |
+| Журнал аудита (кто, что, почему, `principle_ref`; только добавление, триггеры запрещают UPDATE/DELETE) | `audit.py` |
+| `Idempotency-Key`: повтор даёт тот же ответ, тот же ключ с другим телом или путём — 409 | `idempotency.py`, `api_common.py` |
+| Семья, родитель, подросток, устройство | `families.py`, `devices.py` |
+| Вход родителя по Telegram initData (HMAC + срок) | `auth_parent.py`, заголовок `X-Telegram-Init-Data` |
+| Привязка: код от родителя -> токен устройства (в БД только хеши) | `devices.py`, `api_device.py` |
+| Меры (лестница, params, срок обязателен, истечение по `clock.now()`) | `measures.py` |
+| Политика для телефона, подпись Ed25519 | `signing.py`, `GET /v1/device/policy`, `GET /v1/public-key` |
+| Сигналы (строгие схемы, `untrusted_*`) | `schemas.py`, `signals.py`, `POST /v1/device/signals` |
+| Состояние устройства («unknown», если данных нет или они старые) | `GET /v1/parent/devices/{id}/state` |
+| Журнал работы функций и сводка | `health.py` |
+
+Эндпоинты родителя (`/v1/parent/...`): `me`, `family/settings`, `devices`, `devices/enroll-codes`, `devices/{id}/revoke`, `devices/{id}/state`, `measures` (создать, список активных, `{id}/revoke`), `signals`, `red-flags`. Устройства (`/v1/device/...`): `enroll`, `policy`, `signals`.
+
+Подписанная политика: `{key_id, version, server_time, envelope, signature}`. `envelope` — base64url байтов JSON; подпись Ed25519 над `b"ry007/policy/v1\n" + байты envelope`. `version` — хеш активного набора мер, поэтому меняется и при истечении меры. Если `show_reasons_to_teen=false`, поля `reason` в политике нет.
+
+Меру от имени ИИ создаёт только внутренний вызов `measures.create(..., created_by="ai")`; HTTP-входа нет.
+
+## Петля обратной связи
+
+Что измеряем (таблица `feature_event`, сводка `health.summary()`, флажки `health.flags()` — функции для администратора, HTTP пока нет):
+
+- **Признак работы:** успех и сбой с причиной для `enroll` (`enroll_code_invalid`, `enroll_code_expired`, `enroll_replay_refused`, `rate_limited`), `policy` (`no_token`, `invalid_token`, `device_revoked`, `signing_key_missing`), `signals` (число принятых событий, отказы). Состояние устройства: «unknown» отличается от «ok».
+- **Признак использования:** воронка привязки (выдано кодов, использовано, истекло неиспользованным), принято сигналов, число активных устройств.
+- **Признак неудобства:** доля отказов привязки, брошенные коды, повторы привязки.
+- **Сигнал нам (флажки, без тревоги родителям):** `enroll_failure_rate_high` (от 5 попыток, больше половины отказов), `silent_devices` (активное устройство молчит больше суток), `enroll_codes_abandoned`.
+- **Срок проверки:** через 3 и 7 суток после первой выкатки, затем раз в 14. Успех: привязка проходит с первого раза, молчащих устройств нет.
+
+## Допущения (`RY007-ASSUMPTION` в коде)
+
+Срок меры не больше 30 суток; код привязки живёт 15 минут; initData принимается на каждом запросе не старше 24 часов (без сессий); состояние старше 30 минут — «unknown»; диапазоны параметров замедления и паузы; повтор привязки тем же ключом выдаёт новый токен только до первого обращения устройства и не дольше 10 минут; родитель принадлежит одной семье.
