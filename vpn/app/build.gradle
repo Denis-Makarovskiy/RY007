@@ -8,6 +8,18 @@ def vpnVersionCode = (project.findProperty('ry007.vpn.versionCode') ?: '1').toSt
 def vpnVersionName = (project.findProperty('ry007.vpn.versionName') ?: '0.1.0').toString()
 def agentCert = (project.findProperty('ry007.vpn.agentCertSha256') ?: '').toString()
 
+def syncSharedSources = tasks.register('syncSharedSources', Sync) {
+    from('../../agent/app/src/main/java') {
+        include 'org/ry007/agent/core/Ed25519.java'
+        include 'org/ry007/agent/core/Base64Url.java'
+        include 'org/ry007/agent/core/Iso.java'
+        include 'org/ry007/agent/pairing/SecretBox.java'
+        include 'org/ry007/agent/pairing/KeystoreSecretBox.java'
+    }
+    into layout.buildDirectory.dir('generated/sharedAgent/java')
+}
+tasks.named('preBuild') { dependsOn syncSharedSources }
+
 android {
     namespace 'org.ry007.vpn'
     compileSdk 35
@@ -33,15 +45,8 @@ android {
     sourceSets {
         main {
             // Общее с агентом: проверка подписи Ed25519, Base64url, ISO-время, SecretBox (один код — одна схема подписи).
-            java {
-                srcDir '../../agent/app/src/main/java'
-                include 'org/ry007/vpn/**'
-                include 'org/ry007/agent/core/Ed25519.java'
-                include 'org/ry007/agent/core/Base64Url.java'
-                include 'org/ry007/agent/core/Iso.java'
-                include 'org/ry007/agent/pairing/SecretBox.java'
-                include 'org/ry007/agent/pairing/KeystoreSecretBox.java'
-            }
+            // Фильтр include у источников AGP не работает, поэтому нужные файлы копируются в отдельную папку (syncSharedSources).
+            java.srcDir layout.buildDirectory.dir('generated/sharedAgent/java')
             // Ядро на Go входит в сборку, только если собран libs/xraycore.aar (job vpn-core, vpn/README.md).
             if (file('libs/xraycore.aar').exists()) java.srcDir 'src/xray/java'
         }
