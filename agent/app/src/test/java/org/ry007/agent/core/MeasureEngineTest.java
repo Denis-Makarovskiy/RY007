@@ -30,7 +30,11 @@ public class MeasureEngineTest {
         assertEquals(15, p.gates.get("com.example.social").waitSeconds);
         assertTrue(p.gates.get("com.example.social").pause);
         assertEquals(0, p.gates.get("com.example.video").waitSeconds);
-        assertEquals(2, p.deferred.size());   // block_site и app_slowdown ждут VPN-модуль
+        assertEquals(new TreeSet<>(Collections.singleton("example.com")), new TreeSet<>(p.sites.keySet()));   // block_site и app_slowdown выполняет VPN-модуль
+        assertEquals(new TreeSet<>(Collections.singleton("com.example.chat")), new TreeSet<>(p.slowdowns.keySet()));
+        assertEquals(Measure.MODE_WINDOWS, p.slowdowns.get("com.example.chat").slowMode);
+        assertEquals(30, p.slowdowns.get("com.example.chat").windowSeconds);
+        assertEquals(5, p.slowdowns.get("com.example.chat").periodMinutes);
         assertEquals(e.serverTimeMs + H, p.nextExpiryMs);
     }
 

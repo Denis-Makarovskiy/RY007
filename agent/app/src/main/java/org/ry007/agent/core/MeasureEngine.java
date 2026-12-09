@@ -1,6 +1,5 @@
 package org.ry007.agent.core;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -35,11 +34,24 @@ public final class MeasureEngine {
         return protectedPackages.contains(pkg);
     }
 
+    /** Две меры замедления одного приложения: окна строже прочих (меньше доля открытого времени), иначе действует позже истекающая. */
+    private static Measure stricterSlowdown(Measure a, Measure b) {
+        WindowSchedule wa = a.windowSchedule(), wb = b.windowSchedule();
+        if (wa != null && wb != null) {
+            double da = (double) wa.windowMs / wa.periodMs, db = (double) wb.windowMs / wb.periodMs;
+            if (da != db) return da < db ? a : b;
+        } else if (wa != null || wb != null) {
+            return wa != null ? a : b;
+        }
+        return b.expiresAtMs > a.expiresAtMs ? b : a;
+    }
+
     public EnforcementPlan plan(List<Measure> measures, long serverNowMs) {
         Map<String, Measure> suspend = new TreeMap<>();
         Set<String> refused = new TreeSet<>();
         Map<String, EnforcementPlan.Gate> gates = new TreeMap<>();
-        List<Measure> deferred = new ArrayList<>();
+        Map<String, Measure> sites = new TreeMap<>();
+        Map<String, Measure> slowdowns = new TreeMap<>();
         Measure blockDevice = null;
         long next = -1;
         for (Measure m : measures) {
@@ -64,11 +76,20 @@ public final class MeasureEngine {
                     EnforcementPlan.Gate old = gates.get(m.target);
                     if (old == null || g.waitSeconds > old.waitSeconds || (g.pause && !old.pause)) gates.put(m.target, g);   // строже — главнее
                     break;
-                default:   // block_site, app_slowdown
-                    deferred.add(m);
+                case Measure.BLOCK_SITE: {
+                    String d = DomainBlocklist.normalize(m.target);
+                    if (d != null) sites.merge(d, m, (a, b) -> b.expiresAtMs > a.expiresAtMs ? b : a);
+                    break;
+                }
+                case Measure.SLOWDOWN:
+                    if (protectedPackages.contains(m.target)) refused.add(m.target);
+                    else slowdowns.merge(m.target, m, MeasureEngine::stricterSlowdown);
+                    break;
+                default:
+                    break;
             }
         }
         for (String pkg : suspend.keySet()) gates.remove(pkg);   // приостановленному приложению экран не нужен
-        return new EnforcementPlan(suspend, refused, blockDevice, gates, deferred, next, 0);
+        return new EnforcementPlan(suspend, refused, blockDevice, gates, sites, slowdowns, next, 0);
     }
 }

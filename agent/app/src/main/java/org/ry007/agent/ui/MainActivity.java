@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
         List<Measure> ms = agent.activeMeasures();
         if (ms.isEmpty()) col.addView(UiKit.text(this, T.NO_MEASURES, 16, false));
         for (final Measure m : ms) {
-            col.addView(UiKit.text(this, kindName(m) + (m.target.isEmpty() ? "" : ": " + m.target), 17, true));
+            col.addView(UiKit.text(this, kindName(m) + (m.target.isEmpty() ? "" : ": " + m.target) + vpnNote(m), 17, true));
             col.addView(UiKit.text(this, (m.reason != null ? T.reason(m.reason) + ". " : "") + T.until(UiKit.when(m.expiresAtMs)), 15, false));
             col.addView(UiKit.button(this, T.APPEAL, v -> {
                 boolean sent = Appeals.send(agent, m.id, "");
@@ -157,14 +157,25 @@ public class MainActivity extends Activity {
         setContentView(UiKit.scroll(this, col));
     }
 
+    /** Для мер через VPN: честно говорим, действует ли мера («неизвестно» — не «действует»). */
+    private String vpnNote(Measure m) {
+        if (!Measure.BLOCK_SITE.equals(m.kind) && !Measure.SLOWDOWN.equals(m.kind)) return "";
+        String ids = agent.state.get("vpn_deferred_ids");
+        if (ids != null && java.util.Arrays.asList(ids.split(",")).contains(m.id)) return " (принято, пока не действует)";
+        String st = agent.state.get("vpn_state");
+        if (st == null || st.isEmpty() || st.equals("off")) return " (проверяем)";
+        if (st.startsWith("failed")) return " (не удалось включить)";
+        return "";
+    }
+
     private static String kindName(Measure m) {
         switch (m.kind) {
             case Measure.WARN: return "Предупреждение";
             case Measure.PAUSE: return "Пауза перед запуском";
             case Measure.BLOCK_APP: return "Приложение приостановлено";
             case Measure.BLOCK_DEVICE: return "Телефон заблокирован";
-            case Measure.BLOCK_SITE: return "Сайт закрыт (принято, начнёт действовать с модулем защиты)";
-            case Measure.SLOWDOWN: return "Замедление приложения (принято, начнёт действовать с модулем защиты)";
+            case Measure.BLOCK_SITE: return "Сайт закрыт";
+            case Measure.SLOWDOWN: return "Замедление приложения";
             default: return m.kind;
         }
     }
