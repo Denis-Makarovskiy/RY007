@@ -1,0 +1,19 @@
+{
+ "parent_id": "p-1",
+ "family": {
+  "id": "f-1",
+  "name": "Семья Тестовых",
+  "timezone": "Europe/Belgrade",
+  "show_reasons_to_teen": true
+ },
+ "teens": [
+  {
+   "id": "t-1",
+   "display_name": "Алекс"
+  },
+  {
+   "id": "t-2",
+   "display_name": "Мира"
+  }
+ ]
+}

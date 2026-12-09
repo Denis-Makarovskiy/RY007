@@ -41,8 +41,9 @@ RY007_DEV_ENDPOINTS=1 uvicorn --factory ry007.app:create_app --reload
 | Уведомления: outbox, тексты, отправка через интерфейс `Sender` | `notify/outbox.py`, `notify/texts.py` |
 | MCP (`/mcp`, Bearer-токен родителя), токены | `mcp/server.py`, `mcp/tools.py`, `mcp/tokens.py` |
 | Журнал работы функций и сводка | `health.py` |
+| Mini App родителя: раздача `/app/`, заголовки безопасности ([ADR-004](../docs/decisions/ADR-004-miniapp.md)) | `api_miniapp.py`, каталог `../miniapp/` |
 
-Эндпоинты родителя (`/v1/parent/...`): `me`, `family/settings`, `devices`, `devices/enroll-codes`, `devices/{id}/revoke`, `devices/{id}/state`, `measures` (создать, список активных, `{id}/revoke`), `signals`, `red-flags`. Устройства (`/v1/device/...`): `enroll`, `policy`, `signals`.
+Эндпоинты родителя (`/v1/parent/...`): `me`, `family/settings`, `devices`, `devices/enroll-codes`, `devices/{id}/revoke`, `devices/overview` (устройства с состоянием, для Mini App), `devices/{id}/state`, `measures` (создать, список активных, `{id}/revoke`), `signals`, `red-flags`, `ui-events` (события интерфейса Mini App). Устройства (`/v1/device/...`): `enroll`, `policy`, `signals`.
 
 Подписанная политика: `{key_id, version, server_time, envelope, signature}`. `envelope` — base64url байтов JSON; подпись Ed25519 над `b"ry007/policy/v1\n" + байты envelope`. `version` — хеш активного набора мер, поэтому меняется и при истечении меры. Если `show_reasons_to_teen=false`, поля `reason` в политике нет.
 
@@ -64,6 +65,10 @@ MCP: `POST /mcp` (streamable HTTP, `Authorization: Bearer <токен из /mcp_
 - **Признак неудобства:** доля отказов привязки, брошенные коды, повторы привязки.
 - **Сигнал нам (флажки, без тревоги родителям):** `enroll_failure_rate_high` (от 5 попыток, больше половины отказов), `silent_devices` (активное устройство молчит больше суток), `enroll_codes_abandoned`.
 - **Срок проверки:** через 3 и 7 суток после первой выкатки, затем раз в 14. Успех: привязка проходит с первого раза, молчащих устройств нет.
+
+## Mini App
+
+Статика раздаётся по `/app/` (каталог `../miniapp/`, переопределяется `RY007_MINIAPP_DIR`) с CSP, `nosniff` и `Referrer-Policy: no-referrer`; `mock/` не отдаётся при `RY007_ENV=prod`. Интерфейс шлёт лёгкие события (`screen_opened`, `measure_created`, `measure_revoked`, `enroll_code_shown`, `settings_changed`, `form_abandoned`, `error` с кодом) на `POST /v1/parent/ui-events` (до 20 в пакете, `RY007_UI_EVENTS_PER_MINUTE` пакетов в минуту на родителя; лишние поля — 422). Сервер пишет их в `feature_event` (функция `miniapp`); `health.summary()["miniapp"]` отдаёт открытия экранов, созданные и снятые меры, брошенные формы, ошибки по кодам, флажок `miniapp_error_rate_high`. Подробно в ADR-004.
 
 ## Допущения (`RY007-ASSUMPTION` в коде)
 

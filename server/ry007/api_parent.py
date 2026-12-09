@@ -10,7 +10,8 @@ from . import clock, parent_service, signals
 from .api_common import run_idempotent
 from .auth_parent import ParentPrincipal, require_parent
 from .ctx import Ctx, get_ctx
-from .schemas import EnrollCodeIn, FamilySettingsIn, MeasureIn, RevokeIn
+from .errors import ApiError
+from .schemas import EnrollCodeIn, FamilySettingsIn, MeasureIn, RevokeIn, UiEventsIn
 
 router = APIRouter(prefix="/v1/parent", tags=["parent"])
 IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
@@ -53,6 +54,13 @@ def enroll_code(body: EnrollCodeIn, request: Request, ctx: Context, p: Parent, k
 def list_devices(ctx: Context, p: Parent) -> dict:
     with ctx.db.read() as con:
         return {"devices": parent_service.list_devices(con, _actor(p))}
+
+
+@router.get("/devices/overview")
+def devices_overview(ctx: Context, p: Parent) -> dict:
+    """Устройства семьи с состоянием и последним контактом (главный экран Mini App)."""
+    with ctx.db.read() as con:
+        return {"devices": parent_service.devices_overview(con, _actor(p), ctx.settings), "server_time": clock.iso(clock.now())}
 
 
 @router.post("/devices/{device_id}/revoke")
@@ -105,3 +113,13 @@ def list_red_flags(ctx: Context, p: Parent, device_id: str | None = None,
                    limit: Annotated[int, Query(ge=1, le=signals.LIST_LIMIT_MAX)] = 50) -> dict:
     with ctx.db.read() as con:
         return {"red_flags": parent_service.list_red_flags(con, _actor(p), device_id=device_id, limit=limit)}
+
+
+# --- события интерфейса Mini App (петля обратной связи) ---------------------------------------------------------------
+@router.post("/ui-events")
+def ui_events(body: UiEventsIn, ctx: Context, p: Parent) -> dict:
+    """Лёгкие события интерфейса (экран открыт, мера создана, ошибка с кодом). Без Idempotency-Key: это счётчики, а не
+    изменение мер; повтор пакета лишь увеличит счётчик. Не больше 20 событий в пакете и `ui_events_per_minute` пакетов в минуту."""
+    if not ctx.ui_limiter.allow(p.parent_id):
+        raise ApiError(429, "rate_limited", "Слишком много событий. Подождите минуту.", {"Retry-After": "60"})
+    return {"accepted": parent_service.record_ui_events(ctx, _actor(p), body.events)}

@@ -1,0 +1,53 @@
+{
+ "devices": [
+  {
+   "device_id": "d-1",
+   "label": "Телефон Алекса",
+   "teen_id": "t-1",
+   "teen_name": "Алекс",
+   "status": "ok",
+   "reason": null,
+   "last_contact_at": "2026-12-09T09:58:00Z",
+   "last_contact_age_seconds": 120,
+   "active_measures": 0,
+   "server_time": "2026-12-09T10:00:00Z"
+  },
+  {
+   "device_id": "d-2",
+   "label": "Телефон Миры",
+   "teen_id": "t-2",
+   "teen_name": "Мира",
+   "status": "unknown",
+   "reason": "stale",
+   "last_contact_at": "2026-12-08T18:00:00Z",
+   "last_contact_age_seconds": 57600,
+   "active_measures": 0,
+   "server_time": "2026-12-09T10:00:00Z"
+  },
+  {
+   "device_id": "d-3",
+   "label": "Старый планшет",
+   "teen_id": "t-1",
+   "teen_name": "Алекс",
+   "status": "unknown",
+   "reason": "never_contacted",
+   "last_contact_at": null,
+   "last_contact_age_seconds": null,
+   "active_measures": 0,
+   "server_time": "2026-12-09T10:00:00Z"
+  },
+  {
+   "device_id": "d-4",
+   "label": "Запасной телефон",
+   "teen_id": "t-2",
+   "teen_name": "Мира",
+   "status": "revoked",
+   "reason": null,
+   "last_contact_at": "2026-11-20T12:00:00Z",
+   "last_contact_age_seconds": null,
+   "active_measures": 0,
+   "server_time": "2026-12-09T10:00:00Z"
+  }
+ ],
+ "server_time": "2026-12-09T10:00:00Z"
+}

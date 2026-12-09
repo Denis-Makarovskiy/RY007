@@ -42,6 +42,18 @@ class FamilySettingsIn(Strict):
     show_reasons_to_teen: bool
 
 
+class UiEventIn(Strict):
+    """Лёгкое событие интерфейса Mini App. Только имя, экран и короткий код: ни текстов, ни идентификаторов."""
+    name: Literal["screen_opened", "measure_created", "measure_revoked", "enroll_code_shown", "settings_changed",
+                  "form_abandoned", "error"]
+    screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings"] | None = None
+    code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
+
+
+class UiEventsIn(Strict):
+    events: list[UiEventIn] = Field(min_length=1, max_length=20)
+
+
 # --- dev --------------------------------------------------------------------------------------------------------------
 class DevFamilyIn(Strict):
     name: Text(100, 1)

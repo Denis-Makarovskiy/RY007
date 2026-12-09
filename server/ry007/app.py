@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from starlette.routing import Route
 
-from . import api_dev, api_device, api_parent, errors, migrations, signing
+from . import api_dev, api_device, api_miniapp, api_parent, errors, migrations, signing
 from .mcp import server as mcp_server
 from .config import Settings
 from .ctx import Ctx
@@ -47,6 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.router.routes.append(Route("/mcp", endpoint=gateway))   # MCP для Claude/GPT: Bearer-токен родителя
     app.include_router(api_parent.router)
     app.include_router(api_device.router)
+    app.include_router(api_miniapp.router)
     if settings.dev_endpoints:
         app.include_router(api_dev.router)
     return app

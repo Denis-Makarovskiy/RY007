@@ -43,6 +43,10 @@ class Settings:
     # Допустимые значения Host для /mcp (через запятую). Пусто — проверка Host выключена: защищает Bearer-токен.
     mcp_allowed_hosts: tuple[str, ...] = ()
     mcp_failed_auth_per_minute: int = 30
+    # RY007-ASSUMPTION: не больше 120 пакетов событий интерфейса Mini App (до 20 событий в каждом) в минуту на родителя.
+    ui_events_per_minute: int = 120
+    # Каталог со статикой Mini App. Пусто — `miniapp/` в корне репозитория.
+    miniapp_dir: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -63,5 +67,7 @@ class Settings:
             bot_allowed_telegram_ids=tuple(int(x) for x in os.getenv("RY007_BOT_ALLOWED_TELEGRAM_IDS", "").replace(" ", "").split(",") if x),
             digest_window_seconds=_int("RY007_DIGEST_WINDOW_SECONDS", 1800),
             mcp_max_tokens_per_parent=_int("RY007_MCP_MAX_TOKENS_PER_PARENT", 5),
+            ui_events_per_minute=_int("RY007_UI_EVENTS_PER_MINUTE", 120),
+            miniapp_dir=os.getenv("RY007_MINIAPP_DIR", "").strip(),
             mcp_allowed_hosts=tuple(x for x in os.getenv("RY007_MCP_ALLOWED_HOSTS", "").replace(" ", "").split(",") if x),
         )
