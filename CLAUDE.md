@@ -66,4 +66,12 @@ cd server && pip install -r requirements.txt && python -m pytest -q
 
 Бот родителя (отдельный процесс, нужен `RY007_BOT_TOKEN`, в тестах не запускается): `cd server && python -m ry007.bot`. MCP — часть веб-сервера, путь `/mcp`.
 
-Команды сборки агента и Mini App появятся вместе с кодом.
+Агент (Android, `agent/`, JDK 17 и Android SDK 35, [ADR-005](docs/decisions/ADR-005-agent-core.md)):
+
+```
+cd agent && ./gradlew assembleDebug testDebugUnitTest
+```
+
+Чистую логику агента (`org.ry007.agent.core`, без `android.*`) можно проверить и без Android SDK: JVM-тесты берут векторы подписи из `agent/app/src/test/resources/policy_vectors.json` (генерирует настоящий код сервера: `python agent/tools/gen_policy_vectors.py`). В CI — job `agent-build`. APK, keystore и ключи подписи в git не кладём.
+
+Команды сборки Mini App появятся вместе с кодом.

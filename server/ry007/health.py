@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
@@ -124,7 +124,8 @@ def flags(con: sqlite3.Connection) -> list[str]:
     if con.execute("SELECT COUNT(*) FROM notification_outbox WHERE status='dead'").fetchone()[0]:
         result.append("notifications_dead")
     totals = summary(con)["features"]
-    for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high")):
+    for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high"),
+                        ("agent", "agent_error_rate_high")):
         n = totals[feat]["success"] + totals[feat]["failure"]
         if n >= FEATURE_MIN_EVENTS and totals[feat]["failure"] / n > FEATURE_FAILURE_RATE:
             result.append(flag)

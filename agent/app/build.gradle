@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Версия из gradle-свойств (ry007.agent.versionCode/-Name), по умолчанию 1 / 0.1.0.
+def agentVersionCode = (project.findProperty('ry007.agent.versionCode') ?: '1').toString().toInteger()
+def agentVersionName = (project.findProperty('ry007.agent.versionName') ?: '0.1.0').toString()
+
+android {
+    namespace 'org.ry007.agent'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'org.ry007.agent'
+        minSdk 29
+        targetSdk 35
+        versionCode agentVersionCode
+        versionName agentVersionName
+        // Адрес сервера в код не зашит: он приходит в extras QR или вводится при привязке.
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Чистая логика проверяется JVM-тестами; android.util.Log и подобное возвращает заглушки.
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false   // RY007-ASSUMPTION: R8 включим позже, когда проверим BouncyCastle и рефлексию на живом телефоне
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.work:work-runtime:2.9.1'
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.78.1'   // Ed25519: платформенный есть только с Android 13, а minSdk 29
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'               // на JVM нет android org.json
+}

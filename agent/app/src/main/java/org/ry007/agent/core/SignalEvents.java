@@ -1,0 +1,76 @@
+package org.ry007.agent.core;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Построители событий для POST /v1/device/signals (схемы сервера: server/ry007/schemas.py). Время — серверное, как его видит агент. */
+public final class SignalEvents {
+    private SignalEvents() {}
+
+    private static JSONObject base(String type, long atMs) throws JSONException {
+        return new JSONObject().put("type", type).put("occurred_at", Iso.format(atMs));
+    }
+
+    private static String cut(String s, int max) {
+        if (s == null) return "";
+        String t = s.replaceAll("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]", " ").trim();
+        return t.length() > max ? t.substring(0, max) : t;
+    }
+
+    public static JSONObject appUsage(long atMs, String pkg, String label, int seconds) {
+        try {
+            return base("app_usage", atMs).put("untrusted_package", cut(pkg, 255)).put("untrusted_app_label", cut(label, 100))
+                    .put("foreground_seconds", Math.max(0, Math.min(86400, seconds)));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    public static JSONObject appInstalled(long atMs, String pkg, String label) {
+        try {
+            return base("app_installed", atMs).put("untrusted_package", cut(pkg, 255)).put("untrusted_app_label", cut(label, 100));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    public static JSONObject location(long atMs, double lat, double lon, float accuracyM) {
+        try {
+            JSONObject o = base("location", atMs).put("lat", lat).put("lon", lon);
+            if (accuracyM >= 0 && accuracyM <= 100000) o.put("accuracy_m", (double) accuracyM);
+            return o;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** network: wifi | mobile | none | unknown. lastPolicyAtMs <= 0 — «неизвестно» (поле не посылается). */
+    public static JSONObject deviceState(long atMs, int battery, boolean charging, String network, long lastPolicyAtMs,
+                                         String policyVersion, String agentVersion, boolean safeMode) {
+        try {
+            JSONObject o = base("device_state", atMs).put("battery_percent", Math.max(0, Math.min(100, battery)))
+                    .put("charging", charging).put("network", network).put("safe_mode", safeMode);
+            if (lastPolicyAtMs > 0) o.put("last_policy_at", Iso.format(lastPolicyAtMs));
+            if (policyVersion != null && policyVersion.matches("^[A-Za-z0-9_-]{1,64}$")) o.put("policy_version", policyVersion);
+            if (agentVersion != null && !agentVersion.isEmpty()) o.put("agent_version", cut(agentVersion, 40));
+            return o;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** kind: vpn_disabled | factory_reset | developer_mode | time_changed | admin_removal | other | signature_invalid | usage_access_revoked | safe_mode */
+    public static JSONObject tamper(long atMs, String kind, String detail) {
+        try {
+            return base("tamper_attempt", atMs).put("kind", kind).put("untrusted_detail", cut(detail, 200));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    public static JSONObject appeal(long atMs, String measureId, String text) {
+        try {
+            return base("appeal", atMs).put("measure_id", measureId).put("untrusted_text", cut(text, 500));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** Событие работы агента (петля обратной связи). reason — [a-z0-9_]{1,40} или null. */
+    public static JSONObject agentEvent(long atMs, String name, String reason, int count) {
+        try {
+            JSONObject o = base("agent_event", atMs).put("name", name).put("count", Math.max(1, Math.min(100000, count)));
+            String r = reason == null ? null : reason.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_");
+            if (r != null && !r.isEmpty()) o.put("reason", r.length() > 40 ? r.substring(0, 40) : r);
+            return o;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+}

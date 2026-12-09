@@ -99,11 +99,18 @@ class DeviceStateEvent(_Event):
     battery_percent: int = Field(ge=0, le=100)
     charging: bool
     network: Literal["wifi", "mobile", "none", "unknown"]
+    # Поля агента (S1B1): когда последний раз применена политика (серверное время политики), её версия, версия агента,
+    # безопасный режим. Необязательные: старый агент их не шлёт, тогда «неизвестно».
+    last_policy_at: AwareDatetime | None = None
+    policy_version: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{0,64}$")] | None = None
+    agent_version: Text(40) | None = None
+    safe_mode: bool | None = None
 
 
 class TamperEvent(_Event):
     type: Literal["tamper_attempt"]
-    kind: Literal["vpn_disabled", "factory_reset", "developer_mode", "time_changed", "admin_removal", "other"]
+    kind: Literal["vpn_disabled", "factory_reset", "developer_mode", "time_changed", "admin_removal", "other",
+                  "signature_invalid", "usage_access_revoked", "safe_mode"]
     untrusted_detail: Text(200) = ""
 
 
@@ -115,8 +122,31 @@ class RedFlagEvent(_Event):
     untrusted_fragment: Text(500, 1)
 
 
+class AppealEvent(_Event):
+    """Подросток оспаривает меру. Идентификатор меры — данные телефона (проверяется сервером), текст — недоверенный."""
+    type: Literal["appeal"]
+    measure_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{1,64}$")]
+    untrusted_text: Text(500) = ""
+
+
+AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed", "policy_fetch_failed",
+                     "safe_mode_entered", "safe_mode_exited", "signals_sent", "signals_send_failed",
+                     "enforcement_degraded", "measure_deferred", "setup_incomplete")
+
+
+class AgentEvent(_Event):
+    """Событие работы агента (петля обратной связи): имя из закрытого списка, короткий код причины, счётчик."""
+    type: Literal["agent_event"]
+    name: Literal["policy_applied", "policy_rejected", "policy_apply_failed", "policy_fetch_failed",
+                  "safe_mode_entered", "safe_mode_exited", "signals_sent", "signals_send_failed",
+                  "enforcement_degraded", "measure_deferred", "setup_incomplete"]
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
+    count: int = Field(default=1, ge=1, le=100000)
+
+
 SignalEvent = Annotated[
-    Union[AppUsageEvent, AppInstalledEvent, LocationEvent, DeviceStateEvent, TamperEvent, RedFlagEvent],
+    Union[AppUsageEvent, AppInstalledEvent, LocationEvent, DeviceStateEvent, TamperEvent, RedFlagEvent, AppealEvent,
+          AgentEvent],
     Field(discriminator="type"),
 ]
 

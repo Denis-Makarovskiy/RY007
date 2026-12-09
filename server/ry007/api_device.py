@@ -79,6 +79,10 @@ def post_signals(body: SignalBatchIn, request: Request, ctx: Context,
                 audit.write(con, family_id=dev.family_id, actor_type="device", actor_id=dev.device_id,
                             action="signal.tamper_attempt", object_type="device", object_id=dev.device_id,
                             request_id=rid, details={"kind": ev.kind})
+            elif ev.type == "appeal":   # оспаривание меры тоже в аудит: родитель и мы видим, кто и что оспорил
+                audit.write(con, family_id=dev.family_id, actor_type="device", actor_id=dev.device_id,
+                            action="signal.appeal", object_type="measure", object_id=ev.measure_id,
+                            request_id=rid, details={"device_id": dev.device_id})
         return 202, signals.ingest(con, family_id=dev.family_id, device_id=dev.device_id, events=body.events)
 
     try:

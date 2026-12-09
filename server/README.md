@@ -40,7 +40,7 @@ RY007_DEV_ENDPOINTS=1 uvicorn --factory ry007.app:create_app --reload
 | Бот: логика апдейта без сети; транспорт (long polling) отдельно | `bot/handler.py`, `bot/transport.py` (`python -m ry007.bot`) |
 | Уведомления: outbox, тексты, отправка через интерфейс `Sender` | `notify/outbox.py`, `notify/texts.py` |
 | MCP (`/mcp`, Bearer-токен родителя), токены | `mcp/server.py`, `mcp/tools.py`, `mcp/tokens.py` |
-| Журнал работы функций и сводка | `health.py` |
+| Журнал работы функций и сводка (в т.ч. функция `agent`: события работы агента) | `health.py` |
 | Mini App родителя: раздача `/app/`, заголовки безопасности ([ADR-004](../docs/decisions/ADR-004-miniapp.md)) | `api_miniapp.py`, каталог `../miniapp/` |
 
 Эндпоинты родителя (`/v1/parent/...`): `me`, `family/settings`, `devices`, `devices/enroll-codes`, `devices/{id}/revoke`, `devices/overview` (устройства с состоянием, для Mini App), `devices/{id}/state`, `measures` (создать, список активных, `{id}/revoke`), `signals`, `red-flags`, `ui-events` (события интерфейса Mini App). Устройства (`/v1/device/...`): `enroll`, `policy`, `signals`.
