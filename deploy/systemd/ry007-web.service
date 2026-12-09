@@ -1,0 +1,47 @@
+[Unit]
+Description=RY007 web (FastAPI, uvicorn)
+Documentation=https://github.com/Denis-Makarovskiy/ry007/blob/main/docs/deploy.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ry007
+Group=ry007
+WorkingDirectory=/opt/ry007/app/server
+Environment=PYTHONPATH=/opt/ry007/app/server
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/ry007/ry007.env
+# Порт 8107 и только loopback: наружу выходит nginx. Перед включением проверьте, что порт свободен: ss -ltn | grep 8107
+# Один процесс (--workers 1): MCP держит сессии в памяти, SQLite сериализует запись сама.
+ExecStartPre=/opt/ry007/app/scripts/prodcheck.sh --env-file /etc/ry007/ry007.env
+ExecStart=/opt/ry007/venv/bin/uvicorn --factory ry007.app:create_app --host 127.0.0.1 --port 8107 --workers 1 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=3
+# Журнал: journalctl -u ry007-web
+SyslogIdentifier=ry007-web
+StandardOutput=journal
+StandardError=journal
+
+# Ограничения
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+UMask=0077
+ReadWritePaths=/var/lib/ry007
+ReadOnlyPaths=/etc/ry007 /opt/ry007
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target
