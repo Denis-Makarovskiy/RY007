@@ -103,6 +103,18 @@ class LocationEvent(_Event):
     accuracy_m: float | None = Field(default=None, ge=0, le=100000)
 
 
+class VpnStateBlock(Strict):
+    """Состояние VPN на телефоне (ADR-008): путь, приложение org.ry007.vpn и его состояние. Только короткие коды и числа."""
+    route: Literal["app", "local", "none"]
+    app_installed: bool
+    state: Literal["stopped", "starting", "up", "controls_only", "open", "error", "unknown"]
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
+    config_version: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")] | None = None
+    engine: Literal["xray", "none", "unknown"] = "unknown"
+    # сколько секунд приложение VPN неисправно, пока оно нужно (по серверному времени агента); нет поля — неизвестно
+    down_seconds: int | None = Field(default=None, ge=0, le=31_536_000)
+
+
 class DeviceStateEvent(_Event):
     type: Literal["device_state"]
     battery_percent: int = Field(ge=0, le=100)
@@ -114,6 +126,8 @@ class DeviceStateEvent(_Event):
     policy_version: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{0,64}$")] | None = None
     agent_version: Text(40) | None = None
     safe_mode: bool | None = None
+    # S1F: состояние VPN. Старый агент и агент без прохода связи с VPN блок не шлют: тогда «неизвестно».
+    vpn: VpnStateBlock | None = None
 
 
 class TamperEvent(_Event):
@@ -141,16 +155,17 @@ class AppealEvent(_Event):
 AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed", "policy_fetch_failed",
                      "safe_mode_entered", "safe_mode_exited", "signals_sent", "signals_send_failed",
                      "enforcement_degraded", "measure_deferred", "setup_incomplete",
-                     "vpn_applied", "vpn_apply_failed", "vpn_dns_blocked", "vpn_dns_failed", "vpn_window_switches")
+                     "vpn_applied", "vpn_apply_failed", "vpn_dns_blocked", "vpn_dns_failed", "vpn_window_switches",
+                     # S1F: приложение VPN org.ry007.vpn (ADR-008)
+                     "vpn_state", "vpn_config_applied", "vpn_config_failed", "vpn_route",
+                     "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_name_unknown", "vpn_uid_unknown",
+                     "vpn_internal_errors")
 
 
 class AgentEvent(_Event):
     """Событие работы агента (петля обратной связи): имя из закрытого списка, короткий код причины, счётчик."""
     type: Literal["agent_event"]
-    name: Literal["policy_applied", "policy_rejected", "policy_apply_failed", "policy_fetch_failed",
-                  "safe_mode_entered", "safe_mode_exited", "signals_sent", "signals_send_failed",
-                  "enforcement_degraded", "measure_deferred", "setup_incomplete",
-                  "vpn_applied", "vpn_apply_failed", "vpn_dns_blocked", "vpn_dns_failed", "vpn_window_switches"]
+    name: Literal[AGENT_EVENT_NAMES]  # type: ignore[valid-type]
     reason: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
     count: int = Field(default=1, ge=1, le=100000)
 

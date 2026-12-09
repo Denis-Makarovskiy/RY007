@@ -28,6 +28,13 @@ public final class SyncScheduler {
         WorkManager.getInstance(c).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, req);
     }
 
+    /** Внеочередной проход через {@code minutes} минут (проверить, поднялся ли VPN после переключения). Повторные вызовы не множатся. */
+    public static void runSoon(Context c, int minutes) {
+        OneTimeWorkRequest req = new OneTimeWorkRequest.Builder(SyncWorker.class).setConstraints(net())
+                .setInitialDelay(minutes, TimeUnit.MINUTES).build();
+        WorkManager.getInstance(c).enqueueUniqueWork("ry007-vpn-recheck", ExistingWorkPolicy.APPEND_OR_REPLACE, req);
+    }
+
     public static void runNow(Context c) {
         OneTimeWorkRequest req = new OneTimeWorkRequest.Builder(SyncWorker.class).setConstraints(net()).build();
         WorkManager.getInstance(c).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, req);

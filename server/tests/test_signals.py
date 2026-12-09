@@ -251,3 +251,85 @@ def test_agent_event_bad_values_rejected(env, device):
     assert _post(env, device, [{"type": "agent_event", "occurred_at": T0, "name": "wipe_phone"}]).status_code == 422
     assert _post(env, device, [{"type": "agent_event", "occurred_at": T0, "name": "policy_applied", "reason": "Bad Reason!"}]).status_code == 422
     assert _post(env, device, [{"type": "appeal", "occurred_at": T0, "measure_id": "x y"}]).status_code == 422
+
+
+# --- S1F: приложение VPN org.ry007.vpn (ADR-008) ----------------------------------------------------------------------
+def _vpn_state(down=None, **kw):
+    v = {"route": "app", "app_installed": True, "state": "up", "config_version": "9f2ab7c1d3e4", "engine": "xray"}
+    if down is not None:
+        v["down_seconds"] = down
+    v.update(kw)
+    return {"type": "device_state", "occurred_at": T0, "battery_percent": 70, "charging": False, "network": "wifi", "vpn": v}
+
+
+def test_device_state_vpn_block_is_stored_and_shown(env, device):
+    assert _post(env, device, [_vpn_state()]).status_code == 202
+    ds = _state(env, device["device_id"])["device_state"]
+    assert ds["vpn"] == {"route": "app", "app_installed": True, "state": "up", "config_version": "9f2ab7c1d3e4", "engine": "xray",
+                         "reason": None, "down_seconds": None}
+
+
+def test_device_state_without_vpn_block_is_unknown_not_ok(env, device):
+    _post(env, device, [{"type": "device_state", "occurred_at": T0, "battery_percent": 70, "charging": False, "network": "wifi"}])
+    assert _state(env, device["device_id"])["device_state"].get("vpn") is None   # старый агент: «неизвестно», блока нет
+    with env.ctx.db.read() as con:
+        assert health.vpn_devices(con) == []
+        assert health.summary(con)["vpn"]["devices_reporting"] == 0
+
+
+@pytest.mark.parametrize("bad", [{"state": "all_good"}, {"route": "both"}, {"engine": "wireguard"}, {"config_version": "a b;c"},
+                                 {"down_seconds": -1}, {"reason": "Bad Reason!"}])
+def test_device_state_vpn_block_rejects_bad_values(env, device, bad):
+    assert _post(env, device, [_vpn_state(**bad)]).status_code == 422
+
+
+def test_device_state_vpn_block_rejects_extra_fields(env, device):
+    ev = _vpn_state()
+    ev["vpn"]["client_uuid"] = "00000000-0000-0000-0000-000000000000"
+    assert _post(env, device, [ev]).status_code == 422
+
+
+def test_vpn_down_long_flag_after_fifteen_minutes(env, device):
+    _post(env, device, [_vpn_state(down=14 * 60, state="error", reason="establish_null")])
+    with env.ctx.db.read() as con:
+        assert "vpn_down_long" not in health.flags(con)
+        assert health.summary(con)["vpn"]["down_long"] == 0
+    _post(env, device, [_vpn_state(down=16 * 60, state="error", reason="establish_null")])
+    with env.ctx.db.read() as con:
+        assert "vpn_down_long" in health.flags(con)
+        v = health.summary(con)["vpn"]
+        assert v["down_long"] == 1 and v["states"] == {"error": 1} and v["routes"] == {"app": 1} and v["app_installed"] == 1
+    _post(env, device, [_vpn_state(down=0)])   # починилось: берётся последнее состояние
+    with env.ctx.db.read() as con:
+        assert "vpn_down_long" not in health.flags(con)
+
+
+def test_vpn_down_flag_ignores_stale_and_unknown_duration(env, device):
+    _post(env, device, [_vpn_state(down=3600, state="error")])
+    with clock.frozen(clock.now() + timedelta(hours=health.VPN_STATE_FRESH_HOURS + 1)):
+        with env.ctx.db.read() as con:
+            assert "vpn_down_long" not in health.flags(con)   # давно молчит: это забота silent_devices, а не «VPN лежит»
+    _post(env, device, [_vpn_state(state="error")])   # сколько лежит — неизвестно: поле не послано
+    with env.ctx.db.read() as con:
+        assert "vpn_down_long" not in health.flags(con)
+
+
+def test_vpn_agent_events_for_app_health(env, device):
+    events = [
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_state", "reason": "up"},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_state", "reason": "open_server_unreachable"},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_state", "reason": "error_core_unavailable"},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_config_applied", "reason": "tunnel"},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_config_failed", "reason": "apply_pin_mismatch"},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_route", "reason": "local"},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_closed_site", "count": 7},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_name_unknown", "count": 3},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_internal_errors", "count": 1},
+    ]
+    assert _post(env, device, events).status_code == 202
+    with env.ctx.db.read() as con:
+        s = health.summary(con)["features"]["agent"]
+    assert s["failure_reasons"] == {"vpn_state:open_server_unreachable": 1, "vpn_state:error_core_unavailable": 1,
+                                    "vpn_config_failed:apply_pin_mismatch": 1, "vpn_internal_errors": 1}
+    assert s["success_reasons"] == {"vpn_state:up": 1, "vpn_config_applied:tunnel": 1, "vpn_route:local": 1,
+                                    "vpn_closed_site": 7, "vpn_name_unknown": 3}

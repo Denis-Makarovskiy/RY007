@@ -20,7 +20,8 @@ public final class MeasureEngine {
             "com.google.android.dialer", "com.android.emergency", "com.android.providers.telephony",
             "com.android.settings", "com.android.packageinstaller", "com.google.android.packageinstaller",
             "com.miui.home", "com.mi.android.globalLauncher", "com.android.launcher3", "com.miui.securitycenter",
-            "com.xiaomi.misettings", "com.google.android.gms", "com.google.android.gsf")));
+            "com.xiaomi.misettings", "com.google.android.gms", "com.google.android.gsf",
+            VpnApp.PACKAGE)));   // приложение VPN RY007: приостановить его или показать перед ним экран нельзя (ADR-008)
 
     private final Set<String> protectedPackages;
 

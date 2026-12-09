@@ -25,7 +25,6 @@ import org.ry007.vpn.core.VpnConfigVerifier;
  * Устройство-владелец включает службу как always-on; приложение само себя и агент исключает из tun.
  */
 public final class Ry007VpnService extends VpnService {
-    private static final String ACTION_REFRESH = "org.ry007.vpn.REFRESH";
     private static final int NOTIF_ID = 7;
     private static final String PROBE_URL_PATH = "/generate_204";   // RY007-ASSUMPTION: адрес пробы задаётся конфигурацией; пока проба выключена без probe_url
     private static final int PROBE_FAILS_TO_OPEN = 3;
@@ -39,13 +38,27 @@ public final class Ry007VpnService extends VpnService {
     private int probeFails;
     private boolean serverUp = true;
 
-    /** Попросить службу перечитать хранилище (после applyConfig). Безопасно вызывать из любого потока. */
+    private static volatile Ry007VpnService instance;
+
+    /**
+     * Попросить службу перечитать хранилище (после applyConfig). Службу сам не запускаем: её поднимает always-on, который
+     * включает агент, пока VPN нужен (так VPN не мигает, когда нужды нет). Безопасно вызывать из любого потока.
+     */
     static void refresh(Context c) {
-        try {
-            c.startService(new Intent(c, Ry007VpnService.class).setAction(ACTION_REFRESH));
-        } catch (RuntimeException e) {   // фоновый запуск запрещён: служба поднимется always-on или при следующем обращении агента
-            Vpn.setState("stopped", "start_refused");
-        }
+        Ry007VpnService s = instance;
+        if (s == null || s.h == null) return;
+        s.h.post(s::reconcile);
+    }
+
+    /** Остановить службу: агент снял always-on, VPN больше не нужен. Идемпотентно. */
+    static void requestStop(Context c) {
+        Ry007VpnService s = instance;
+        if (s == null || s.h == null) return;
+        s.h.post(() -> {
+            s.teardown();
+            Vpn.setState("stopped", "not_needed");
+            s.stopSelf();
+        });
     }
 
     @Override public void onCreate() {
@@ -54,6 +67,7 @@ public final class Ry007VpnService extends VpnService {
         thread.start();
         h = new Handler(thread.getLooper());
         Vpn.engine.setUidResolver(new UidLookupImpl(this));
+        instance = this;
         foreground();
     }
 
@@ -70,6 +84,7 @@ public final class Ry007VpnService extends VpnService {
     }
 
     @Override public void onDestroy() {
+        if (instance == this) instance = null;
         h.removeCallbacksAndMessages(null);
         teardown();
         thread.quitSafely();

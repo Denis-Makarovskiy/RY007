@@ -17,6 +17,8 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Process;
 
+import org.json.JSONObject;
+
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.InstallDiff;
@@ -24,6 +26,11 @@ import org.ry007.agent.core.SignalEvents;
 import org.ry007.agent.core.TextFile;
 import org.ry007.agent.core.UsageAggregator;
 import org.ry007.agent.core.UsageFromEvents;
+import org.ry007.agent.core.VpnHealthTracker;
+import org.ry007.agent.core.VpnRoute;
+import org.ry007.agent.core.VpnStatsDelta;
+import org.ry007.agent.core.VpnStatus;
+import org.ry007.agent.vpn.VpnSync;
 
 import java.io.File;
 import java.io.IOException;
@@ -91,7 +98,23 @@ public final class SignalCollector {
             charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL;
         }
         agent.queue.enqueue(SignalEvents.deviceState(agent.eventTime(), level, charging, network(), agent.state.getLong("last_policy_at_ms", 0),
-                agent.state.get("last_policy_version"), agent.versionName(), agent.guard.isSafe()));
+                agent.state.get("last_policy_version"), agent.versionName(), agent.guard.isSafe(), vpnBlock()));
+    }
+
+    /**
+     * Блок «vpn» для device_state: путь, установлено ли приложение VPN, его состояние, версия конфигурации, ядро, сколько секунд
+     * неисправно. Берётся из наблюдения последнего прохода {@code VpnSync}; прохода ещё не было — блока нет (сервер: «неизвестно»).
+     */
+    private JSONObject vpnBlock() {
+        String inst = agent.state.get(VpnSync.K_INSTALLED);
+        if (inst == null) return null;
+        boolean installed = "1".equals(inst);
+        String raw = agent.state.get(VpnSync.K_STATUS_JSON);
+        VpnStatus st = installed && raw != null ? VpnStatus.parse(raw) : VpnStatus.unknown();
+        String route = agent.state.get("vpn_applied_route");
+        route = route == null ? VpnRoute.stored(agent.state).name() : route;
+        long down = installed ? new VpnHealthTracker(agent.state).downSeconds(agent.serverNow()) : 0;
+        return SignalEvents.vpnBlock(route.toLowerCase(java.util.Locale.ROOT), installed, st, down);
     }
 
     private String network() {
@@ -240,8 +263,18 @@ public final class SignalCollector {
             agent.event("signals_send_failed", "queue_overflow", (int) Math.min(dropped - reported, 100000));
             agent.state.putLong("stat_dropped_reported", dropped);
         }
+        flushVpnStats();
         agent.state.putLong("stat_sent", 0);
         agent.state.putLong("stat_failed", 0);
         agent.state.remove("stat_failed_reason");
+    }
+
+    /** Приращения счётчиков приложения VPN с прошлого часа — событиями (признак использования мер; только числа). */
+    private void flushVpnStats() {
+        String raw = agent.state.get(VpnSync.K_STATUS_JSON);
+        if (raw == null || !"1".equals(agent.state.get(VpnSync.K_INSTALLED))) return;
+        for (Map.Entry<String, Long> d : VpnStatsDelta.take(agent.state, VpnStatus.parse(raw)).entrySet()) {
+            agent.event(VpnStatsDelta.EVENTS.get(d.getKey()), null, (int) Math.min(d.getValue(), 100000));
+        }
     }
 }

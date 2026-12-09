@@ -12,6 +12,7 @@ import org.ry007.agent.policy.Enforcer;
 import org.ry007.agent.policy.PolicySync;
 import org.ry007.agent.signals.SignalCollector;
 import org.ry007.agent.signals.SignalSender;
+import org.ry007.agent.vpn.VpnSync;
 
 /** Полный проход: тик (меры по сроку), политика, сбор сигналов, отправка очереди. */
 public class SyncWorker extends Worker {
@@ -25,8 +26,10 @@ public class SyncWorker extends Worker {
         Agent agent = Agent.get(getApplicationContext());
         try {
             Boot.tick(getApplicationContext());
-            PolicySync.Outcome o = new PolicySync(agent, new Enforcer(agent)).sync();
+            Enforcer enforcer = new Enforcer(agent);
+            PolicySync.Outcome o = new PolicySync(agent, enforcer).sync();
             AgentLog.i("policy sync: " + o);
+            VpnSync.run(agent, enforcer);   // конфигурация и состояние приложения VPN: после политики, чтобы меры совпадали
             agent.state.putLong("last_sync_wall_ms", System.currentTimeMillis());
             new SignalCollector(agent).collectAll();
             new SignalSender(agent).flush();

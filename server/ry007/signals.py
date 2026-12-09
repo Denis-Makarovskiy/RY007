@@ -47,13 +47,26 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
 
 # Успехи работы агента; остальные имена — сбои с причиной (в журнале работы функции `agent`).
 # vpn_applied: туннель поднят; vpn_dns_blocked и vpn_window_switches — счётчики использования (сколько имён закрыто, сколько раз переключились окна).
-_AGENT_OK = {"policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches"}
-_AGENT_INFO = {"measure_deferred"}   # не сбой и не успех работы: мера принята, но применить её нечем (причина — в reason, ADR-006)
+# S1F (приложение VPN): vpn_closed_site, vpn_closed_window, vpn_shaped — счётчики использования мер; vpn_config_applied — принята
+# новая версия конфигурации (причина: tunnel | controls_only).
+_AGENT_OK = {"policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches",
+             "vpn_config_applied", "vpn_closed_site", "vpn_closed_window", "vpn_shaped"}
+# не сбой и не успех работы: measure_deferred (мера принята, применить нечем, ADR-006), vpn_route (смена пути VPN: app | local | none),
+# vpn_name_unknown и vpn_uid_unknown (доля соединений, которым не нашли имя или владельца: меры обходятся или не видны)
+_AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unknown"}
+_AGENT_REASON_KEPT = {"vpn_route", "vpn_config_applied"}   # успех, у которого причина — часть смысла: name:reason
+# vpn_state: переход состояния приложения VPN; эти причины — «работает» (туннель, только меры, сервер лёг но меры идут), остальные — сбой
+VPN_STATE_OK = {"up", "controls_only", "open"}
 
 
 def _record_agent_event(con: sqlite3.Connection, family_id: str, device_id: str, ev: AgentEvent) -> None:
-    if ev.name in _AGENT_OK or ev.name in _AGENT_INFO:
-        health.record(con, "agent", "success", reason=ev.name, family_id=family_id, device_id=device_id, count=ev.count)
+    if ev.name == "vpn_state":
+        ok = ev.reason in VPN_STATE_OK
+        health.record(con, "agent", "success" if ok else "failure", reason=f"vpn_state:{ev.reason}" if ev.reason else "vpn_state",
+                      family_id=family_id, device_id=device_id, count=ev.count)
+    elif ev.name in _AGENT_OK or ev.name in _AGENT_INFO:
+        reason = f"{ev.name}:{ev.reason}" if ev.name in _AGENT_REASON_KEPT and ev.reason else ev.name
+        health.record(con, "agent", "success", reason=reason, family_id=family_id, device_id=device_id, count=ev.count)
     else:
         health.record(con, "agent", "failure", reason=f"{ev.name}:{ev.reason}" if ev.reason else ev.name,
                       family_id=family_id, device_id=device_id, count=ev.count)

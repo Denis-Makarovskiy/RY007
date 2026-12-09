@@ -20,6 +20,11 @@
     <!-- Список установленных приложений для app_installed и для мер по пакету. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- Приложение VPN RY007 (ADR-008): канал управления. Видимость пакета явная, не только через QUERY_ALL_PACKAGES. -->
+    <queries>
+        <package android:name="org.ry007.vpn" />
+    </queries>
+
     <application
         android:name=".AgentApp"
         android:allowBackup="false"

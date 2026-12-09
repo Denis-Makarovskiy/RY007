@@ -21,6 +21,11 @@ public final class VendorProfile {
     public final List<String> batteryScreens;
     /** Подсказка подростку/родителю при настройке, по-русски. */
     public final String setupHint;
+    /**
+     * Пакеты-спутники, на которые распространяются те же поправки производителя, что и на агента: «Автозапуск» и
+     * «Нет ограничений» в батарее (приложение VPN без значка: открыть его экран нельзя, находим в списке приложений).
+     */
+    public final List<String> companionPackages = Collections.singletonList(VpnApp.PACKAGE);
 
     private VendorProfile(String id, boolean keepAliveService, long watchPollMs, List<String> autostart, List<String> battery,
                           String setupHint) {
@@ -43,7 +48,7 @@ public final class VendorProfile {
             java.util.Arrays.asList(
                     "com.miui.powerkeeper/com.miui.powerkeeper.ui.HiddenAppsConfigActivity"),
             "Xiaomi: включите «Автозапуск» для агента и поставьте «Нет ограничений» в настройках батареи приложения, "
-                    + "иначе система может усыпить агента при погашенном экране.");
+                    + "иначе система может усыпить агента при погашенном экране. То же для приложения «RY007 VPN» (в списке приложений, значка нет).");
 
     public static VendorProfile forDevice(String manufacturer, String brand) {
         String m = norm(manufacturer);

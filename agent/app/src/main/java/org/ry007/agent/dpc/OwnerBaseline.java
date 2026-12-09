@@ -9,6 +9,7 @@ import android.os.UserManager;
 
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
+import org.ry007.agent.core.VpnApp;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -55,6 +56,7 @@ public final class OwnerBaseline {
             AgentLog.e("setUninstallBlocked", e);
             missing.add("uninstall_not_blocked");
         }
+        protectVpnApp(c, dpm, admin, missing);
         List<String> restrictions = new ArrayList<>();
         restrictions.add(UserManager.DISALLOW_FACTORY_RESET);
         restrictions.add(UserManager.DISALLOW_SAFE_BOOT);
@@ -70,7 +72,8 @@ public final class OwnerBaseline {
         try {
             if (Build.VERSION.SDK_INT >= 30) {
                 dpm.setAutoTimeEnabled(admin, true);   // время сети включено и закреплено запретом смены
-                dpm.setUserControlDisabledPackages(admin, Collections.singletonList(c.getPackageName()));   // нельзя остановить или стереть данные
+                // нельзя остановить или стереть данные: агент и (если установлено) приложение VPN. Метод ЗАМЕНЯЕТ весь список.
+                dpm.setUserControlDisabledPackages(admin, protectedPackages(c));
             }
         } catch (RuntimeException e) {
             AgentLog.e("auto time / user control", e);
@@ -81,6 +84,35 @@ public final class OwnerBaseline {
         grant(dpm, admin, c, Manifest.permission.ACCESS_BACKGROUND_LOCATION);   // RY007-ASSUMPTION: на Android 12+ владелец может не получить датчики; проверить
         if (Build.VERSION.SDK_INT >= 33) grant(dpm, admin, c, Manifest.permission.POST_NOTIFICATIONS);
         return new Report(true, missing);
+    }
+
+    /** Пакеты, которые подросток не может остановить и у которых не может стереть данные. Приложение VPN — только когда оно есть. */
+    static List<String> protectedPackages(Context c) {
+        List<String> r = new ArrayList<>();
+        r.add(c.getPackageName());
+        if (isInstalled(c, VpnApp.PACKAGE)) r.add(VpnApp.PACKAGE);
+        return r;
+    }
+
+    /** Приложение VPN (ADR-008): удалить его нельзя; остановка и очистка данных запрещены в {@link #protectedPackages}. */
+    private static void protectVpnApp(Context c, DevicePolicyManager dpm, ComponentName admin, List<String> missing) {
+        if (!isInstalled(c, VpnApp.PACKAGE)) return;
+        try {
+            dpm.setUninstallBlocked(admin, VpnApp.PACKAGE, true);
+            if (!dpm.isUninstallBlocked(admin, VpnApp.PACKAGE)) missing.add("vpn_uninstall_not_blocked");
+        } catch (RuntimeException e) {
+            AgentLog.e("setUninstallBlocked vpn", e);
+            missing.add("vpn_uninstall_not_blocked");
+        }
+    }
+
+    private static boolean isInstalled(Context c, String pkg) {
+        try {
+            c.getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     private static void setRestriction(DevicePolicyManager dpm, ComponentName admin, UserManager um, String key, boolean on,
