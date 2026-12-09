@@ -1,0 +1,28 @@
+# Секреты и ключи
+.env*
+!*.example
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# Сборки
+*.apk
+*.aab
+build/
+dist/
+.gradle/
+local.properties
+.idea/
+
+# Python и Node
+__pycache__/
+.venv/
+venv/
+node_modules/
+
+# Данные
+data/
+*.db
+*.sqlite*
