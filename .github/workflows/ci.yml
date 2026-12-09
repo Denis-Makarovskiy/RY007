@@ -82,6 +82,13 @@ jobs:
           cache-dependency-path: |
             vpn/core/ctl/go.mod
             vpn/core/xraycore/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Логика обработчика (чистый Go)
         run: cd ctl && go vet ./... && go test -race -count=1 ./...
       - name: Обёртка Xray-core
@@ -90,7 +97,8 @@ jobs:
       - name: AAR ядра (gomobile bind)
         continue-on-error: true
         run: |
-          sdkmanager --install "ndk;27.2.12479018" >/dev/null
+          yes | sdkmanager --install "ndk;27.2.12479018" >/dev/null
+          export PATH="$PATH:$(go env GOPATH)/bin"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           cd xraycore
           go install golang.org/x/mobile/cmd/gomobile@$(go list -m -f '{{.Version}}' golang.org/x/mobile)
