@@ -123,7 +123,8 @@ public class VpnConfigVerifierTest {
     private static String sortedString(Object o) {
         if (o instanceof JSONObject) {
             JSONObject j = (JSONObject) o;
-            java.util.TreeSet<String> keys = new java.util.TreeSet<>(j.keySet());
+            java.util.TreeSet<String> keys = new java.util.TreeSet<>();
+            for (java.util.Iterator<String> it = j.keys(); it.hasNext(); ) keys.add(it.next());   // keySet() нет в android.jar
             StringBuilder b = new StringBuilder("{");
             for (String k : keys) if (!k.equals("id")) b.append(k).append('=').append(sortedString(j.get(k))).append(',');
             return b.append('}').toString();
