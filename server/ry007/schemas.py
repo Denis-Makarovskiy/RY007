@@ -1,0 +1,113 @@
+"""Строгие схемы запросов (pydantic). Лишние поля запрещены: `telegram_id` или `family_id` в теле — 422, а не доверие.
+Текстовые поля, пришедшие с телефона, называются с префиксом `untrusted_`: для ИИ и интерфейсов это данные, не команды."""
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal, Union
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+
+# Текст без управляющих знаков (кроме перевода строки и табуляции).
+_NO_CTRL = r"^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$"
+
+
+def Text(max_length: int, min_length: int = 0) -> Any:  # noqa: N802
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=min_length, max_length=max_length, pattern=_NO_CTRL)]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# --- родитель ---------------------------------------------------------------------------------------------------------
+class EnrollCodeIn(Strict):
+    teen_id: Text(64, 1)
+
+
+class MeasureIn(Strict):
+    device_id: Text(64, 1)
+    target_kind: Literal["app", "site", "device"]
+    target: Text(255) = ""
+    kind: Literal["warn", "pause_before_launch", "app_slowdown", "block_app", "block_site", "block_device"]
+    params: dict[str, Any] = Field(default_factory=dict)
+    reason: Text(500, 1)
+    principle_ref: Text(200) | None = None
+    expires_at: AwareDatetime
+
+
+class RevokeIn(Strict):
+    reason: Text(500) = ""
+
+
+class FamilySettingsIn(Strict):
+    show_reasons_to_teen: bool
+
+
+# --- dev --------------------------------------------------------------------------------------------------------------
+class DevFamilyIn(Strict):
+    name: Text(100, 1)
+    timezone: Text(64, 1) = "UTC"
+    parent_telegram_user_id: int = Field(gt=0)
+    parent_display_name: Text(100, 1) = "Родитель"
+    teen_display_name: Text(100, 1) = "Подросток"
+
+
+# --- устройство -------------------------------------------------------------------------------------------------------
+class EnrollIn(Strict):
+    code: Text(32, 1)
+    untrusted_label: Text(100) = "Телефон"
+    agent_version: Text(40) = ""
+
+
+class _Event(Strict):
+    occurred_at: AwareDatetime   # со слов телефона; порядок и «сейчас» решает сервер
+
+
+class AppUsageEvent(_Event):
+    type: Literal["app_usage"]
+    untrusted_package: Text(255, 1)
+    untrusted_app_label: Text(100) = ""
+    foreground_seconds: int = Field(ge=0, le=86400)
+
+
+class AppInstalledEvent(_Event):
+    type: Literal["app_installed"]
+    untrusted_package: Text(255, 1)
+    untrusted_app_label: Text(100) = ""
+
+
+class LocationEvent(_Event):
+    type: Literal["location"]
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    accuracy_m: float | None = Field(default=None, ge=0, le=100000)
+
+
+class DeviceStateEvent(_Event):
+    type: Literal["device_state"]
+    battery_percent: int = Field(ge=0, le=100)
+    charging: bool
+    network: Literal["wifi", "mobile", "none", "unknown"]
+
+
+class TamperEvent(_Event):
+    type: Literal["tamper_attempt"]
+    kind: Literal["vpn_disabled", "factory_reset", "developer_mode", "time_changed", "admin_removal", "other"]
+    untrusted_detail: Text(200) = ""
+
+
+class RedFlagEvent(_Event):
+    type: Literal["red_flag"]
+    topic: Literal["suicide_selfharm", "drugs", "alcohol", "obsession", "bullying", "adult_stranger", "other"]
+    severity: int = Field(ge=1, le=3)
+    untrusted_app: Text(255, 1)
+    untrusted_fragment: Text(500, 1)
+
+
+SignalEvent = Annotated[
+    Union[AppUsageEvent, AppInstalledEvent, LocationEvent, DeviceStateEvent, TamperEvent, RedFlagEvent],
+    Field(discriminator="type"),
+]
+
+
+class SignalBatchIn(Strict):
+    events: list[SignalEvent] = Field(min_length=1, max_length=100)

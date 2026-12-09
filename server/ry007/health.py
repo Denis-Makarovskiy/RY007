@@ -1,0 +1,90 @@
+"""Петля обратной связи: события работы функций (успех или сбой с причиной) и сводка для администратора.
+
+Измеряем: enroll (привязка устройства), policy (выдача политики), signals (приём сигналов). Успех пишется в той же
+транзакции, что и действие; сбой — отдельной транзакцией (основная откатилась). Сводка (`summary`) — функция для
+администратора, HTTP пока нет; `flags` — пороги, при которых флажок получаем мы, а не родитель."""
+from __future__ import annotations
+
+import sqlite3
+import uuid
+from datetime import datetime, timedelta
+
+from . import clock
+from .db import Database
+
+FEATURES = ("enroll", "policy", "signals")
+# Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
+ENROLL_MIN_ATTEMPTS = 5
+ENROLL_FAILURE_RATE = 0.5
+SILENT_DEVICE_HOURS = 24
+
+
+def record(con: sqlite3.Connection, feature: str, outcome: str, *, reason: str | None = None,
+           family_id: str | None = None, device_id: str | None = None, count: int = 1) -> None:
+    if feature not in FEATURES or outcome not in ("success", "failure"):
+        raise ValueError("неизвестная функция или исход")
+    con.execute(
+        "INSERT INTO feature_event(id, feature, outcome, reason, family_id, device_id, count, created_at) VALUES(?,?,?,?,?,?,?,?)",
+        (str(uuid.uuid4()), feature, outcome, reason, family_id, device_id, count, clock.iso(clock.now())))
+
+
+def record_failure(db: Database, feature: str, reason: str, *, family_id: str | None = None,
+                   device_id: str | None = None) -> None:
+    """Сбой пишем отдельной транзакцией: основная откатилась. Сам сбой записи не должен ломать ответ."""
+    try:
+        with db.transaction() as con:
+            record(con, feature, "failure", reason=reason, family_id=family_id, device_id=device_id)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def cleanup(con: sqlite3.Connection, keep_days: int = 90) -> int:
+    return con.execute("DELETE FROM feature_event WHERE created_at < ?",
+                       (clock.iso(clock.now() - timedelta(days=keep_days)),)).rowcount
+
+
+def summary(con: sqlite3.Connection, since: datetime | None = None, unknown_after_seconds: int = 1800) -> dict:
+    """Счётчики по функциям за период (по умолчанию за всё время) и воронка привязки."""
+    since_s = clock.iso(since) if since else "0000-01-01T00:00:00Z"
+    now_s = clock.iso(clock.now())
+    out: dict = {"since": since_s, "features": {}}
+    for feature in FEATURES:
+        rows = con.execute(
+            "SELECT outcome, reason, SUM(count) AS n FROM feature_event WHERE feature=? AND created_at>=? GROUP BY outcome, reason",
+            (feature, since_s)).fetchall()
+        item = {"success": 0, "failure": 0, "failure_reasons": {}}
+        for r in rows:
+            item[r["outcome"]] += r["n"]
+            if r["outcome"] == "failure":
+                item["failure_reasons"][r["reason"] or "unspecified"] = r["n"]
+        out["features"][feature] = item
+    issued = con.execute("SELECT COUNT(*) FROM enroll_code WHERE created_at>=?", (since_s,)).fetchone()[0]
+    used = con.execute("SELECT COUNT(*) FROM enroll_code WHERE created_at>=? AND used_at IS NOT NULL", (since_s,)).fetchone()[0]
+    abandoned = con.execute("SELECT COUNT(*) FROM enroll_code WHERE created_at>=? AND used_at IS NULL AND expires_at<=?",
+                            (since_s, now_s)).fetchone()[0]
+    out["enroll_funnel"] = {"codes_issued": issued, "codes_used": used, "codes_expired_unused": abandoned}
+    out["events_received"] = con.execute("SELECT COUNT(*) FROM signal WHERE received_at>=?", (since_s,)).fetchone()[0]
+    stale = clock.iso(clock.now() - timedelta(seconds=unknown_after_seconds))
+    out["devices"] = {
+        "active": con.execute("SELECT COUNT(*) FROM device WHERE status='active'").fetchone()[0],
+        "unknown_state": con.execute(
+            "SELECT COUNT(*) FROM device WHERE status='active' AND (last_seen_at IS NULL OR last_seen_at<?)", (stale,)).fetchone()[0],
+    }
+    return out
+
+
+def flags(con: sqlite3.Connection) -> list[str]:
+    """Флажки для администратора (без тревоги родителям)."""
+    result: list[str] = []
+    enroll = summary(con)["features"]["enroll"]
+    attempts = enroll["success"] + enroll["failure"]
+    if attempts >= ENROLL_MIN_ATTEMPTS and enroll["failure"] / attempts > ENROLL_FAILURE_RATE:
+        result.append("enroll_failure_rate_high")
+    silent_cut = clock.iso(clock.now() - timedelta(hours=SILENT_DEVICE_HOURS))
+    n = con.execute("SELECT COUNT(*) FROM device WHERE status='active' AND (last_seen_at IS NULL OR last_seen_at<?)",
+                    (silent_cut,)).fetchone()[0]
+    if n:
+        result.append("silent_devices")
+    if con.execute("SELECT COUNT(*) FROM enroll_code WHERE used_at IS NULL AND expires_at<=?", (clock.iso(clock.now()),)).fetchone()[0]:
+        result.append("enroll_codes_abandoned")
+    return result

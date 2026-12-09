@@ -1,0 +1,89 @@
+"""API устройства (телефон): привязка, политика, сигналы, публичный ключ."""
+from __future__ import annotations
+
+import json
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, Request
+from fastapi.responses import JSONResponse
+
+from . import audit, clock, devices, health, measures, signals, signing
+from .api_common import run_idempotent
+from .auth_device import DevicePrincipal, require_device
+from .ctx import Ctx, get_ctx
+from .errors import ApiError
+from .schemas import EnrollIn, SignalBatchIn
+from .tokens import hash_token
+
+router = APIRouter(prefix="/v1", tags=["device"])
+IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
+Context = Annotated[Ctx, Depends(get_ctx)]
+
+
+def _client_ip(request: Request) -> str:
+    # Заголовкам прокси не доверяем: берём адрес соединения.
+    return request.client.host if request.client else "unknown"
+
+
+@router.get("/public-key")
+def public_key(ctx: Context) -> dict:
+    """Публичный ключ проверки подписи политики (телефон сверяет его с зашитым в сборку)."""
+    if ctx.signer is None:
+        raise ApiError(503, "temporarily_unavailable", "Ключ подписи не настроен.")
+    return ctx.signer.public_info()
+
+
+@router.post("/device/enroll")
+def enroll(body: EnrollIn, request: Request, ctx: Context, key: IdemKey = None) -> JSONResponse:
+    if not ctx.enroll_limiter.allow(_client_ip(request)):
+        health.record_failure(ctx.db, "enroll", "rate_limited")
+        raise ApiError(429, "rate_limited", "Слишком много попыток. Подождите минуту.", {"Retry-After": "60"})
+    code_hash = hash_token(devices.normalize_code(body.code))
+    try:
+        return run_idempotent(
+            ctx, request, scope=f"enroll:{code_hash}", key_header=key, body=body.model_dump(mode="json"),
+            handler=lambda con, rid: devices.enroll(con, code=body.code, label=body.untrusted_label,
+                                                    agent_version=body.agent_version, request_id=rid),
+            redact=lambda resp: {"device_id": resp["device_id"]},
+            reissue=lambda con, stored, rid: devices.reissue_token(con, stored, rid))
+    except ApiError as e:
+        if e.error in ("enroll_code_invalid", "enroll_code_expired", "enroll_replay_refused", "idempotency_key_reused"):
+            health.record_failure(ctx.db, "enroll", e.error)
+        raise
+
+
+@router.get("/device/policy")
+def policy(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_device("policy"))]) -> dict:
+    """Подписанная политика: активные меры + версия + server_time. `envelope` — base64url байтов JSON, подпись — над
+    `ry007/policy/v1\\n || envelope`. Телефон проверяет подпись публичным ключом и только потом читает envelope."""
+    if ctx.signer is None:
+        health.record_failure(ctx.db, "policy", "signing_key_missing", family_id=dev.family_id, device_id=dev.device_id)
+        raise ApiError(503, "temporarily_unavailable", "Ключ подписи не настроен.")
+    with ctx.db.transaction() as con:
+        pol = measures.policy_for_device(con, dev.device_id)
+        envelope = json.dumps(pol, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        con.execute("UPDATE device SET last_seen_at=? WHERE id=?", (clock.iso(clock.now()), dev.device_id))
+        health.record(con, "policy", "success", family_id=dev.family_id, device_id=dev.device_id)
+    return {"key_id": ctx.signer.key_id, "version": pol["version"], "server_time": pol["server_time"],
+            "envelope": signing.b64u_encode(envelope), "signature": ctx.signer.sign(envelope)}
+
+
+@router.post("/device/signals")
+def post_signals(body: SignalBatchIn, request: Request, ctx: Context,
+                 dev: Annotated[DevicePrincipal, Depends(require_device("signals"))], key: IdemKey = None) -> JSONResponse:
+    def handler(con, rid):  # noqa: ANN001, ANN202
+        con.execute("UPDATE device SET last_seen_at=? WHERE id=?", (clock.iso(clock.now()), dev.device_id))
+        # tamper_attempt и red_flag попадают в аудит: это события безопасности
+        for ev in body.events:
+            if ev.type == "tamper_attempt":
+                audit.write(con, family_id=dev.family_id, actor_type="device", actor_id=dev.device_id,
+                            action="signal.tamper_attempt", object_type="device", object_id=dev.device_id,
+                            request_id=rid, details={"kind": ev.kind})
+        return 202, signals.ingest(con, family_id=dev.family_id, device_id=dev.device_id, events=body.events)
+
+    try:
+        return run_idempotent(ctx, request, scope=f"device:{dev.device_id}", key_header=key,
+                              body=body.model_dump(mode="json"), handler=handler)
+    except ApiError as e:
+        health.record_failure(ctx.db, "signals", e.error, family_id=dev.family_id, device_id=dev.device_id)
+        raise
