@@ -1,0 +1,109 @@
+package org.ry007.agent.dpc;
+
+import android.Manifest;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.os.Build;
+import android.os.UserManager;
+
+import org.ry007.agent.Agent;
+import org.ry007.agent.AgentLog;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Защита самого агента (идемпотентно, вызывается при привязке, загрузке и каждой синхронизации):
+ * запрет удаления, сброса к заводским, безопасного режима, режима разработчика/отладки по USB, добавления пользователей и
+ * рабочих профилей, смены даты и времени; запрет остановки и очистки данных агента пользователем; выдача себе разрешений.
+ * Результат читается обратно: чего не хватает, возвращается в списке (для события enforcement_degraded).
+ */
+public final class OwnerBaseline {
+    public static final class Report {
+        public final boolean owner;
+        public final List<String> missing;
+
+        Report(boolean owner, List<String> missing) {
+            this.owner = owner;
+            this.missing = missing;
+        }
+    }
+
+    private OwnerBaseline() {}
+
+    public static ComponentName admin(Context c) {
+        return new ComponentName(c, AgentAdminReceiver.class);
+    }
+
+    public static boolean isOwner(Context c) {
+        DevicePolicyManager dpm = (DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        return dpm != null && dpm.isDeviceOwnerApp(c.getPackageName());
+    }
+
+    public static Report apply(Agent agent) {
+        Context c = agent.context;
+        DevicePolicyManager dpm = (DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        if (dpm == null || !dpm.isDeviceOwnerApp(c.getPackageName())) return new Report(false, Collections.singletonList("not_owner"));
+        ComponentName admin = admin(c);
+        List<String> missing = new ArrayList<>();
+        try {
+            dpm.setUninstallBlocked(admin, c.getPackageName(), true);
+            if (!dpm.isUninstallBlocked(admin, c.getPackageName())) missing.add("uninstall_not_blocked");
+        } catch (RuntimeException e) {
+            AgentLog.e("setUninstallBlocked", e);
+            missing.add("uninstall_not_blocked");
+        }
+        List<String> restrictions = new ArrayList<>();
+        restrictions.add(UserManager.DISALLOW_FACTORY_RESET);
+        restrictions.add(UserManager.DISALLOW_SAFE_BOOT);
+        restrictions.add(UserManager.DISALLOW_ADD_USER);
+        restrictions.add(UserManager.DISALLOW_ADD_MANAGED_PROFILE);
+        restrictions.add(UserManager.DISALLOW_CONFIG_DATE_TIME);
+        // Отладка по USB и режим разработчика: по умолчанию запрещены; для разработки отключаются (DebugAccess).
+        String debug = UserManager.DISALLOW_DEBUGGING_FEATURES;
+        boolean lock = DebugAccess.lockdown(agent);
+        UserManager um = (UserManager) c.getSystemService(Context.USER_SERVICE);
+        for (String r : restrictions) setRestriction(dpm, admin, um, r, true, missing);
+        setRestriction(dpm, admin, um, debug, lock, missing);
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                dpm.setAutoTimeEnabled(admin, true);   // время сети включено и закреплено запретом смены
+                dpm.setUserControlDisabledPackages(admin, Collections.singletonList(c.getPackageName()));   // нельзя остановить или стереть данные
+            }
+        } catch (RuntimeException e) {
+            AgentLog.e("auto time / user control", e);
+            missing.add("user_control_missing");
+        }
+        grant(dpm, admin, c, Manifest.permission.ACCESS_FINE_LOCATION);
+        grant(dpm, admin, c, Manifest.permission.ACCESS_COARSE_LOCATION);
+        grant(dpm, admin, c, Manifest.permission.ACCESS_BACKGROUND_LOCATION);   // RY007-ASSUMPTION: на Android 12+ владелец может не получить датчики; проверить
+        if (Build.VERSION.SDK_INT >= 33) grant(dpm, admin, c, Manifest.permission.POST_NOTIFICATIONS);
+        return new Report(true, missing);
+    }
+
+    private static void setRestriction(DevicePolicyManager dpm, ComponentName admin, UserManager um, String key, boolean on,
+                                       List<String> missing) {
+        try {
+            if (on) dpm.addUserRestriction(admin, key);
+            else dpm.clearUserRestriction(admin, key);
+            if (um != null && um.hasUserRestriction(key) != on) missing.add("restriction_" + short_(key));
+        } catch (RuntimeException e) {
+            AgentLog.e("restriction " + key, e);
+            missing.add("restriction_" + short_(key));
+        }
+    }
+
+    private static String short_(String key) {
+        return key.replace("no_", "").replaceAll("[^a-z0-9_]", "_");
+    }
+
+    private static void grant(DevicePolicyManager dpm, ComponentName admin, Context c, String permission) {
+        try {
+            dpm.setPermissionGrantState(admin, c.getPackageName(), permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+        } catch (RuntimeException e) {
+            AgentLog.w("grant refused: " + permission);
+        }
+    }
+}

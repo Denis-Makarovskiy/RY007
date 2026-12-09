@@ -50,3 +50,17 @@ jobs:
         working-directory: miniapp
       - run: node tests/run.js
         working-directory: miniapp
+
+  agent-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest

@@ -207,3 +207,31 @@ def test_health_cleanup_and_unknown_feature(env):
     with clock.frozen(clock.now() + timedelta(days=91)):
         with env.ctx.db.transaction() as con:
             assert health.cleanup(con) == 1
+
+
+def test_agent_signal_types_and_health(env, device):
+    events = [
+        {"type": "appeal", "occurred_at": T0, "measure_id": "3f2b8c1e-aaaa-bbbb-cccc-000000000001", "untrusted_text": "Я делал уроки"},
+        {"type": "agent_event", "occurred_at": T0, "name": "policy_applied"},
+        {"type": "agent_event", "occurred_at": T0, "name": "policy_rejected", "reason": "bad_signature"},
+        {"type": "agent_event", "occurred_at": T0, "name": "signals_send_failed", "reason": "http_500", "count": 3},
+        {"type": "agent_event", "occurred_at": T0, "name": "measure_deferred", "reason": "needs_vpn"},
+        {"type": "tamper_attempt", "occurred_at": T0, "kind": "signature_invalid"},
+        {"type": "device_state", "occurred_at": T0, "battery_percent": 55, "charging": True, "network": "mobile",
+         "last_policy_at": "2026-12-09T09:55:00Z", "policy_version": "abc123", "agent_version": "0.1.0", "safe_mode": False},
+    ]
+    r = _post(env, device, events)
+    assert r.status_code == 202 and r.json()["accepted"] == 7
+    with env.ctx.db.read() as con:
+        s = health.summary(con)["features"]["agent"]
+        assert s["failure_reasons"] == {"policy_rejected:bad_signature": 1, "signals_send_failed:http_500": 3}
+        assert s["success_reasons"] == {"policy_applied": 1, "measure_deferred": 1}
+        assert con.execute("SELECT COUNT(*) FROM audit_log WHERE action='signal.appeal'").fetchone()[0] == 1
+    types = {s["type"] for s in env.client.get("/v1/parent/signals?limit=50", headers=env.parent_headers(key=None)).json()["signals"]}
+    assert {"appeal", "agent_event"} <= types
+
+
+def test_agent_event_bad_values_rejected(env, device):
+    assert _post(env, device, [{"type": "agent_event", "occurred_at": T0, "name": "wipe_phone"}]).status_code == 422
+    assert _post(env, device, [{"type": "agent_event", "occurred_at": T0, "name": "policy_applied", "reason": "Bad Reason!"}]).status_code == 422
+    assert _post(env, device, [{"type": "appeal", "occurred_at": T0, "measure_id": "x y"}]).status_code == 422

@@ -1,0 +1,247 @@
+package org.ry007.agent.signals;
+
+import android.app.AppOpsManager;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Process;
+
+import org.ry007.agent.Agent;
+import org.ry007.agent.AgentLog;
+import org.ry007.agent.core.InstallDiff;
+import org.ry007.agent.core.SignalEvents;
+import org.ry007.agent.core.TextFile;
+import org.ry007.agent.core.UsageAggregator;
+import org.ry007.agent.core.UsageFromEvents;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/** Сбор сигналов в очередь: app_usage, app_installed, location, device_state и счётчики работы агента (петля обратной связи). */
+public final class SignalCollector {
+    private static final long USAGE_EVERY_MS = 60 * 60_000L;
+    private static final long STATE_EVERY_MS = 15 * 60_000L;
+    private static final long STATS_EVERY_MS = 60 * 60_000L;
+    private static final long MAX_BACK_MS = 24 * 3600_000L;
+
+    private final Agent agent;
+    private final Context c;
+
+    public SignalCollector(Agent agent) {
+        this.agent = agent;
+        this.c = agent.context;
+    }
+
+    public static boolean usageAccessGranted(Context c) {
+        AppOpsManager ops = (AppOpsManager) c.getSystemService(Context.APP_OPS_SERVICE);
+        if (ops == null) return false;
+        return ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.getPackageName())
+                == AppOpsManager.MODE_ALLOWED;
+    }
+
+    /** Один проход по всем видам сигналов; каждый вид сам решает, пора ли. Исключения вида не мешают остальным. */
+    public void collectAll() {
+        long now = System.currentTimeMillis();
+        safely("device_state", () -> collectDeviceState(now));
+        safely("installs", this::collectInstalls);
+        safely("usage", () -> collectUsage(now));
+        safely("location", () -> collectLocation(now));
+        safely("stats", () -> flushStats(now));
+    }
+
+    private void safely(String what, Runnable r) {
+        try {
+            r.run();
+        } catch (RuntimeException e) {
+            AgentLog.e("collect " + what, e);
+        }
+    }
+
+    // --- состояние устройства --------------------------------------------------------------------------------------
+    void collectDeviceState(long now) {
+        if (now - agent.state.getLong("state_sent_ms", 0) < STATE_EVERY_MS && now >= agent.state.getLong("state_sent_ms", 0)) return;
+        agent.state.putLong("state_sent_ms", now);
+        Intent bat = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int level = 0;
+        boolean charging = false;
+        if (bat != null) {
+            int l = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int s = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            level = l < 0 || s <= 0 ? 0 : l * 100 / s;
+            int st = bat.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL;
+        }
+        agent.queue.enqueue(SignalEvents.deviceState(agent.eventTime(), level, charging, network(), agent.state.getLong("last_policy_at_ms", 0),
+                agent.state.get("last_policy_version"), agent.versionName(), agent.guard.isSafe()));
+    }
+
+    private String network() {
+        ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return "unknown";
+        Network n = cm.getActiveNetwork();
+        if (n == null) return "none";
+        NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+        if (caps == null) return "unknown";
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "wifi";
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "mobile";
+        return "unknown";
+    }
+
+    // --- установленные приложения ----------------------------------------------------------------------------------
+    /** Вызывается и при PACKAGE_ADDED (сразу), и в общем проходе. */
+    public void collectInstalls() {
+        synchronized (SignalCollector.class) {
+            collectInstallsLocked();
+        }
+    }
+
+    private void collectInstallsLocked() {
+        PackageManager pm = c.getPackageManager();
+        Set<String> now = new TreeSet<>();
+        for (ApplicationInfo ai : pm.getInstalledApplications(0)) now.add(ai.packageName);
+        TextFile known = new TextFile(new File(agent.dir, "known_pkgs.txt"));
+        String prev = known.read();
+        Set<String> before = new TreeSet<>();
+        if (prev != null && !prev.isEmpty()) Collections.addAll(before, prev.split("\n"));
+        for (String pkg : InstallDiff.added(before, now, prev == null)) {
+            agent.queue.enqueue(SignalEvents.appInstalled(agent.eventTime(), pkg, label(pm, pkg)));
+        }
+        try {
+            known.write(String.join("\n", now));
+        } catch (IOException e) {
+            AgentLog.e("known pkgs write", e);
+        }
+    }
+
+    private static String label(PackageManager pm, String pkg) {
+        try {
+            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
+        } catch (PackageManager.NameNotFoundException e) {
+            return "";
+        }
+    }
+
+    // --- использование приложений ----------------------------------------------------------------------------------
+    void collectUsage(long now) {
+        if (!usageAccessGranted(c)) return;
+        long begin = agent.state.getLong("usage_cursor_ms", 0);
+        if (begin == 0 || now - begin > MAX_BACK_MS || begin > now) begin = now - USAGE_EVERY_MS;
+        if (now - begin < USAGE_EVERY_MS && agent.state.getLong("usage_cursor_ms", 0) != 0) return;
+        UsageStatsManager usm = (UsageStatsManager) c.getSystemService(Context.USAGE_STATS_SERVICE);
+        if (usm == null) return;
+        UsageEvents ev = usm.queryEvents(begin, now);
+        UsageFromEvents calc = new UsageFromEvents(agent.state.get("usage_open_pkg"), agent.state.getLong("usage_open_since", begin));
+        UsageEvents.Event e = new UsageEvents.Event();
+        while (ev.hasNextEvent()) {
+            ev.getNextEvent(e);
+            calc.add(e.getEventType(), e.getPackageName(), e.getTimeStamp());
+        }
+        UsageFromEvents.Result r = calc.finish(now);
+        List<UsageAggregator.Entry> raw = new ArrayList<>();
+        for (Map.Entry<String, Long> en : r.foregroundMs.entrySet()) raw.add(new UsageAggregator.Entry(en.getKey(), en.getValue()));
+        PackageManager pm = c.getPackageManager();
+        long at = agent.eventTime();
+        for (UsageAggregator.Entry en : UsageAggregator.select(raw, c.getPackageName())) {
+            agent.queue.enqueue(SignalEvents.appUsage(at, en.pkg, label(pm, en.pkg), (int) (en.foregroundMs / 1000)));
+        }
+        agent.state.putLong("usage_cursor_ms", now);
+        if (r.openPkg != null) {
+            agent.state.put("usage_open_pkg", r.openPkg);
+            agent.state.putLong("usage_open_since", r.openSinceMs);
+        } else {
+            agent.state.remove("usage_open_pkg");
+        }
+    }
+
+    // --- геолокация -------------------------------------------------------------------------------------------------
+    /** Раз в location_interval_min минут (0 или нет ключа — выключено; интервал приходит из QR, позже из политики). */
+    void collectLocation(long now) {
+        long interval = agent.state.getLong("location_interval_min", 0) * 60_000L;
+        if (interval <= 0) return;
+        if (now - agent.state.getLong("location_sent_ms", 0) < interval && now >= agent.state.getLong("location_sent_ms", 0)) return;
+        locateOnce();
+    }
+
+    /** Одна точка немедленно (по запросу родителя, когда он появится в политике). */
+    public void locateOnce() {
+        if (c.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            agent.eventThrottled("enforcement_degraded", "location_permission_missing", 24 * 3_600_000L);
+            return;
+        }
+        LocationManager lm = (LocationManager) c.getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) return;
+        agent.state.putLong("location_sent_ms", System.currentTimeMillis());
+        final Location[] got = new Location[1];
+        String provider = lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ? LocationManager.GPS_PROVIDER
+                : lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ? LocationManager.NETWORK_PROVIDER : null;
+        if (provider == null) {
+            agent.eventThrottled("enforcement_degraded", "location_off", 24 * 3_600_000L);
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                final CountDownLatch done = new CountDownLatch(1);
+                lm.getCurrentLocation(provider, null, Runnable::run, loc -> {
+                    got[0] = loc;
+                    done.countDown();
+                });
+                //noinspection ResultOfMethodCallIgnored
+                done.await(30, TimeUnit.SECONDS);
+            } else {
+                got[0] = lm.getLastKnownLocation(provider);   // RY007-ASSUMPTION: на Android 10 берём последнюю известную точку
+            }
+        } catch (SecurityException e) {
+            agent.eventThrottled("enforcement_degraded", "location_permission_missing", 24 * 3_600_000L);
+            return;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        Location l = got[0];
+        if (l == null) return;
+        agent.queue.enqueue(SignalEvents.location(agent.eventTime(), l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : -1));
+    }
+
+    // --- счётчики работы (петля обратной связи) ---------------------------------------------------------------------
+    /** Раз в час превращает накопленные счётчики отправки в события; сами события отправку не считают, цикла нет. */
+    void flushStats(long now) {
+        long last = agent.state.getLong("stats_flushed_ms", 0);
+        if (last != 0 && now - last < STATS_EVERY_MS && now >= last) return;
+        agent.state.putLong("stats_flushed_ms", now);
+        long sent = agent.state.getLong("stat_sent", 0);
+        long failed = agent.state.getLong("stat_failed", 0);
+        if (sent > 0) agent.event("signals_sent", null, (int) Math.min(sent, 100000));
+        if (failed > 0) {
+            String reason = agent.state.get("stat_failed_reason");
+            agent.event("signals_send_failed", reason == null ? "unknown" : reason, (int) Math.min(failed, 100000));
+        }
+        long dropped = agent.queue.dropped();
+        long reported = agent.state.getLong("stat_dropped_reported", 0);
+        if (dropped > reported) {
+            agent.event("signals_send_failed", "queue_overflow", (int) Math.min(dropped - reported, 100000));
+            agent.state.putLong("stat_dropped_reported", dropped);
+        }
+        agent.state.putLong("stat_sent", 0);
+        agent.state.putLong("stat_failed", 0);
+        agent.state.remove("stat_failed_reason");
+    }
+}

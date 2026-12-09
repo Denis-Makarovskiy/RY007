@@ -8,7 +8,7 @@ import uuid
 
 from . import clock, health
 from .notify import outbox
-from .schemas import RedFlagEvent, SignalEvent, TamperEvent
+from .schemas import AgentEvent, RedFlagEvent, SignalEvent, TamperEvent
 
 LIST_LIMIT_MAX = 200
 
@@ -34,11 +34,26 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
             flags += 1
             # в очередь уведомлений, в той же транзакции; от Telegram приём не зависит
             outbox.enqueue_red_flag(con, family_id=family_id, device_id=device_id, red_flag_id=flag_id, topic=ev.topic)
+        elif isinstance(ev, AgentEvent):
+            _record_agent_event(con, family_id, device_id, ev)
         elif isinstance(ev, TamperEvent):
             outbox.enqueue_tamper(con, family_id=family_id, device_id=device_id, signal_id=sid, kind=ev.kind,
                                   occurred_at=phone_time)
     health.record(con, "signals", "success", family_id=family_id, device_id=device_id, count=len(events))
     return {"accepted": len(events), "red_flags": flags, "server_time": received}
+
+
+# Успехи работы агента; остальные имена — сбои с причиной (в журнале работы функции `agent`).
+_AGENT_OK = {"policy_applied", "signals_sent", "safe_mode_exited"}
+_AGENT_INFO = {"measure_deferred"}   # не сбой и не успех работы: мера принята, но применить её нечем (нужен VPN-модуль)
+
+
+def _record_agent_event(con: sqlite3.Connection, family_id: str, device_id: str, ev: AgentEvent) -> None:
+    if ev.name in _AGENT_OK or ev.name in _AGENT_INFO:
+        health.record(con, "agent", "success", reason=ev.name, family_id=family_id, device_id=device_id, count=ev.count)
+    else:
+        health.record(con, "agent", "failure", reason=f"{ev.name}:{ev.reason}" if ev.reason else ev.name,
+                      family_id=family_id, device_id=device_id, count=ev.count)
 
 
 def list_signals(con: sqlite3.Connection, family_id: str, *, device_id: str | None = None, type_: str | None = None,

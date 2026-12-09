@@ -1,0 +1,95 @@
+package org.ry007.agent;
+
+/**
+ * Тексты экрана (русский). Строки в Java, а не в res/values: экраны строятся кодом, и логику можно собирать и проверять
+ * без Android SDK. Перевод на другие языки вынесем в ресурсы, когда они понадобятся.
+ */
+public final class T {
+    private T() {}
+
+    public static final int TERMS_VERSION = 1;
+
+    public static final String APP_NAME = "RY007";
+    public static final String TERMS_TITLE = "Условия пользования телефоном";
+    public static final String TERMS_BODY =
+            "Этот телефон подключён к родительскому контролю RY007. Прочитайте, что это значит.\n\n"
+            + "Телефон остаётся обычным: по умолчанию ничего не запрещено. Ограничение появляется, только когда есть конкретный "
+            + "риск, и у него всегда есть срок. Когда срок кончается, мера снимается сама.\n\n"
+            + "Что видит родитель:\n"
+            + "• какие приложения вы открываете и сколько времени;\n"
+            + "• какие приложения установлены новые;\n"
+            + "• где находится телефон: по просьбе родителя и по правилам семьи;\n"
+            + "• состояние телефона: заряд, связь, когда он был на связи;\n"
+            + "• попытки обойти контроль: выключить агента, сбросить телефон, включить режим разработчика, сменить время.\n\n"
+            + "Опасные темы в переписке. Телефон сам распознаёт опасные темы: самоповреждение и суицид, наркотики, алкоголь, "
+            + "одержимость, травлю, взрослых незнакомцев. Если тема найдена, родителю уходит только тема, серьёзность, "
+            + "приложение, время и короткий фрагмент текста. Вся переписка остаётся на телефоне. Родитель переписку не читает.\n\n"
+            + "Меры. Бывают предупреждение, пауза перед запуском приложения, замедление приложения и блокировка. "
+            + "Когда мера срабатывает, вы видите её причину, если родитель не выключил показ причин. "
+            + "Любое решение можно оспорить: кнопка «Оспорить» отправляет ваше возражение родителю.\n\n"
+            + "Агент нельзя удалить или отключить: он управляет устройством. Экстренный вызов работает всегда.";
+    public static final String AGREE = "Согласен";
+    public static final String DISAGREE = "Не согласен";
+    public static final String DISAGREE_NOTE = "Без согласия телефон привязать нельзя. Поговорите с родителем.";
+
+    public static final String ENROLL_TITLE = "Привязка к родителю";
+    public static final String ENROLL_HINT = "Введите код, который родитель получил в приложении: пример ABCDE-23456.";
+    public static final String SERVER_HINT = "Адрес сервера (https://...)";
+    public static final String CODE_HINT = "Код привязки";
+    public static final String ENROLL_BUTTON = "Привязать";
+    public static final String ENROLLING = "Привязываю...";
+
+    public static final String STATUS_TITLE = "Агент RY007";
+    public static final String OPEN_BY_DEFAULT = "Телефон открыт. Ограничения включаются только на срок и с причиной.";
+    public static final String NO_MEASURES = "Сейчас нет действующих мер.";
+    public static final String MEASURES_TITLE = "Действующие меры";
+    public static final String SYNC_NOW = "Обновить сейчас";
+    public static final String APPEAL = "Оспорить";
+    public static final String APPEAL_SENT = "Возражение отправлено родителю.";
+    public static final String APPEAL_WAIT = "Возражение уже отправлено. Подождите ответа родителя.";
+    public static final String EMERGENCY = "Экстренный вызов";
+
+    public static final String BLOCKED_TITLE = "Телефон заблокирован родителем";
+    public static final String BLOCKED_NO_REASON = "Родитель включил блокировку телефона.";
+    public static final String SUSPENDED_TITLE = "Приложение приостановлено";
+    public static final String GATE_WARN_TITLE = "Это приложение под присмотром";
+    public static final String GATE_PAUSE_TITLE = "Подумайте, точно ли открыть";
+    public static final String GATE_NO_REASON = "Родитель включил для этого приложения предупреждение.";
+    public static final String GATE_OPEN = "Всё равно открыть";
+    public static final String GATE_CANCEL = "Не открывать";
+    public static String gateWait(int seconds) { return "Подождите " + seconds + " с"; }
+
+    public static String reason(String reason) { return "Причина: " + reason; }
+    public static String until(String when) { return "Действует до " + when; }
+
+    public static final String SETUP_TITLE = "Нужно включить";
+    public static final String SETUP_USAGE = "Доступ к статистике использования";
+    public static final String SETUP_USAGE_WHY = "Без него агент не видит запуск приложений: паузы и предупреждения не работают.";
+    public static final String SETUP_BATTERY = "Работа без ограничений батареи";
+    public static final String SETUP_AUTOSTART = "Автозапуск (Xiaomi)";
+    public static final String SETUP_NOTIF = "Уведомления";
+    public static final String SETUP_LOCATION = "Геолокация";
+    public static final String SETUP_OPEN = "Открыть";
+    public static final String SETUP_DONE = "Готово";
+    public static final String SETUP_CONFIRM = "Я включил";
+
+    public static final String NOT_OWNER = "Агент не назначен владельцем устройства: защита от удаления и меры не работают. Нужна установка по QR при первой настройке телефона.";
+    public static final String SAFE_MODE = "Безопасный режим: после сбоев агент держит последнюю рабочую политику.";
+    public static final String REVOKED = "Родитель отвязал этот телефон. Меры сняты.";
+    public static final String CREDS_UNREADABLE = "Привязка не читается (ключ хранилища сброшен). Нужна новая привязка.";
+    public static final String POLICY_UNKNOWN = "Политика ещё не получена: статус неизвестен.";
+
+    public static String enrollError(String code) {
+        switch (code == null ? "" : code) {
+            case "enroll_code_invalid": return "Код не подходит. Проверьте и введите ещё раз.";
+            case "enroll_code_expired": return "Срок кода истёк. Попросите родителя выдать новый.";
+            case "rate_limited": return "Слишком много попыток. Подождите минуту.";
+            case "bad_server": return "Адрес сервера не подходит: нужен адрес вида https://...";
+            case "pin_mismatch": return "Ключ сервера не совпал с ожидаемым. Привязка остановлена: проверьте QR или адрес.";
+            case "bad_key": return "Сервер вернул неверный ключ подписи.";
+            case "network": return "Нет связи с сервером. Проверьте интернет и повторите.";
+            case "storage": return "Не удалось сохранить привязку на телефоне.";
+            default: return "Не удалось привязать (" + code + "). Повторите позже.";
+        }
+    }
+}
