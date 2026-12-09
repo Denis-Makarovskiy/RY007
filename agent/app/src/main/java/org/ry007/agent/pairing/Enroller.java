@@ -7,6 +7,7 @@ import org.json.JSONObject;
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.Base64Url;
+import org.ry007.agent.core.Consent;
 import org.ry007.agent.core.KeyPin;
 import org.ry007.agent.core.ServerUrl;
 import org.ry007.agent.net.ApiClient;
@@ -64,8 +65,15 @@ public final class Enroller {
         }
         String body;
         try {
-            body = new JSONObject().put("code", code.trim()).put("untrusted_label", Build.MODEL == null ? "Телефон" : Build.MODEL)
-                    .put("agent_version", agent.versionName()).toString();
+            JSONObject req = new JSONObject().put("code", code.trim()).put("untrusted_label", Build.MODEL == null ? "Телефон" : Build.MODEL)
+                    .put("agent_version", agent.versionName());
+            // Согласие подростка (S1D): версия условий и время; сервер запишет своё время. Нет записи — не отправляем.
+            Consent.addTo((k, v) -> {
+                try {
+                    req.put(k, v);
+                } catch (JSONException ignored) { /* ключ не null */ }
+            }, Consent.read(agent.state));
+            body = req.toString();
         } catch (JSONException e) {
             return new Result(false, "bad_code");
         }

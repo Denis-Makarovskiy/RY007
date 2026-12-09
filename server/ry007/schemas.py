@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 # Текст без управляющих знаков (кроме перевода строки и табуляции).
 _NO_CTRL = r"^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$"
@@ -68,6 +68,15 @@ class EnrollIn(Strict):
     code: Text(32, 1)
     untrusted_label: Text(100) = "Телефон"
     agent_version: Text(40) = ""
+    # Согласие подростка с условиями (S1D). Оба поля вместе или ни одного; время — со слов телефона, только для справки.
+    terms_version: int | None = Field(default=None, ge=1, le=10000)
+    terms_accepted_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def _terms_together(self) -> "EnrollIn":
+        if (self.terms_version is None) != (self.terms_accepted_at is None):
+            raise ValueError("terms_version и terms_accepted_at передаются вместе")
+        return self
 
 
 class _Event(Strict):
