@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 
-from .. import audit, clock, families, health, parent_service
+from .. import audit, clock, devices, families, health, parent_service
 from ..ctx import Ctx
 from ..errors import ApiError
 from ..mcp import tokens as mcp_tokens
@@ -184,7 +184,8 @@ class BotHandler:
                 contact = texts.age_text(st["last_contact_age_seconds"]) if st["last_contact_age_seconds"] is not None else "ещё не выходило"
                 lines.append(f"• {teens.get(d['teen_id'], 'Подросток')}, {texts.quote(d['label'], 60)}\n"
                              f"  Статус: {st['status']} — {STATUS_RU[st['status']]}{reason}\n"
-                             f"  Последний контакт: {contact} ({texts.fmt_time(st['last_contact_at'], tz)})")
+                             f"  Последний контакт: {contact} ({texts.fmt_time(st['last_contact_at'], tz)})\n"
+                             f"  {devices.terms_text(st['terms']['version'], st['terms']['accepted_at'], tz)}")
         if not lines:
             return [Reply(tg_id, "Устройств пока нет. Привязать телефон: /add_phone")]
         note = "\n\n«Неизвестно» значит, что свежих данных нет, а не что всё хорошо."

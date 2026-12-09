@@ -8,7 +8,7 @@ import uuid
 
 from . import clock, health
 from .notify import outbox
-from .schemas import AgentEvent, RedFlagEvent, SignalEvent, TamperEvent
+from .schemas import AgentEvent, AppealEvent, RedFlagEvent, SignalEvent, TamperEvent
 
 LIST_LIMIT_MAX = 200
 
@@ -34,6 +34,8 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
             flags += 1
             # в очередь уведомлений, в той же транзакции; от Telegram приём не зависит
             outbox.enqueue_red_flag(con, family_id=family_id, device_id=device_id, red_flag_id=flag_id, topic=ev.topic)
+        elif isinstance(ev, AppealEvent):
+            outbox.enqueue_appeal(con, family_id=family_id, device_id=device_id, signal_id=sid, measure_id=ev.measure_id)
         elif isinstance(ev, AgentEvent):
             _record_agent_event(con, family_id, device_id, ev)
         elif isinstance(ev, TamperEvent):
@@ -86,7 +88,8 @@ def list_red_flags(con: sqlite3.Connection, family_id: str, *, device_id: str | 
 
 def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknown_after_seconds: int) -> dict | None:
     """Состояние устройства для родителя. Нет данных или они старше порога — "unknown", а не "ok"."""
-    dev = con.execute("SELECT id, status, last_seen_at FROM device WHERE id=? AND family_id=?", (device_id, family_id)).fetchone()
+    dev = con.execute("SELECT id, status, last_seen_at, terms_version, terms_accepted_at FROM device WHERE id=? AND family_id=?",
+                      (device_id, family_id)).fetchone()
     if dev is None:
         return None
     now = clock.now()
@@ -100,6 +103,8 @@ def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknow
         age = int((now - clock.parse_iso(dev["last_seen_at"])).total_seconds())
         out["last_contact_age_seconds"] = max(age, 0)
         out.update(status="ok" if age <= unknown_after_seconds else "unknown", reason=None if age <= unknown_after_seconds else "stale")
+    out["terms"] = ({"status": "accepted", "version": dev["terms_version"], "accepted_at": dev["terms_accepted_at"]}
+                    if dev["terms_version"] is not None else {"status": "unknown", "version": None, "accepted_at": None})
     last = con.execute("SELECT MAX(received_at) FROM signal WHERE device_id=?", (device_id,)).fetchone()[0]
     out["last_signal_at"] = last
     ds = con.execute("SELECT payload_json, received_at, phone_occurred_at FROM signal WHERE device_id=? AND type='device_state' "

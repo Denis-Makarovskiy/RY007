@@ -10,7 +10,12 @@
    "last_contact_at": "2026-12-09T09:58:00Z",
    "last_contact_age_seconds": 120,
    "active_measures": 0,
-   "server_time": "2026-12-09T10:00:00Z"
+   "server_time": "2026-12-09T10:00:00Z",
+   "terms": {
+    "status": "accepted",
+    "version": 1,
+    "accepted_at": "2026-12-08T18:30:00Z"
+   }
   },
   {
    "device_id": "d-2",
@@ -22,7 +27,12 @@
    "last_contact_at": "2026-12-08T18:00:00Z",
    "last_contact_age_seconds": 57600,
    "active_measures": 0,
-   "server_time": "2026-12-09T10:00:00Z"
+   "server_time": "2026-12-09T10:00:00Z",
+   "terms": {
+    "status": "unknown",
+    "version": null,
+    "accepted_at": null
+   }
   },
   {
    "device_id": "d-3",
@@ -34,7 +44,12 @@
    "last_contact_at": null,
    "last_contact_age_seconds": null,
    "active_measures": 0,
-   "server_time": "2026-12-09T10:00:00Z"
+   "server_time": "2026-12-09T10:00:00Z",
+   "terms": {
+    "status": "unknown",
+    "version": null,
+    "accepted_at": null
+   }
   },
   {
    "device_id": "d-4",
@@ -46,7 +61,12 @@
    "last_contact_at": "2026-11-20T12:00:00Z",
    "last_contact_age_seconds": null,
    "active_measures": 0,
-   "server_time": "2026-12-09T10:00:00Z"
+   "server_time": "2026-12-09T10:00:00Z",
+   "terms": {
+    "status": "unknown",
+    "version": null,
+    "accepted_at": null
+   }
   }
  ],
  "server_time": "2026-12-09T10:00:00Z"

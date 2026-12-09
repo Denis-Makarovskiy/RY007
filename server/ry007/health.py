@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "consent")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
@@ -118,6 +118,10 @@ def flags(con: sqlite3.Connection) -> list[str]:
     if con.execute("SELECT COUNT(*) FROM enroll_code WHERE used_at IS NULL AND expires_at<=?", (clock.iso(clock.now()),)).fetchone()[0]:
         result.append("enroll_codes_abandoned")
     stuck_cut = clock.iso(clock.now() - timedelta(minutes=NOTIFY_STUCK_MINUTES))
+    # согласие подростка не дошло: активное устройство, привязанное больше суток назад, без записи о принятых условиях
+    if con.execute("SELECT COUNT(*) FROM device WHERE status='active' AND terms_version IS NULL AND enrolled_at<?",
+                   (clock.iso(clock.now() - timedelta(hours=24)),)).fetchone()[0]:
+        result.append("consent_unknown_devices")
     if con.execute("SELECT COUNT(*) FROM notification_outbox WHERE status IN ('pending','sending') AND created_at<?",
                    (stuck_cut,)).fetchone()[0]:
         result.append("notifications_stuck")

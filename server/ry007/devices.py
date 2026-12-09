@@ -58,7 +58,8 @@ def reissue_code(con: sqlite3.Connection, stored: dict, *, parent_id: str, famil
                            request_id=request_id, replaces=stored["code_id"])
 
 
-def enroll(con: sqlite3.Connection, *, code: str, label: str, agent_version: str, request_id: str | None = None) -> tuple[int, dict]:
+def enroll(con: sqlite3.Connection, *, code: str, label: str, agent_version: str, request_id: str | None = None,
+           terms_version: int | None = None, terms_phone_accepted_at: str | None = None) -> tuple[int, dict]:
     """Меняет код на токен устройства. Ошибка — ApiError с `reason` для журнала работы (в `.error`)."""
     row = con.execute("SELECT * FROM enroll_code WHERE code_hash=?", (hash_token(normalize_code(code)),)).fetchone()
     if row is None:
@@ -75,6 +76,15 @@ def enroll(con: sqlite3.Connection, *, code: str, label: str, agent_version: str
         (device_id, row["family_id"], row["teen_id"], label or "Телефон", hash_token(token), "active", agent_version or None,
          clock.iso(now)))
     con.execute("UPDATE enroll_code SET used_at=?, device_id=? WHERE id=? AND used_at IS NULL", (clock.iso(now), device_id, row["id"]))
+    if terms_version is not None:   # согласие подростка: время принятия — серверное, время телефона только для справки
+        con.execute("UPDATE device SET terms_version=?, terms_accepted_at=?, terms_phone_accepted_at=? WHERE id=?",
+                    (terms_version, clock.iso(now), terms_phone_accepted_at, device_id))
+        audit.write(con, family_id=row["family_id"], actor_type="device", actor_id=device_id, action="device.terms_accepted",
+                    object_type="device", object_id=device_id, request_id=request_id,
+                    details={"terms_version": terms_version, "phone_accepted_at": terms_phone_accepted_at})
+    health.record(con, "consent", "success" if terms_version is not None else "failure",
+                  reason=f"v{terms_version}" if terms_version is not None else "not_reported",
+                  family_id=row["family_id"], device_id=device_id)
     audit.write(con, family_id=row["family_id"], actor_type="device", actor_id=device_id, action="device.enroll",
                 object_type="device", object_id=device_id, request_id=request_id,
                 details={"teen_id": row["teen_id"], "code_id": row["id"]})
@@ -110,6 +120,15 @@ def revoke(con: sqlite3.Connection, *, family_id: str, device_id: str, parent_id
 
 
 def list_devices(con: sqlite3.Connection, family_id: str) -> list[dict]:
-    rows = con.execute("SELECT id, teen_id, label, status, agent_version, enrolled_at, last_seen_at, revoked_at FROM device "
-                       "WHERE family_id=? ORDER BY enrolled_at, id", (family_id,)).fetchall()
+    rows = con.execute("SELECT id, teen_id, label, status, agent_version, enrolled_at, last_seen_at, revoked_at, "
+                       "terms_version, terms_accepted_at FROM device WHERE family_id=? ORDER BY enrolled_at, id",
+                       (family_id,)).fetchall()
     return [dict(r) for r in rows]
+
+
+def terms_text(terms_version: int | None, terms_accepted_at: str | None, tz) -> str:  # noqa: ANN001
+    """«Условия приняты: версия X, <время>» или «неизвестно» (для бота и текстов). tz — ZoneInfo семьи."""
+    if terms_version is None or not terms_accepted_at:
+        return "Условия приняты: неизвестно"
+    local = clock.parse_iso(terms_accepted_at).astimezone(tz).strftime("%d.%m.%Y %H:%M")
+    return f"Условия приняты: версия {terms_version}, {local}"

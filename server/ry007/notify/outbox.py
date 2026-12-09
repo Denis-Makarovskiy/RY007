@@ -72,6 +72,16 @@ def enqueue_tamper(con: sqlite3.Connection, *, family_id: str, device_id: str, s
                for pid in _parents(con, family_id))
 
 
+def enqueue_appeal(con: sqlite3.Connection, *, family_id: str, device_id: str, signal_id: str, measure_id: str) -> int:
+    """Оспаривание меры: сразу и не срочно (обычное сообщение). Оспаривания редки, а мера, пока родитель не посмотрел, действует.
+    Текст подростка в очередь не копируется: он лежит в `signal`, а в сообщение попадает при сборке."""
+    now = clock.iso(clock.now())
+    return sum(_insert(con, family_id=family_id, parent_id=pid, kind="appeal", status="pending",
+                       dedup_key=f"appeal:{signal_id}",
+                       payload={"device_id": device_id, "signal_id": signal_id, "measure_id": measure_id}, now=now)
+               for pid in _parents(con, family_id))
+
+
 # --- сборка сообщений -------------------------------------------------------------------------------------------------
 def _flag(con: sqlite3.Connection, red_flag_id: str) -> tuple[str, str, dict, str] | None:
     r = con.execute(
@@ -81,6 +91,20 @@ def _flag(con: sqlite3.Connection, red_flag_id: str) -> tuple[str, str, dict, st
     if r is None:
         return None
     return r["tname"], r["dlabel"], dict(r), r["tz"]
+
+
+def _render_appeal(con: sqlite3.Connection, payload: dict) -> str:
+    dev = con.execute("SELECT d.label, d.family_id, t.display_name AS tname, f.timezone AS tz FROM device d "
+                      "JOIN teen t ON t.id=d.teen_id JOIN family f ON f.id=d.family_id WHERE d.id=?", (payload["device_id"],)).fetchone()
+    if dev is None:
+        return "Подросток оспорил меру. Подробности недоступны. Посмотреть устройства: /status"
+    sig = con.execute("SELECT payload_json, received_at FROM signal WHERE id=?", (payload["signal_id"],)).fetchone()
+    text = json.loads(sig["payload_json"]).get("untrusted_text", "") if sig else ""
+    # мера берётся только своего устройства и семьи: идентификатор пришёл с телефона
+    m = con.execute("SELECT kind, target_kind, target, reason, expires_at, status FROM measure WHERE id=? AND device_id=? AND family_id=?",
+                    (payload["measure_id"], payload["device_id"], dev["family_id"])).fetchone()
+    return texts.appeal(dev["tname"], dev["label"], dict(m) if m else None, text, sig["received_at"] if sig else None,
+                        texts.tz_of(dev["tz"]))
 
 
 def render(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
@@ -101,6 +125,8 @@ def render(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
         if dev is None:
             return chat_id, "Зафиксирована попытка обойти контроль. Посмотрите /status."
         return chat_id, texts.tamper(dev["tname"], dev["label"], payload["kind"], payload["occurred_at"], texts.tz_of(dev["tz"]))
+    if kind == "appeal":
+        return chat_id, _render_appeal(con, payload)
     if kind == "digest":
         items: list[tuple[str, str, dict]] = []
         tz = "UTC"
