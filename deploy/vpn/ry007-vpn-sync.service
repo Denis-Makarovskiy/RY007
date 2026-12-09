@@ -1,0 +1,13 @@
+[Unit]
+Description=RY007: вернуть своих клиентов в конфигурацию общего Xray, если список заменил другой скрипт
+# Запускается root: правит только записи с меткой ry007- (deploy/vpn/ry007_clients.sh), остальное не трогает.
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/ry007-vpn/ry007-vpn.env
+ExecStart=/usr/local/sbin/ry007-clients sync
+SyslogIdentifier=ry007-vpn-sync
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true

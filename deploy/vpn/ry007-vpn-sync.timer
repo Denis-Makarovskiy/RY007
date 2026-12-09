@@ -1,0 +1,9 @@
+[Unit]
+Description=RY007: сверка клиентов в общем Xray каждые 10 минут (без перезапуска, если всё на месте)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

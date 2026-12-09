@@ -1,0 +1,18 @@
+[Unit]
+Description=RY007 резервная копия базы (SQLite backup API)
+
+[Service]
+Type=oneshot
+User=ry007
+Group=ry007
+EnvironmentFile=/etc/ry007/ry007.env
+Environment=PYTHONPATH=/opt/ry007/app/server
+ExecStart=/opt/ry007/app/deploy/backup-db.sh
+SyslogIdentifier=ry007-backup
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+ReadWritePaths=/var/backups/ry007 /var/lib/ry007
+ReadOnlyPaths=/opt/ry007 /etc/ry007

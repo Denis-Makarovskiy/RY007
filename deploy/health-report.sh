@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Сводка «здоровья функций» RY007 (петля обратной связи): что работает, чем пользуются, флажки для нас. Секретов в выводе нет.
+#   sudo -u ry007 /opt/ry007/app/deploy/health-report.sh        # читает /etc/ry007/ry007.env (нужны права на него)
+# Смотрим через 3 и 7 суток после выкатки, затем раз в 14 (docs/deploy.md, раздел «Петля обратной связи»).
+set -euo pipefail
+PY="${RY007_PYTHON:-/opt/ry007/venv/bin/python}"
+ENV_FILE="${RY007_ENV_FILE:-/etc/ry007/ry007.env}"
+cd /opt/ry007/app/server
+PYTHONPATH=/opt/ry007/app/server "$PY" - "$ENV_FILE" <<'PYEOF'
+import json, os, sys
+from pathlib import Path
+from ry007 import health, prodcheck
+os.environ.update(prodcheck.parse_env_file(Path(sys.argv[1])))
+from ry007.config import Settings
+from ry007.db import Database
+s = Settings.from_env()
+if not Path(s.db_path).is_file():
+    sys.exit(f"нет базы {s.db_path}: сервис ещё не запускался")
+with Database(s.db_path).read() as con:
+    print(json.dumps(health.summary(con, unknown_after_seconds=s.unknown_after_seconds), ensure_ascii=False, indent=1, default=str))
+    print("флажки:", health.flags(con) or "нет")
+PYEOF
