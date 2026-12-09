@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo;
 import android.os.SystemClock;
 import android.provider.Settings;
 
+import org.ry007.agent.core.Consent;
 import org.ry007.agent.core.EnforcementPlan;
 import org.ry007.agent.core.FileKeyValueStore;
 import org.ry007.agent.core.KeyValueStore;
@@ -115,8 +116,8 @@ public final class Agent {
     }
 
     public void acceptTerms() {
-        state.putLong("terms_version", T.TERMS_VERSION);
-        state.putLong("terms_accepted_wall_ms", System.currentTimeMillis());
+        state.putLong(Consent.KEY_VERSION, T.TERMS_VERSION);
+        state.putLong(Consent.KEY_WALL_MS, System.currentTimeMillis());
     }
 
     public boolean revoked() {

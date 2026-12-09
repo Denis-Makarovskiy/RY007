@@ -36,7 +36,9 @@ def _teen_names(con, family_id: str) -> dict[str, str]:
 def _device_view(d: dict, teens: dict[str, str], state: dict | None = None) -> dict:
     out = {"id": d["id"], "teen_id": d["teen_id"], "teen_display_name": teens.get(d["teen_id"]),
            "untrusted_label": d["label"], "enrolled_at": d["enrolled_at"], "last_seen_at": d["last_seen_at"],
-           "agent_version": d["agent_version"]}
+           "agent_version": d["agent_version"],
+           "terms_accepted": ({"version": d["terms_version"], "accepted_at": d["terms_accepted_at"]}
+                              if d.get("terms_version") is not None else "unknown")}
     if state is not None:
         out.update(state=state["status"], state_reason=state["reason"], last_contact_age_seconds=state["last_contact_age_seconds"])
     else:
@@ -73,7 +75,8 @@ def device_state(ctx: Ctx, p: McpPrincipal, device_id: str) -> dict:
     return {"device_id": device_id, "teen_display_name": teens.get(teen_id), "status": st["status"], "reason": st["reason"],
             "last_contact_at": st["last_contact_at"], "last_contact_age_seconds": st["last_contact_age_seconds"],
             "last_signal_at": st["last_signal_at"], "server_time": st["server_time"],
-            "phone_state": ds, "unknown_after_seconds": st["unknown_after_seconds"], "note": DATA_NOTICE}
+            "phone_state": ds, "terms_accepted": st["terms"] if st["terms"]["status"] == "accepted" else "unknown",
+            "unknown_after_seconds": st["unknown_after_seconds"], "note": DATA_NOTICE}
 
 
 def measures_list(ctx: Ctx, p: McpPrincipal, device_id: str | None = None) -> dict:

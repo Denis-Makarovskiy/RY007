@@ -95,6 +95,37 @@ def tamper(teen: str, device_label: str, kind: str, when: str, tz: ZoneInfo) -> 
             "Меры не менялись. Посмотреть устройство: /status")
 
 
+MEASURE_RU = {
+    "warn": "предупреждение",
+    "pause_before_launch": "пауза перед запуском",
+    "app_slowdown": "замедление приложения",
+    "block_app": "блок приложения",
+    "block_site": "блок сайта",
+    "block_device": "блок телефона",
+}
+MEASURE_STATUS_RU = {"active": "действует", "expired": "срок истёк", "revoked": "снята"}
+
+
+def appeal(teen: str, device_label: str, measure: dict | None, appeal_text: str, when: str | None, tz: ZoneInfo) -> str:
+    """Оспаривание меры. Текст подростка и цель меры (пакет или домен) — данные с телефона: только через quote().
+    Причину меры написал родитель или ИИ-помощник, но и она показывается цитатой."""
+    if measure is None:
+        what = "Мера: не найдена на сервере (возможно, уже снята или номер не тот). Посмотреть устройства: /status"
+    else:
+        what = (f"Мера: {MEASURE_RU.get(measure['kind'], measure['kind'])}, {quote(measure['target'], 100)}\n"
+                f"Причина меры: {quote(measure['reason'], 200)}\n"
+                f"Состояние: {MEASURE_STATUS_RU.get(measure['status'], measure['status'])}, срок до "
+                f"{fmt_time(measure['expires_at'], tz)}")
+    said = quote(appeal_text, 400) if (appeal_text or "").strip() else "без текста"
+    return (f"Подросток оспорил меру: {teen}\n"
+            f"Устройство: {quote(device_label, 60)}\n"
+            f"Время: {fmt_time(when, tz)}\n\n{what}\n\n"
+            f"Что написал подросток: {said}\n\n"
+            "Меры сами не менялись: решаете вы. Посмотреть меру и снять её можно в Mini App (устройство, «Действующие меры») "
+            "или командой /status.\n"
+            f"{QUOTE_NOTE}")
+
+
 def digest(items: list[tuple[str, str, dict]], tz: ZoneInfo) -> str:
     """Сводка несрочных флажков. items: (имя подростка, подпись устройства, флажок)."""
     parts = [f"Сводка красных флажков: {len(items)}"]

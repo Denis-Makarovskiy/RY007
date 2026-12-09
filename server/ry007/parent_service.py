@@ -58,7 +58,8 @@ def devices_overview(con: sqlite3.Connection, actor: Actor, settings: Settings) 
         out.append({"device_id": d["id"], "label": d["label"], "teen_id": d["teen_id"],
                     "teen_name": teens.get(d["teen_id"], ""), "status": st["status"], "reason": st["reason"],
                     "last_contact_at": st["last_contact_at"], "last_contact_age_seconds": st["last_contact_age_seconds"],
-                    "active_measures": counts.get(d["id"], 0), "server_time": st["server_time"]})
+                    "active_measures": counts.get(d["id"], 0), "server_time": st["server_time"],
+                    "terms": st["terms"]})
     return out
 
 

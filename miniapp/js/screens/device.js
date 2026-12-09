@@ -69,6 +69,11 @@ export async function render(root, ctx, deviceId) {
   const note = reasonText(d.status, d.reason);
   if (note) root.append(h('div', { class: d.status === 'unknown' ? 'note warn' : 'note' }, note));
   if (d.last_contact_at) root.append(h('div', { class: 'small' }, `Последний контакт: ${fmtAge(d.last_contact_age_seconds)} (${fmtDateTime(d.last_contact_at, tz)})`));
+  // Согласие подростка с условиями: время принятия записал сервер; нет записи — «неизвестно», а не «принято».
+  const terms = d.terms && d.terms.status === 'accepted'
+    ? `Условия приняты: версия ${d.terms.version}, ${fmtDateTime(d.terms.accepted_at, tz)}`
+    : 'Условия приняты: неизвестно';
+  root.append(h('div', { class: 'small', 'data-terms': '' }, terms));
 
   if (d.status !== 'revoked') {
     root.append(h('a', { class: 'btn primary block', href: `#/device/${encodeURIComponent(deviceId)}/new` }, 'Новая мера'));

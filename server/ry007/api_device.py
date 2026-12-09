@@ -43,7 +43,10 @@ def enroll(body: EnrollIn, request: Request, ctx: Context, key: IdemKey = None) 
         return run_idempotent(
             ctx, request, scope=f"enroll:{code_hash}", key_header=key, body=body.model_dump(mode="json"),
             handler=lambda con, rid: devices.enroll(con, code=body.code, label=body.untrusted_label,
-                                                    agent_version=body.agent_version, request_id=rid),
+                                                    agent_version=body.agent_version, request_id=rid,
+                                                    terms_version=body.terms_version,
+                                                    terms_phone_accepted_at=clock.iso(body.terms_accepted_at)
+                                                    if body.terms_accepted_at else None),
             redact=lambda resp: {"device_id": resp["device_id"]},
             reissue=lambda con, stored, rid: devices.reissue_token(con, stored, rid))
     except ApiError as e:
