@@ -1,0 +1,198 @@
+"""Конфигурация VPN для устройства (ADR-008): подписанный конверт `ry007/vpn-config/v1\\n || envelope`.
+
+В конверте: данные туннеля (точки входа и клиентский UUID этого устройства), раздельная маршрутизация и «меры VPN» —
+блок сайтов и замедление приложений, действующие сейчас. Причин мер, принципов и имён в нём нет: приложению VPN нужны
+только исполняемые поля. Секреты (UUID клиента, ключи точек входа) в git, логи и журнал аудита не попадают: они лежат в
+БД, туда их кладёт только `ry007.vpn_admin` из потока stdin. Нет клиента или точек входа — `tunnel: null`: приложение
+работает в режиме «только меры» (без туннеля), а не «всё хорошо»."""
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import re
+import sqlite3
+import uuid
+from typing import Any
+
+from . import clock
+from .errors import ApiError
+
+CONFIG_PREFIX = b"ry007/vpn-config/v1\n"
+LABEL_PREFIX = "ry007-"
+FINGERPRINTS = ("chrome", "firefox", "safari", "ios", "android", "edge", "random")
+MAX_ROUTES = 5000
+_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+_HEX = re.compile(r"^[0-9a-f]{0,16}$")
+_KEY = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_TAG = re.compile(r"^[a-z0-9-]{1,32}$")
+
+
+def client_label(device_id: str) -> str:
+    """Метка клиента на сервере VPN: префикс продукта и короткий хеш. Имён и семей в ней нет."""
+    return LABEL_PREFIX + hashlib.sha256(device_id.encode()).hexdigest()[:12]
+
+
+def _bad(detail: str) -> ApiError:
+    return ApiError(400, "validation_error", detail)
+
+
+def valid_suffix(value: str) -> str | None:
+    d = value.strip().lower().rstrip(".")
+    labels = d.split(".")
+    if not d or len(d) > 253 or len(labels) < 2 or not all(_LABEL.match(x) for x in labels) or labels[-1].isdigit():
+        return None
+    return d
+
+
+# ---- сборка конфигурации ----
+
+def _controls(con: sqlite3.Connection, device_id: str) -> dict[str, list[dict[str, Any]]]:
+    rows = con.execute("SELECT * FROM measure WHERE device_id=? AND status='active' AND expires_at>? AND kind IN "
+                       "('block_site','app_slowdown') ORDER BY created_at, id", (device_id, clock.iso(clock.now()))).fetchall()
+    sites: list[dict[str, Any]] = []
+    slow: list[dict[str, Any]] = []
+    for r in rows:
+        if r["kind"] == "block_site":
+            sites.append({"id": r["id"], "suffix": r["target"], "expires_at": r["expires_at"]})
+        else:
+            p = json.loads(r["params_json"])
+            item: dict[str, Any] = {"id": r["id"], "package": r["target"], "mode": p["mode"], "expires_at": r["expires_at"]}
+            for key in ("window_seconds", "period_minutes", "kbps", "delay_ms"):
+                if key in p:
+                    item[key] = p[key]
+            slow.append(item)
+    return {"block_sites": sites, "slowdowns": slow}
+
+
+def _tunnel(con: sqlite3.Connection, device_id: str) -> dict[str, Any] | None:
+    client = con.execute("SELECT user_uuid FROM vpn_client WHERE device_id=? AND revoked_at IS NULL", (device_id,)).fetchone()
+    eps = con.execute("SELECT * FROM vpn_endpoint WHERE active=1 ORDER BY position, tag").fetchall()
+    if client is None or not eps:
+        return None
+    return {"client_id": client["user_uuid"], "flow": "xtls-rprx-vision", "mtu": 1400,
+            "endpoints": [{"tag": e["tag"], "address": e["address"], "port": e["port"], "sni": e["sni"],
+                           "public_key": e["public_key"], "short_id": e["short_id"], "fingerprint": e["fingerprint"]}
+                          for e in eps]}
+
+
+def _split(con: sqlite3.Connection) -> dict[str, Any]:
+    r = con.execute("SELECT * FROM vpn_routes WHERE id=1").fetchone()
+    if r is None:
+        return {"mode": "off", "routes_version": 0, "vpn_suffixes": [], "vpn_cidrs": [], "direct_suffixes": []}
+    return {"mode": r["split_mode"], "routes_version": r["version"], "vpn_suffixes": json.loads(r["vpn_suffixes_json"]),
+            "vpn_cidrs": json.loads(r["vpn_cidrs_json"]), "direct_suffixes": json.loads(r["direct_suffixes_json"])}
+
+
+def _dns(con: sqlite3.Connection) -> list[str]:
+    r = con.execute("SELECT dns_json FROM vpn_routes WHERE id=1").fetchone()
+    return json.loads(r["dns_json"]) if r else []
+
+
+def build_config(con: sqlite3.Connection, device_id: str) -> dict[str, Any]:
+    """Содержимое envelope. `content_version` — хеш содержимого без времени: телефон видит, изменилось ли оно."""
+    body = {"v": 1, "device_id": device_id, "tunnel": _tunnel(con, device_id), "split": _split(con),
+            "controls": _controls(con, device_id), "dns": _dns(con), "bypass_packages": []}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()[:16]
+    now = clock.iso(clock.now())
+    return {**body, "content_version": digest, "server_time": now}
+
+
+def envelope_bytes(cfg: dict[str, Any]) -> bytes:
+    return json.dumps(cfg, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+# ---- администрирование (только через ry007.vpn_admin; секреты читаются из stdin) ----
+
+def import_endpoints(con: sqlite3.Connection, items: list[dict[str, Any]]) -> int:
+    """Полностью заменяет список точек входа. Проверка формы; значения секретами не считаем (публичный ключ Reality
+    публичный), но в журнал и вывод не пишем."""
+    if not isinstance(items, list) or not 1 <= len(items) <= 8:
+        raise _bad("endpoints: список из 1–8 точек.")
+    seen: set[str] = set()
+    rows = []
+    for pos, e in enumerate(items):
+        if not isinstance(e, dict) or set(e) - {"tag", "address", "port", "sni", "public_key", "short_id", "fingerprint"}:
+            raise _bad("endpoints: неизвестные или пропущенные поля.")
+        tag, addr, sni = str(e.get("tag", "")), str(e.get("address", "")).strip(), str(e.get("sni", "")).strip()
+        port, pub, sid, fp = e.get("port"), str(e.get("public_key", "")), str(e.get("short_id", "")), e.get("fingerprint", "chrome")
+        if not _TAG.match(tag) or tag in seen:
+            raise _bad("endpoints.tag: [a-z0-9-], уникальный.")
+        seen.add(tag)
+        if not addr or len(addr) > 253 or any(c in addr for c in " /\\\"'<>"):
+            raise _bad("endpoints.address.")
+        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            raise _bad("endpoints.port.")
+        if not sni or len(sni) > 253 or not _KEY.match(pub) or not _HEX.match(sid) or fp not in FINGERPRINTS:
+            raise _bad("endpoints: sni, public_key (43 символа base64url), short_id (до 16 hex), fingerprint.")
+        rows.append((str(uuid.uuid4()), tag, addr, port, sni, pub, sid, fp, pos))
+    con.execute("DELETE FROM vpn_endpoint")
+    now = clock.iso(clock.now())
+    con.executemany("INSERT INTO vpn_endpoint(id, tag, address, port, sni, public_key, short_id, fingerprint, position, active, "
+                    "created_at) VALUES(?,?,?,?,?,?,?,?,?,1,?)", [(*r, now) for r in rows])
+    return len(rows)
+
+
+def import_routes(con: sqlite3.Connection, data: dict[str, Any]) -> int:
+    """Список раздельной маршрутизации: version растёт на 1 при каждом импорте."""
+    if not isinstance(data, dict) or set(data) - {"mode", "vpn_suffixes", "vpn_cidrs", "direct_suffixes", "dns"}:
+        raise _bad("routes: mode, vpn_suffixes, vpn_cidrs, direct_suffixes, dns.")
+    dns = []
+    for x in data.get("dns", []):
+        try:
+            dns.append(str(ipaddress.ip_address(str(x))))
+        except ValueError:
+            raise _bad("routes.dns: IP-адреса.") from None
+    if len(dns) > 4:
+        raise _bad("routes.dns: не больше 4 адресов.")
+    mode = data.get("mode", "list")
+    if mode not in ("off", "list"):
+        raise _bad("routes.mode: off или list.")
+    vs = [valid_suffix(str(x)) for x in data.get("vpn_suffixes", [])]
+    ds = [valid_suffix(str(x)) for x in data.get("direct_suffixes", [])]
+    if None in vs or None in ds:
+        raise _bad("routes: суффиксы вида example.com.")
+    cidrs = []
+    for x in data.get("vpn_cidrs", []):
+        try:
+            cidrs.append(str(ipaddress.ip_network(str(x), strict=False)))
+        except ValueError:
+            raise _bad("routes.vpn_cidrs: CIDR.") from None
+    if max(len(vs), len(ds), len(cidrs)) > MAX_ROUTES:
+        raise _bad(f"routes: не больше {MAX_ROUTES} записей в списке.")
+    row = con.execute("SELECT version FROM vpn_routes WHERE id=1").fetchone()
+    version = (row["version"] if row else 0) + 1
+    con.execute("INSERT OR REPLACE INTO vpn_routes(id, version, split_mode, vpn_suffixes_json, vpn_cidrs_json, "
+                "direct_suffixes_json, dns_json, updated_at) VALUES(1,?,?,?,?,?,?,?)",
+                (version, mode, json.dumps(sorted(set(vs))), json.dumps(sorted(set(cidrs))), json.dumps(sorted(set(ds))),
+                 json.dumps(dns), clock.iso(clock.now())))
+    return version
+
+
+def ensure_client(con: sqlite3.Connection, device_id: str) -> tuple[str, bool]:
+    """Клиент устройства: (label, создан_ли_сейчас). Повторный вызов идемпотентен (UUID не меняется)."""
+    dev = con.execute("SELECT status FROM device WHERE id=?", (device_id,)).fetchone()
+    if dev is None or dev["status"] != "active":
+        raise ApiError(404, "not_found", "Устройство не найдено или отозвано.")
+    row = con.execute("SELECT label, revoked_at FROM vpn_client WHERE device_id=?", (device_id,)).fetchone()
+    if row is not None:
+        if row["revoked_at"] is None:
+            return row["label"], False
+        con.execute("UPDATE vpn_client SET user_uuid=?, revoked_at=NULL, created_at=? WHERE device_id=?",
+                    (str(uuid.uuid4()), clock.iso(clock.now()), device_id))
+        return row["label"], True
+    label = client_label(device_id)
+    con.execute("INSERT INTO vpn_client(device_id, user_uuid, label, created_at) VALUES(?,?,?,?)",
+                (device_id, str(uuid.uuid4()), label, clock.iso(clock.now())))
+    return label, True
+
+
+def revoke_client(con: sqlite3.Connection, device_id: str) -> bool:
+    return con.execute("UPDATE vpn_client SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",
+                       (clock.iso(clock.now()), device_id)).rowcount > 0
+
+
+def export_clients(con: sqlite3.Connection) -> list[tuple[str, str]]:
+    """Пары (метка, UUID) действующих клиентов — для потока на сервер VPN. Вызывается только из CLI в канал без TTY."""
+    return [(r["label"], r["user_uuid"]) for r in
+            con.execute("SELECT label, user_uuid FROM vpn_client WHERE revoked_at IS NULL ORDER BY label")]

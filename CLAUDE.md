@@ -74,4 +74,13 @@ cd agent && ./gradlew assembleDebug testDebugUnitTest
 
 Чистую логику агента (`org.ry007.agent.core`, без `android.*`) можно проверить и без Android SDK: JVM-тесты берут векторы подписи из `agent/app/src/test/resources/policy_vectors.json` (генерирует настоящий код сервера: `python agent/tools/gen_policy_vectors.py`). В CI — job `agent-build`. APK, keystore и ключи подписи в git не кладём.
 
+Приложение VPN (`vpn/`, [ADR-008](docs/decisions/ADR-008-vpn-kz.md)): логика обработчика на Go и обёртка Xray-core, Android-модуль, подпись конфигурации.
+
+```
+cd vpn/core/ctl && go vet ./... && go test -race ./...
+cd vpn/core/xraycore && go vet ./... && go test ./...        # Go 1.26, набор инструментов скачается сам
+cd vpn && ../agent/gradlew assembleDebug testDebugUnitTest      # JDK 17 + Android SDK 35; в CI — jobs vpn-core, vpn-build
+python vpn/tools/gen_vpn_config_vectors.py                      # векторы подписи от кода сервера (venv сервера)
+```
+
 Команды сборки Mini App появятся вместе с кодом.

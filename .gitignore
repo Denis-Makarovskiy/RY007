@@ -26,3 +26,7 @@ node_modules/
 data/
 *.db
 *.sqlite*
+
+# Приложение VPN: собранное ядро и кэш
+vpn/app/libs/
+vpn/**/*.aar

@@ -1,0 +1,67 @@
+package org.ry007.vpn;
+
+import android.app.Service;
+import android.content.Intent;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.Parcel;
+
+import org.ry007.vpn.core.ApplyResult;
+import org.ry007.vpn.core.ConfigVault;
+import org.ry007.vpn.core.VpnConfigVerifier;
+
+/**
+ * Канал управления для агента (единственный собеседник приложения VPN; к серверу управления приложение не обращается).
+ * Транзакции (Parcel: строки):
+ * 1 applyConfig(responseJson, keyId, publicKey, deviceId) -> код {@link ApplyResult}; сообщения проверяются здесь же
+ *   ({@link VpnConfigVerifier}): агенту доверяем только как почтальону, подпись сервера проверяется заново.
+ * 2 status() -> JSON состояния.
+ * Вызывающий проверяется по UID на каждой транзакции (пакет агента + закреплённый сертификат).
+ */
+public final class ControlService extends Service {
+    static final int TX_APPLY = 1;
+    static final int TX_STATUS = 2;
+
+    private final Binder binder = new Binder() {
+        @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+            if (!Vpn.isAgentCaller(ControlService.this, Binder.getCallingUid())) {
+                if (reply != null) reply.writeString(ApplyResult.CALLER_REFUSED);
+                return true;
+            }
+            switch (code) {
+                case TX_APPLY:
+                    reply.writeString(apply(data.readString(), data.readString(), data.readString(), data.readString()));
+                    return true;
+                case TX_STATUS:
+                    reply.writeString(Vpn.statusJson(ControlService.this));
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    };
+
+    @Override public IBinder onBind(Intent intent) { return binder; }
+
+    private String apply(String responseJson, String keyId, String publicKey, String deviceId) {
+        if (responseJson == null || keyId == null || publicKey == null || deviceId == null) return "bad_args";
+        ConfigVault vault = Vpn.vault(this);
+        ConfigVault.Stored old = vault.load();
+        long lastMs = 0;
+        if (old != null) {
+            // ключ и устройство закрепляются один раз (TOFU через агента, как в ADR-005); смена — только переустановкой
+            if (!old.keyId.equals(keyId) || !old.publicKey.equals(publicKey) || !old.deviceId.equals(deviceId)) return ApplyResult.PIN_MISMATCH;
+            VpnConfigVerifier.Result prev = VpnConfigVerifier.verify(old.responseJson, old.publicKey, old.keyId, old.deviceId, 0);
+            if (prev.ok()) lastMs = prev.config.serverTimeMs;
+        }
+        VpnConfigVerifier.Result r = VpnConfigVerifier.verify(responseJson, publicKey, keyId, deviceId, lastMs);
+        if (!r.ok()) return r.reason();
+        try {
+            vault.save(keyId, publicKey, deviceId, responseJson);
+        } catch (Exception e) {
+            return ApplyResult.STORE_FAILED;
+        }
+        Ry007VpnService.refresh(this);
+        return ApplyResult.OK;
+    }
+}

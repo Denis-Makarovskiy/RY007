@@ -1,0 +1,66 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Версия из gradle-свойств, по умолчанию 1 / 0.1.0. Подпись и отпечаток сертификата агента — только из свойств/окружения
+// (в git их нет): ry007.vpn.agentCertSha256 (через запятую), ключ подписи — см. vpn/README.md.
+def vpnVersionCode = (project.findProperty('ry007.vpn.versionCode') ?: '1').toString().toInteger()
+def vpnVersionName = (project.findProperty('ry007.vpn.versionName') ?: '0.1.0').toString()
+def agentCert = (project.findProperty('ry007.vpn.agentCertSha256') ?: '').toString()
+
+android {
+    namespace 'org.ry007.vpn'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'org.ry007.vpn'
+        minSdk 29
+        targetSdk 35
+        versionCode vpnVersionCode
+        versionName vpnVersionName
+        buildConfigField 'String', 'AGENT_CERT_SHA256', "\"${agentCert}\""
+    }
+
+    buildFeatures { buildConfig true }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    testOptions { unitTests.returnDefaultValues = true }
+
+    sourceSets {
+        main {
+            // Общее с агентом: проверка подписи Ed25519, Base64url, ISO-время, SecretBox (один код — одна схема подписи).
+            java {
+                srcDir '../../agent/app/src/main/java'
+                include 'org/ry007/vpn/**'
+                include 'org/ry007/agent/core/Ed25519.java'
+                include 'org/ry007/agent/core/Base64Url.java'
+                include 'org/ry007/agent/core/Iso.java'
+                include 'org/ry007/agent/pairing/SecretBox.java'
+                include 'org/ry007/agent/pairing/KeystoreSecretBox.java'
+            }
+            // Ядро на Go входит в сборку, только если собран libs/xraycore.aar (job vpn-core, vpn/README.md).
+            if (file('libs/xraycore.aar').exists()) java.srcDir 'src/xray/java'
+        }
+        test {
+            resources.srcDir '../core/ctl/testdata'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false   // RY007-ASSUMPTION: R8 включим после проверки gomobile-обвязки на живом телефоне
+        }
+    }
+}
+
+dependencies {
+    if (file('libs/xraycore.aar').exists()) implementation files('libs/xraycore.aar')
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.78.1'   // Ed25519 (платформенный есть только с Android 13, minSdk 29)
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}
