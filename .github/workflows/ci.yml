@@ -68,3 +68,65 @@ jobs:
           # пакет "tools" больше не существует, установка по умолчанию падает
           packages: platform-tools
       - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+
+  vpn-core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vpn/core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.0"
+          cache-dependency-path: |
+            vpn/core/ctl/go.mod
+            vpn/core/xraycore/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Логика обработчика (чистый Go)
+        run: cd ctl && go vet ./... && go test -race -count=1 ./...
+      - name: Обёртка Xray-core
+        run: cd xraycore && go vet ./... && go test -count=1 ./...
+      # RY007-ASSUMPTION: сборка AAR (gomobile + NDK) ещё ни разу не запускалась; пока шаг не стал зелёным, он не блокирует CI
+      - name: AAR ядра (gomobile bind)
+        continue-on-error: true
+        run: |
+          yes | sdkmanager --install "ndk;27.2.12479018" >/dev/null
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          cd xraycore
+          go install golang.org/x/mobile/cmd/gomobile@$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          gomobile init
+          mkdir -p ../../app/libs
+          gomobile bind -target=android/arm64 -androidapi 29 -trimpath -ldflags="-s -w -buildid=" -o ../../app/libs/xraycore.aar .
+          sha256sum ../../app/libs/xraycore.aar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xraycore-aar
+          path: vpn/app/libs/xraycore.aar
+          if-no-files-found: ignore
+
+  vpn-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vpn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      # Без AAR собирается заглушка ядра; сборка с ядром — после первого зелёного AAR (job vpn-core)
+      - run: ../agent/gradlew --no-daemon assembleDebug testDebugUnitTest

@@ -1,0 +1,36 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+
+    <!-- Агент нужен для проверки подписи вызывающего (видимость пакетов с Android 11). -->
+    <queries>
+        <package android:name="org.ry007.agent" />
+    </queries>
+
+    <!-- Значка и экранов нет: приложение управляется агентом (Device Owner). -->
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:label="RY007 VPN"
+        android:supportsRtl="true">
+
+        <service
+            android:name=".Ry007VpnService"
+            android:exported="true"
+            android:foregroundServiceType="systemExempted"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true" />
+        </service>
+
+        <!-- Канал управления для агента. Доступ проверяется на каждой транзакции: пакет агента и закреплённый сертификат. -->
+        <service
+            android:name=".ControlService"
+            android:exported="true" />
+    </application>
+</manifest>

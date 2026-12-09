@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 
-from . import audit, clock, devices, health, measures, signals, signing
+from . import audit, clock, devices, health, measures, signals, signing, vpn
 from .api_common import run_idempotent
 from .auth_device import DevicePrincipal, require_device
 from .ctx import Ctx, get_ctx
@@ -69,6 +69,24 @@ def policy(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_device(
         health.record(con, "policy", "success", family_id=dev.family_id, device_id=dev.device_id)
     return {"key_id": ctx.signer.key_id, "version": pol["version"], "server_time": pol["server_time"],
             "envelope": signing.b64u_encode(envelope), "signature": ctx.signer.sign(envelope)}
+
+
+@router.get("/device/vpn-config")
+def vpn_config(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_device("vpn_config"))]) -> JSONResponse:
+    """Подписанная конфигурация VPN (ADR-008): туннель (клиент этого устройства), раздельная маршрутизация и меры VPN
+    (блок сайтов, замедление). Подпись над `ry007/vpn-config/v1\\n || envelope` тем же ключом сервера. В ответе секрет
+    клиента: кэшировать и логировать нельзя (Cache-Control: no-store), в журнал работы пишется только исход."""
+    if ctx.signer is None:
+        health.record_failure(ctx.db, "vpn_config", "signing_key_missing", family_id=dev.family_id, device_id=dev.device_id)
+        raise ApiError(503, "temporarily_unavailable", "Ключ подписи не настроен.")
+    with ctx.db.transaction() as con:
+        cfg = vpn.build_config(con, dev.device_id)
+        envelope = vpn.envelope_bytes(cfg)
+        health.record(con, "vpn_config", "success", reason="tunnel" if cfg["tunnel"] else "controls_only",
+                      family_id=dev.family_id, device_id=dev.device_id)
+    body = {"key_id": ctx.signer.key_id, "content_version": cfg["content_version"], "server_time": cfg["server_time"],
+            "envelope": signing.b64u_encode(envelope), "signature": ctx.signer.sign(envelope, vpn.CONFIG_PREFIX)}
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/device/signals")

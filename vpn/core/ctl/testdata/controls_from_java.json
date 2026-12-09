@@ -1,0 +1,47 @@
+{
+ "controls": {
+  "block_sites": [
+   {
+    "expires_ms": 1796983200000,
+    "id": "x",
+    "suffix": "example.org"
+   }
+  ],
+  "slowdowns": [
+   {
+    "delay_ms": 400,
+    "expires_ms": 1796983200000,
+    "id": "x",
+    "mode": "latency",
+    "package": "org.example.news"
+   },
+   {
+    "expires_ms": 1796983200000,
+    "id": "x",
+    "mode": "windows",
+    "package": "org.example.chat",
+    "period_ms": 300000,
+    "window_ms": 30000
+   },
+   {
+    "expires_ms": 1796983200000,
+    "id": "x",
+    "kbps": 256,
+    "mode": "bandwidth",
+    "package": "org.example.video"
+   }
+  ]
+ },
+ "split": {
+  "direct_suffixes": [
+   "bank.example"
+  ],
+  "mode": "list",
+  "vpn_cidrs": [
+   "10.51.100.0/24"
+  ],
+  "vpn_suffixes": [
+   "blocked.example"
+  ]
+ }
+}
