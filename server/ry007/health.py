@@ -12,11 +12,14 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
 SILENT_DEVICE_HOURS = 24
+NOTIFY_STUCK_MINUTES = 60          # уведомление не ушло больше часа
+FEATURE_MIN_EVENTS = 10            # бот и MCP: от 10 событий, больше трети отказов -> флажок
+FEATURE_FAILURE_RATE = 0.34
 
 
 def record(con: sqlite3.Connection, feature: str, outcome: str, *, reason: str | None = None,
@@ -26,6 +29,16 @@ def record(con: sqlite3.Connection, feature: str, outcome: str, *, reason: str |
     con.execute(
         "INSERT INTO feature_event(id, feature, outcome, reason, family_id, device_id, count, created_at) VALUES(?,?,?,?,?,?,?,?)",
         (str(uuid.uuid4()), feature, outcome, reason, family_id, device_id, count, clock.iso(clock.now())))
+
+
+def record_success(db: Database, feature: str, reason: str | None = None, *, family_id: str | None = None,
+                   device_id: str | None = None) -> None:
+    """Успех отдельной транзакцией (для чтений, где основной записи нет). Сам сбой записи ответ не ломает."""
+    try:
+        with db.transaction() as con:
+            record(con, feature, "success", reason=reason, family_id=family_id, device_id=device_id)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def record_failure(db: Database, feature: str, reason: str, *, family_id: str | None = None,
@@ -52,11 +65,13 @@ def summary(con: sqlite3.Connection, since: datetime | None = None, unknown_afte
         rows = con.execute(
             "SELECT outcome, reason, SUM(count) AS n FROM feature_event WHERE feature=? AND created_at>=? GROUP BY outcome, reason",
             (feature, since_s)).fetchall()
-        item = {"success": 0, "failure": 0, "failure_reasons": {}}
+        item = {"success": 0, "failure": 0, "failure_reasons": {}, "success_reasons": {}}
         for r in rows:
             item[r["outcome"]] += r["n"]
             if r["outcome"] == "failure":
                 item["failure_reasons"][r["reason"] or "unspecified"] = r["n"]
+            elif r["reason"]:   # успех с пометкой: команда бота, инструмент MCP, тип уведомления
+                item["success_reasons"][r["reason"]] = r["n"]
         out["features"][feature] = item
     issued = con.execute("SELECT COUNT(*) FROM enroll_code WHERE created_at>=?", (since_s,)).fetchone()[0]
     used = con.execute("SELECT COUNT(*) FROM enroll_code WHERE created_at>=? AND used_at IS NOT NULL", (since_s,)).fetchone()[0]
@@ -70,6 +85,9 @@ def summary(con: sqlite3.Connection, since: datetime | None = None, unknown_afte
         "unknown_state": con.execute(
             "SELECT COUNT(*) FROM device WHERE status='active' AND (last_seen_at IS NULL OR last_seen_at<?)", (stale,)).fetchone()[0],
     }
+    out["notifications"] = {st: con.execute("SELECT COUNT(*) FROM notification_outbox WHERE status=?", (st,)).fetchone()[0]
+                            for st in ("pending", "held", "sending", "sent", "dead")}
+    out["mcp_tokens_active"] = con.execute("SELECT COUNT(*) FROM mcp_token WHERE revoked_at IS NULL").fetchone()[0]
     return out
 
 
@@ -87,4 +105,15 @@ def flags(con: sqlite3.Connection) -> list[str]:
         result.append("silent_devices")
     if con.execute("SELECT COUNT(*) FROM enroll_code WHERE used_at IS NULL AND expires_at<=?", (clock.iso(clock.now()),)).fetchone()[0]:
         result.append("enroll_codes_abandoned")
+    stuck_cut = clock.iso(clock.now() - timedelta(minutes=NOTIFY_STUCK_MINUTES))
+    if con.execute("SELECT COUNT(*) FROM notification_outbox WHERE status IN ('pending','sending') AND created_at<?",
+                   (stuck_cut,)).fetchone()[0]:
+        result.append("notifications_stuck")
+    if con.execute("SELECT COUNT(*) FROM notification_outbox WHERE status='dead'").fetchone()[0]:
+        result.append("notifications_dead")
+    totals = summary(con)["features"]
+    for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high")):
+        n = totals[feat]["success"] + totals[feat]["failure"]
+        if n >= FEATURE_MIN_EVENTS and totals[feat]["failure"] / n > FEATURE_FAILURE_RATE:
+            result.append(flag)
     return result

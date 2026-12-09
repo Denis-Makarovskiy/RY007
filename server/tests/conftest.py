@@ -96,3 +96,65 @@ def env(tmp_path):
 @pytest.fixture()
 def device(env):
     return env.enroll_device()
+
+
+# --- бот и MCP --------------------------------------------------------------------------------------------------------
+class FakeSender:
+    """Заглушка отправки: запоминает сообщения; `fail` — список исключений на ближайшие отправки."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[int, str]] = []
+        self.fail: list[Exception] = []
+
+    async def send(self, chat_id: int, text: str, *, button=None) -> None:  # noqa: ANN001
+        if self.fail:
+            raise self.fail.pop(0)
+        self.sent.append((chat_id, text))
+
+
+def tg_update(update_id: int, user_id: int, text: str, *, chat_type: str = "private", is_bot: bool = False,
+              first_name: str = "Мама") -> dict:
+    return {"update_id": update_id,
+            "message": {"message_id": update_id, "date": 1, "text": text,
+                        "from": {"id": user_id, "is_bot": is_bot, "first_name": first_name},
+                        "chat": {"id": user_id, "type": chat_type}}}
+
+
+class McpClient:
+    def __init__(self, env: Env, token: str | None) -> None:
+        self.env, self.token, self._id = env, token, 0
+
+    def post(self, payload: dict):  # noqa: ANN201
+        h = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+        if self.token:
+            h["Authorization"] = f"Bearer {self.token}"
+        return self.env.client.post("/mcp", headers=h, json=payload)
+
+    def rpc(self, method: str, params: dict | None = None, *, rid: int | None = None):  # noqa: ANN201
+        if rid is None:
+            self._id += 1
+            rid = self._id
+        return self.post({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}})
+
+    def call(self, tool: str, args: dict | None = None, *, rid: int | None = None) -> tuple[bool, dict | str]:
+        r = self.rpc("tools/call", {"name": tool, "arguments": args or {}}, rid=rid)
+        assert r.status_code == 200, r.text
+        res = r.json()["result"]
+        text = res["content"][0]["text"]
+        if res.get("isError"):
+            return True, text
+        return False, json.loads(text)
+
+
+@pytest.fixture()
+def mcp_token(env):
+    """Токен MCP, выданный так же, как ботом (/mcp_token)."""
+    from ry007.mcp import tokens
+    from ry007.parent_service import Actor
+    with env.ctx.db.transaction() as con:
+        return tokens.issue(con, Actor(env.family_id, env.parent_id, "bot"), max_active=5, request_id="t")["token"]
+
+
+@pytest.fixture()
+def mcp(env, mcp_token):
+    return McpClient(env, mcp_token)

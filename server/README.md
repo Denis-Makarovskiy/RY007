@@ -36,11 +36,21 @@ RY007_DEV_ENDPOINTS=1 uvicorn --factory ry007.app:create_app --reload
 | Политика для телефона, подпись Ed25519 | `signing.py`, `GET /v1/device/policy`, `GET /v1/public-key` |
 | Сигналы (строгие схемы, `untrusted_*`) | `schemas.py`, `signals.py`, `POST /v1/device/signals` |
 | Состояние устройства («unknown», если данных нет или они старые) | `GET /v1/parent/devices/{id}/state` |
+| Сервисный слой родителя (одна реализация для HTTP, бота и MCP; канал в аудите) | `parent_service.py` |
+| Бот: логика апдейта без сети; транспорт (long polling) отдельно | `bot/handler.py`, `bot/transport.py` (`python -m ry007.bot`) |
+| Уведомления: outbox, тексты, отправка через интерфейс `Sender` | `notify/outbox.py`, `notify/texts.py` |
+| MCP (`/mcp`, Bearer-токен родителя), токены | `mcp/server.py`, `mcp/tools.py`, `mcp/tokens.py` |
 | Журнал работы функций и сводка | `health.py` |
 
 Эндпоинты родителя (`/v1/parent/...`): `me`, `family/settings`, `devices`, `devices/enroll-codes`, `devices/{id}/revoke`, `devices/{id}/state`, `measures` (создать, список активных, `{id}/revoke`), `signals`, `red-flags`. Устройства (`/v1/device/...`): `enroll`, `policy`, `signals`.
 
 Подписанная политика: `{key_id, version, server_time, envelope, signature}`. `envelope` — base64url байтов JSON; подпись Ed25519 над `b"ry007/policy/v1\n" + байты envelope`. `version` — хеш активного набора мер, поэтому меняется и при истечении меры. Если `show_reasons_to_teen=false`, поля `reason` в политике нет.
+
+## Бот и MCP
+
+Решение: [ADR-003](../docs/decisions/ADR-003-bot-and-mcp.md). Бот запускается отдельным процессом (`RY007_BOT_TOKEN` в окружении, база общая с веб-сервером): `python -m ry007.bot`. Команды: `/start` (создать семью), `/add_phone` (код привязки), `/status`, `/flags`, `/mcp_token`, `/mcp_revoke`, `/help`. Красные флажки и попытки обхода попадают в очередь уведомлений при приёме сигналов; бот отправляет их сам каждые 10 секунд (`suicide_selfharm` сразу, остальное сводкой).
+
+MCP: `POST /mcp` (streamable HTTP, `Authorization: Bearer <токен из /mcp_token>`). Инструменты: `devices_list`, `device_state`, `measures_list`, `measure_create`, `measure_revoke`, `signals_recent`, `red_flags_list`, `settings_get`, `settings_set`, `enroll_code_create`. Изменяющие требуют `parent_confirmed=true`.
 
 Меру от имени ИИ создаёт только внутренний вызов `measures.create(..., created_by="ai")`; HTTP-входа нет.
 
@@ -49,6 +59,7 @@ RY007_DEV_ENDPOINTS=1 uvicorn --factory ry007.app:create_app --reload
 Что измеряем (таблица `feature_event`, сводка `health.summary()`, флажки `health.flags()` — функции для администратора, HTTP пока нет):
 
 - **Признак работы:** успех и сбой с причиной для `enroll` (`enroll_code_invalid`, `enroll_code_expired`, `enroll_replay_refused`, `rate_limited`), `policy` (`no_token`, `invalid_token`, `device_revoked`, `signing_key_missing`), `signals` (число принятых событий, отказы). Состояние устройства: «unknown» отличается от «ok».
+- **Бот, MCP, уведомления** (`bot`, `mcp`, `notify` в `feature_event`; `health.summary()` отдаёт `success_reasons` по командам и инструментам, `notifications` по состояниям очереди): флажки `notifications_stuck`, `notifications_dead`, `bot_error_rate_high`, `mcp_error_rate_high`. Подробно в ADR-003.
 - **Признак использования:** воронка привязки (выдано кодов, использовано, истекло неиспользованным), принято сигналов, число активных устройств.
 - **Признак неудобства:** доля отказов привязки, брошенные коды, повторы привязки.
 - **Сигнал нам (флажки, без тревоги родителям):** `enroll_failure_rate_high` (от 5 попыток, больше половины отказов), `silent_devices` (активное устройство молчит больше суток), `enroll_codes_abandoned`.
