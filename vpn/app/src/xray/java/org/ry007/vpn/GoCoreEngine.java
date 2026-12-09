@@ -4,8 +4,9 @@ import xraycore.Xraycore;
 
 /**
  * Ядро на Go (gomobile bind пакета ry007.local/vpn/xraycore). Имена методов — как gomobile переводит экспортируемые
- * функции Go: первая буква строчная, Go int -> Java long. Сборка AAR — job CI {@code vpn-core} (vpn/README.md); локально
- * без NDK этот файл не компилировался (RY007-ASSUMPTION: сигнатуры сверить на первой сборке AAR).
+ * функции Go: первая буква строчная, Go int -> Java long. Сборка AAR — job CI {@code vpn-core} (vpn/README.md).
+ * Сигнатуры сверены с Java-заготовками, которые порождает {@code gobind -lang=java} для этого пакета (NDK для этого не нужен;
+ * файл компилируется против них и против Android 15); сверка по настоящему AAR — шаг «Сверка AAR» в job {@code vpn-build}.
  */
 public final class GoCoreEngine implements CoreEngine {
     @Override public boolean available() { return true; }

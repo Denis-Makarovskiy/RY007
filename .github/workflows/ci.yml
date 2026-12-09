@@ -115,6 +115,8 @@ jobs:
 
   vpn-build:
     runs-on: ubuntu-latest
+    # AAR ядра собирает vpn-core; без него приложение собирается с заглушкой (туннеля и мер нет, статус core_unavailable)
+    needs: vpn-core
     defaults:
       run:
         working-directory: vpn
@@ -128,5 +130,26 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
-      # Без AAR собирается заглушка ядра; сборка с ядром — после первого зелёного AAR (job vpn-core)
+      # RY007-ASSUMPTION: артефакта может не быть, пока шаг gomobile в vpn-core ни разу не был зелёным; тогда сборка идёт с заглушкой
+      - name: AAR ядра из vpn-core
+        id: aar
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: xraycore-aar
+          path: vpn/app/libs
+      - name: Сверка AAR с GoCoreEngine
+        run: |
+          if [ -f app/libs/xraycore.aar ]; then
+            echo "AAR найден: GoCoreEngine входит в сборку"
+            sha256sum app/libs/xraycore.aar
+            mkdir -p /tmp/aarx && unzip -o -q app/libs/xraycore.aar classes.jar -d /tmp/aarx
+            javap -cp /tmp/aarx/classes.jar xraycore.Xraycore xraycore.UidResolver
+            # сигнатуры, которые вызывает GoCoreEngine (gomobile: Go int -> Java long)
+            for sig in "start(java.lang.String, long)" "probe(java.lang.String, long)" "setUidResolver(xraycore.UidResolver)" "sweep()" "nextWindowEdgeInMs()" "controlStats()" "stopNote()"; do
+              javap -cp /tmp/aarx/classes.jar xraycore.Xraycore | grep -qF "$sig" || { echo "::error::нет метода $sig в AAR"; exit 1; }
+            done
+          else
+            echo "::warning::AAR ядра нет: приложение VPN собирается с заглушкой (core_unavailable)"
+          fi
       - run: ../agent/gradlew --no-daemon assembleDebug testDebugUnitTest

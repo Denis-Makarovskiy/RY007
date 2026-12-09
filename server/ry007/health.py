@@ -5,6 +5,7 @@
 администратора, HTTP пока нет; `flags` — пороги, при которых флажок получаем мы, а не родитель."""
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 from datetime import datetime, timedelta
@@ -20,6 +21,8 @@ SILENT_DEVICE_HOURS = 24
 NOTIFY_STUCK_MINUTES = 60          # уведомление не ушло больше часа
 FEATURE_MIN_EVENTS = 10            # бот и MCP: от 10 событий, больше трети отказов -> флажок
 FEATURE_FAILURE_RATE = 0.34
+VPN_DOWN_MINUTES = 15              # приложение VPN неисправно, пока оно нужно, дольше 15 минут -> флажок нам (ADR-008)
+VPN_STATE_FRESH_HOURS = 2          # свежее device_state: старее — «неизвестно», флажком молчащего устройства занимается silent_devices
 
 
 def record(con: sqlite3.Connection, feature: str, outcome: str, *, reason: str | None = None,
@@ -88,8 +91,43 @@ def summary(con: sqlite3.Connection, since: datetime | None = None, unknown_afte
     out["notifications"] = {st: con.execute("SELECT COUNT(*) FROM notification_outbox WHERE status=?", (st,)).fetchone()[0]
                             for st in ("pending", "held", "sending", "sent", "dead")}
     out["miniapp"] = _miniapp_usage(out["features"]["miniapp"])
+    out["vpn"] = _vpn_summary(con)
     out["mcp_tokens_active"] = con.execute("SELECT COUNT(*) FROM mcp_token WHERE revoked_at IS NULL").fetchone()[0]
     return out
+
+
+def vpn_devices(con: sqlite3.Connection) -> list[dict]:
+    """Блок vpn из последнего device_state каждого активного устройства (только свежие). Нет блока или нет данных — устройства нет в списке."""
+    cut = clock.iso(clock.now() - timedelta(hours=VPN_STATE_FRESH_HOURS))
+    rows = con.execute(
+        "SELECT s.device_id, s.payload_json FROM signal s JOIN device d ON d.id=s.device_id "
+        "WHERE d.status='active' AND s.type='device_state' AND s.received_at>=? AND s.rowid=("
+        "SELECT s2.rowid FROM signal s2 WHERE s2.device_id=s.device_id AND s2.type='device_state' "
+        "ORDER BY s2.received_at DESC, s2.rowid DESC LIMIT 1)", (cut,)).fetchall()
+    out = []
+    for r in rows:
+        vpn = json.loads(r["payload_json"]).get("vpn")
+        if isinstance(vpn, dict):
+            out.append({"device_id": r["device_id"], **vpn})
+    return out
+
+
+def _vpn_down_long(item: dict) -> bool:
+    d = item.get("down_seconds")
+    return isinstance(d, int) and d >= VPN_DOWN_MINUTES * 60
+
+
+def _vpn_summary(con: sqlite3.Connection) -> dict:
+    """Сколько устройств сообщают о VPN, по путям и состояниям, у скольких приложение неисправно дольше порога."""
+    items = vpn_devices(con)
+    routes: dict[str, int] = {}
+    states: dict[str, int] = {}
+    for it in items:
+        routes[it["route"]] = routes.get(it["route"], 0) + 1
+        states[it["state"]] = states.get(it["state"], 0) + 1
+    return {"devices_reporting": len(items), "routes": routes, "states": states,
+            "app_installed": sum(1 for it in items if it.get("app_installed")),
+            "down_long": sum(1 for it in items if _vpn_down_long(it))}
 
 
 def _miniapp_usage(item: dict) -> dict:
@@ -127,6 +165,8 @@ def flags(con: sqlite3.Connection) -> list[str]:
         result.append("notifications_stuck")
     if con.execute("SELECT COUNT(*) FROM notification_outbox WHERE status='dead'").fetchone()[0]:
         result.append("notifications_dead")
+    if any(_vpn_down_long(it) for it in vpn_devices(con)):
+        result.append("vpn_down_long")
     totals = summary(con)["features"]
     for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high"),
                         ("agent", "agent_error_rate_high")):

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import org.json.JSONObject;
 import org.ry007.agent.pairing.KeystoreSecretBox;
 import org.ry007.vpn.core.ConfigVault;
+import org.ry007.vpn.core.VpnConfigVerifier;
 
 import java.io.File;
 
@@ -49,11 +50,22 @@ final class Vpn {
         reason = r == null ? "" : r;
     }
 
-    /** JSON состояния для агента: только числа и короткие коды, без имён и приложений. */
+    /**
+     * JSON состояния для агента: только числа и короткие коды, без имён и приложений. {@code engine}: xray — ядро собрано,
+     * none — заглушка. {@code tunnel} и {@code config_version} — из последней принятой и заново проверенной конфигурации
+     * (нет конфигурации или она не проходит проверку — полей нет, это «неизвестно»).
+     */
     static String statusJson(Context c) {
         try {
             JSONObject o = new JSONObject().put("state", state).put("reason", reason).put("core", engine.available())
-                    .put("running", engine.running());
+                    .put("running", engine.running()).put("engine", engine.available() ? "xray" : "none");
+            try {
+                ConfigVault.Stored st = vault(c).load();
+                if (st != null) {
+                    VpnConfigVerifier.Result r = VpnConfigVerifier.verify(st.responseJson, st.publicKey, st.keyId, st.deviceId, 0);
+                    if (r.ok()) o.put("config_version", r.config.contentVersion).put("tunnel", r.config.hasTunnel());
+                }
+            } catch (Exception ignore) { /* без конфигурации в ответе */ }
             try {
                 o.put("stats", new JSONObject(engine.controlStats()));
             } catch (Exception ignore) {

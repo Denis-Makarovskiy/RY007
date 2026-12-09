@@ -15,12 +15,14 @@ import org.ry007.vpn.core.VpnConfigVerifier;
  * Транзакции (Parcel: строки):
  * 1 applyConfig(responseJson, keyId, publicKey, deviceId) -> код {@link ApplyResult}; сообщения проверяются здесь же
  *   ({@link VpnConfigVerifier}): агенту доверяем только как почтальону, подпись сервера проверяется заново.
- * 2 status() -> JSON состояния.
+ * 2 status() -> JSON состояния (state, reason, core, running, engine, tunnel, config_version, stats).
+ * 3 stop() -> "ok": остановить службу (VPN больше не нужен, always-on снят агентом).
  * Вызывающий проверяется по UID на каждой транзакции (пакет агента + закреплённый сертификат).
  */
 public final class ControlService extends Service {
     static final int TX_APPLY = 1;
     static final int TX_STATUS = 2;
+    static final int TX_STOP = 3;
 
     private final Binder binder = new Binder() {
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
@@ -34,6 +36,10 @@ public final class ControlService extends Service {
                     return true;
                 case TX_STATUS:
                     reply.writeString(Vpn.statusJson(ControlService.this));
+                    return true;
+                case TX_STOP:
+                    Ry007VpnService.requestStop(ControlService.this);
+                    reply.writeString(ApplyResult.OK);
                     return true;
                 default:
                     return false;

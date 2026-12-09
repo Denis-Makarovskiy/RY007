@@ -5,6 +5,9 @@ plugins {
 // Версия из gradle-свойств (ry007.agent.versionCode/-Name), по умолчанию 1 / 0.1.0.
 def agentVersionCode = (project.findProperty('ry007.agent.versionCode') ?: '1').toString().toInteger()
 def agentVersionName = (project.findProperty('ry007.agent.versionName') ?: '0.1.0').toString()
+// Отпечаток(и) сертификата подписи приложения VPN org.ry007.vpn (SHA-256, hex, через запятую), только из свойства/окружения: в git его нет.
+// Пусто — отладочная сборка: агент доверяет приложению VPN, только если оно подписано тем же ключом, что и он сам.
+def vpnCert = (project.findProperty('ry007.agent.vpnCertSha256') ?: System.getenv('RY007_VPN_CERT_SHA256') ?: '').toString()
 
 android {
     namespace 'org.ry007.agent'
@@ -16,8 +19,11 @@ android {
         targetSdk 35
         versionCode agentVersionCode
         versionName agentVersionName
+        buildConfigField 'String', 'VPN_CERT_SHA256', "\"${vpnCert}\""
         // Адрес сервера в код не зашит: он приходит в extras QR или вводится при привязке.
     }
+
+    buildFeatures { buildConfig true }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -42,4 +48,11 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'               // на JVM нет android org.json
+}
+
+// Боевая сборка без закреплённого отпечатка приложения VPN недопустима: иначе агент доверял бы любому пакету, подписанному как он сам.
+tasks.matching { it.name == 'assembleRelease' || it.name == 'bundleRelease' }.configureEach {
+    doFirst {
+        if (vpnCert.trim().isEmpty()) throw new GradleException('ry007.agent.vpnCertSha256 не задан: боевая сборка без отпечатка VPN запрещена (ADR-008)')
+    }
 }

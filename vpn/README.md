@@ -36,7 +36,7 @@ go install golang.org/x/mobile/cmd/gomobile@<версия из go.mod> && gomobi
 gomobile bind -target=android/arm64 -androidapi 29 -trimpath -ldflags="-s -w -buildid=" -o ../../app/libs/xraycore.aar .
 ```
 
-Нужен Android NDK (в CI — job `vpn-core`). `app/libs/*.aar` в git не кладём. Без AAR приложение собирается с заглушкой:
+Нужен Android NDK (в CI — job `vpn-core`; job `vpn-build` скачивает её артефакт `xraycore-aar`, сверяет сигнатуры `GoCoreEngine` и собирает APK с ядром). `app/libs/*.aar` в git не кладём. Без AAR приложение собирается с заглушкой:
 туннеля нет, интернет идёт напрямую, статус честно говорит `core_unavailable`.
 
 ## Секреты

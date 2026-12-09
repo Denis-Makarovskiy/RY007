@@ -97,6 +97,11 @@ public class RyVpnService extends VpnService {
         // система отозвала туннель (кто-то включил другой VPN или сняли согласие): честно сообщаем и пробуем снова
         closeTun();
         currentKey = "NONE";
+        if ("APP".equals(agent.state.get("vpn_applied_route"))) {   // штатно: VPN передан приложению org.ry007.vpn, это не сбой
+            agent.state.put("vpn_state", "off");
+            stopSelf();
+            return;
+        }
         agent.state.put("vpn_state", "failed:revoked");
         agent.eventThrottled("vpn_apply_failed", "revoked", 600_000);
         handler.postDelayed(refreshTask, RETRY_MS);
@@ -132,7 +137,7 @@ public class RyVpnService extends VpnService {
         VpnFailGuard guard = new VpnFailGuard(agent.state);
         VpnPlan vp = VpnPlan.of(agent.currentPlan());
         blocklist = vp.blocklist;
-        if (!vp.needed()) {
+        if (!vp.needed() || "APP".equals(agent.state.get("vpn_applied_route"))) {   // нужды нет или VPN отдан приложению org.ry007.vpn (ADR-008)
             shutdown();
             return;
         }

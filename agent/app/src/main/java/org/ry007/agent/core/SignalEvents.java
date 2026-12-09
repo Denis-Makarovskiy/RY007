@@ -38,15 +38,40 @@ public final class SignalEvents {
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
-    /** network: wifi | mobile | none | unknown. lastPolicyAtMs <= 0 — «неизвестно» (поле не посылается). */
+    /** Без блока VPN (старый вызов). */
     public static JSONObject deviceState(long atMs, int battery, boolean charging, String network, long lastPolicyAtMs,
                                          String policyVersion, String agentVersion, boolean safeMode) {
+        return deviceState(atMs, battery, charging, network, lastPolicyAtMs, policyVersion, agentVersion, safeMode, null);
+    }
+
+    /**
+     * Блок {@code vpn} в device_state (ADR-008): путь (route: app | local | none), установлено ли приложение VPN, его состояние
+     * (stopped | starting | up | controls_only | open | error | unknown), код причины, версия принятой конфигурации, ядро
+     * (xray | none | unknown) и сколько секунд приложение неисправно, пока нужно (downSeconds < 0 — неизвестно, поле не
+     * посылается; 0 — исправно). status null — приложение не установлено или не опрошено: состояние {@code unknown}.
+     */
+    public static JSONObject vpnBlock(String route, boolean appInstalled, VpnStatus status, long downSeconds) {
+        try {
+            VpnStatus st = status == null ? VpnStatus.unknown() : status;
+            JSONObject o = new JSONObject().put("route", route).put("app_installed", appInstalled).put("state", st.state)
+                    .put("engine", st.engine);
+            if (!st.reason.isEmpty()) o.put("reason", st.reason);
+            if (!st.configVersion.isEmpty()) o.put("config_version", st.configVersion);
+            if (downSeconds >= 0) o.put("down_seconds", Math.min(downSeconds, 31_536_000L));
+            return o;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** network: wifi | mobile | none | unknown. lastPolicyAtMs <= 0 — «неизвестно» (поле не посылается). vpn — {@link #vpnBlock}, null — нет. */
+    public static JSONObject deviceState(long atMs, int battery, boolean charging, String network, long lastPolicyAtMs,
+                                         String policyVersion, String agentVersion, boolean safeMode, JSONObject vpn) {
         try {
             JSONObject o = base("device_state", atMs).put("battery_percent", Math.max(0, Math.min(100, battery)))
                     .put("charging", charging).put("network", network).put("safe_mode", safeMode);
             if (lastPolicyAtMs > 0) o.put("last_policy_at", Iso.format(lastPolicyAtMs));
             if (policyVersion != null && policyVersion.matches("^[A-Za-z0-9_-]{1,64}$")) o.put("policy_version", policyVersion);
             if (agentVersion != null && !agentVersion.isEmpty()) o.put("agent_version", cut(agentVersion, 40));
+            if (vpn != null) o.put("vpn", vpn);
             return o;
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }

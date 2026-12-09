@@ -12,7 +12,9 @@ import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.EnforcementPlan;
 import org.ry007.agent.core.VpnFailGuard;
+import org.ry007.agent.core.VpnApp;
 import org.ry007.agent.core.VpnPlan;
+import org.ry007.agent.core.VpnRoute;
 import org.ry007.agent.dpc.AgentAdminReceiver;
 
 import java.util.ArrayList;
@@ -35,9 +37,44 @@ public final class VpnController {
 
     private VpnController() {}
 
-    /** @return число мер, принятых, но не применяемых VPN (для отчёта Enforcer) */
+    /**
+     * Выбирает путь ({@link VpnRoute}): приложение VPN {@code org.ry007.vpn} (ADR-008) или запасной локальный VPN агента (ADR-006),
+     * и приводит телефон в соответствие. Приложение VPN выполняет все меры (в том числе скорость и задержку), поэтому у него
+     * ничего не откладывается.
+     * @return число мер, принятых, но не применяемых VPN (для отчёта Enforcer)
+     */
     public static int reconcile(Agent agent, DevicePolicyManager dpm, ComponentName admin, EnforcementPlan plan) {
         VpnPlan vp = VpnPlan.of(plan);
+        VpnLink.Peer peer = VpnLink.inspect(agent.context);
+        boolean appOk = peer.installed && peer.trusted;
+        boolean needAny = !plan.sites.isEmpty() || !plan.slowdowns.isEmpty() || (appOk && "1".equals(agent.state.get(VpnSync.K_TUNNEL)));
+        VpnRoute.Route route = VpnRoute.effective(agent.state, needAny, vp.needed(), appOk);
+        agent.state.put("vpn_applied_route", route.name());   // читает RyVpnService: при APP он гасится
+        if (route == VpnRoute.Route.APP) return reconcileApp(agent, dpm, admin);
+        if (route == VpnRoute.Route.NONE) {
+            recordDeferred(agent, VpnPlan.NONE);
+            teardown(agent, dpm, admin);
+            return 0;
+        }
+        return reconcileLocal(agent, dpm, admin, plan, vp);
+    }
+
+    /** Путь через приложение VPN: always-on на него (без lockdown), запрет настройки VPN, свой локальный VPN остановлен. */
+    private static int reconcileApp(Agent agent, DevicePolicyManager dpm, ComponentName admin) {
+        recordDeferred(agent, VpnPlan.NONE);
+        RyVpnService.stopIfRunning(agent.context);
+        try {
+            dpm.setAlwaysOnVpnPackage(admin, VpnApp.PACKAGE, false);   // lockdown=false: ADR-008 п. 5
+            if (!VpnApp.PACKAGE.equals(dpm.getAlwaysOnVpnPackage(admin))) degraded(agent, "vpn_app_always_on_refused");
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {   // в т.ч. служба не поддерживает always-on
+            AgentLog.e("always-on vpn app", e);
+            degraded(agent, "vpn_app_always_on_refused");
+        }
+        setUserRestriction(agent, dpm, admin, true);
+        return 0;
+    }
+
+    private static int reconcileLocal(Agent agent, DevicePolicyManager dpm, ComponentName admin, EnforcementPlan plan, VpnPlan vp) {
         recordDeferred(agent, vp);
         VpnFailGuard guard = new VpnFailGuard(agent.state);
         String sig = signature(plan);
@@ -81,10 +118,11 @@ public final class VpnController {
         return vp.deferred.size();
     }
 
-    /** Снять всё, что поставили: always-on, запрет настройки VPN; остановить службу. Идемпотентно. */
+    /** Снять всё, что поставили (наш always-on или на приложение VPN), запрет настройки VPN; остановить свою службу. Идемпотентно. */
     public static void teardown(Agent agent, DevicePolicyManager dpm, ComponentName admin) {
         try {
-            if (agent.context.getPackageName().equals(dpm.getAlwaysOnVpnPackage(admin))) dpm.setAlwaysOnVpnPackage(admin, null, false);
+            String on = dpm.getAlwaysOnVpnPackage(admin);
+            if (agent.context.getPackageName().equals(on) || VpnApp.PACKAGE.equals(on)) dpm.setAlwaysOnVpnPackage(admin, null, false);
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             AgentLog.e("clear always-on vpn", e);
         }
