@@ -332,6 +332,23 @@ async function main() {
     await flashIs(pc, 'ID убраны');
     assert.match(await kvOf(pc, 'frp-server'), /не заданы/);
     step('ID убраны после подтверждения');
+    // ADR-014: вход через Google вместо ввода ID
+    const pg = await ctx.newPage();
+    pg.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });
+    await pg.addInitScript(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; });
+    await pg.goto(`${base}/app/?mock=1&fresh=4&mock_google=1#/settings`);
+    await pg.waitForSelector('#frp-card');
+    assert.equal(await pg.locator('#frp-help').count(), 0);   // инструкции про People API нет
+    assert.match(await pg.locator('#frp-google').innerText(), /Войти через Google/);
+    await pg.click('#frp-google');
+    await pg.waitForSelector('#frp-google-reload');
+    assert.deepEqual(await pg.evaluate(() => window.__opened), ['https://example.invalid/v1/public/frp/google/start?ticket=mock']);   // без Telegram — обычное окно
+    await pg.click('#frp-google-reload');
+    await pg.waitForSelector('#frp-card');
+    assert.match(await kvOf(pg, 'frp-server'), /1 \(d\*\*\*@gmail\.com\)/);
+    assert.ok((await pg.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/frp-google-link').length)) === 1);
+    await pg.close();
+    step('защита от сброса: вход через Google без ввода ID');
     await pc.close(); await pa.close();
     // на экране устройства те же статусы
     const pd = await ctx.newPage();

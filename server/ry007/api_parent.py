@@ -76,6 +76,13 @@ def set_frp_accounts(body: FrpAccountsIn, request: Request, ctx: Context, p: Par
                           handler=lambda con, rid: (200, parent_service.set_frp_accounts(con, _actor(p), ids=body.account_ids, request_id=rid)))
 
 
+@router.post("/family/frp-google-link")
+def frp_google_link(ctx: Context, p: Parent) -> dict:
+    """Одноразовая ссылка входа Google для защиты от сброса (ADR-014). Не идемпотентна: каждый вызов — новый билет."""
+    with ctx.db.transaction() as con:
+        return parent_service.frp_google_link(con, _actor(p), ctx.settings)
+
+
 @router.post("/family/frp-accounts/clear")
 def clear_frp_accounts(request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
     return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body={},

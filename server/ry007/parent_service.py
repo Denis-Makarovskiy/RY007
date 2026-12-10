@@ -134,6 +134,15 @@ def set_frp_accounts(con: sqlite3.Connection, actor: Actor, *, ids: list[str], r
                                   ids=frp.parse_family_input(ids), request_id=request_id)
 
 
+def frp_google_link(con: sqlite3.Connection, actor: Actor, settings: Settings) -> dict:
+    """Ссылка «Войти через Google» (ADR-014): одноразовая, на 10 минут. Открывается во внешнем браузере."""
+    from . import frp_google
+    if not frp_google.enabled(settings):
+        raise ApiError(503, "unavailable", "Вход через Google пока не настроен на сервере. Можно ввести ID вручную.")
+    ticket, expires_at = frp_google.create_ticket(con, family_id=actor.family_id, parent_id=actor.parent_id)
+    return {"url": frp_google.start_url(settings, ticket), "expires_at": expires_at}
+
+
 def clear_frp_accounts(con: sqlite3.Connection, actor: Actor, *, request_id: str | None) -> dict:
     with audit.channel(actor.channel):
         return frp.clear_family_ids(con, family_id=actor.family_id, parent_id=actor.parent_id, request_id=request_id)
