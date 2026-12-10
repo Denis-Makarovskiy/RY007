@@ -8,7 +8,7 @@ import uuid
 
 from . import access_code, clock, health, redflags
 from .notify import outbox
-from .schemas import AgentEvent, AppealEvent, RedFlagEvent, SignalEvent, TamperEvent
+from .schemas import AgentEvent, AppealEvent, DeviceStateEvent, RedFlagEvent, SignalEvent, TamperEvent
 
 LIST_LIMIT_MAX = 200
 
@@ -48,6 +48,10 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
             outbox.enqueue_appeal(con, family_id=family_id, device_id=device_id, signal_id=sid, measure_id=ev.measure_id)
         elif isinstance(ev, AgentEvent):
             _record_agent_event(con, family_id, device_id, ev, sid, phone_time)
+        elif isinstance(ev, DeviceStateEvent) and ev.agent_version:
+            # карточка устройства: версия агента раньше писалась только при привязке и застревала (0.1.3 при агенте 0.1.7)
+            con.execute("UPDATE device SET agent_version=? WHERE id=? AND family_id=? AND agent_version IS NOT ?",
+                        (ev.agent_version, device_id, family_id, ev.agent_version))
         elif isinstance(ev, TamperEvent):
             outbox.enqueue_tamper(con, family_id=family_id, device_id=device_id, signal_id=sid, kind=ev.kind,
                                   occurred_at=phone_time)
