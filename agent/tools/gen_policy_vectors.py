@@ -76,6 +76,10 @@ def main() -> None:
                                                  signing_key_next_id=next_id)
             with TestClient(create_app(trust_settings)) as c2:
                 with_trust = c2.get("/v1/device/policy", headers=auth).json()
+            # ADR-010: политика с разделом device.frp_accounts (выдуманные числовые ID), подписана действующим ключом
+            frp_settings = dataclasses.replace(settings, frp_account_ids="100000000000000002, 100000000000000001")
+            with TestClient(create_app(frp_settings)) as c4:
+                with_frp = c4.get("/v1/device/policy", headers=auth).json()
             # политика, подписанная самим преемником (после того как оператор поменял файлы местами), тот же телефон
             succ_settings = dataclasses.replace(settings, signing_key_pem=next_pem.decode(), signing_key_id=next_id)
             with TestClient(create_app(succ_settings)) as c3:
@@ -95,6 +99,7 @@ def main() -> None:
                 "cases": {
                     "valid": valid,
                     "with_trust": with_trust,
+                    "with_frp": with_frp,
                     "signed_by_successor": by_successor,
                     "no_reasons": no_reasons,
                     "tampered_envelope": {**valid, "envelope": signing.b64u_encode(tampered_env)},

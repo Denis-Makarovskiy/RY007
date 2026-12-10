@@ -8,6 +8,7 @@ import org.ry007.agent.core.PolicyEnvelope;
 import org.ry007.agent.core.PolicyVerifier;
 import org.ry007.agent.core.SafeModeGuard;
 import org.ry007.agent.core.ServerFailover;
+import org.ry007.agent.dpc.FrpPolicy;
 import org.ry007.agent.dpc.OwnerBaseline;
 import org.ry007.agent.net.ApiClient;
 import org.ry007.agent.pairing.Credentials;
@@ -86,6 +87,7 @@ public final class PolicySync {
         agent.state.putLong("last_policy_at_ms", env.serverTimeMs);
         agent.state.put("last_policy_version", env.version);
         OwnerBaselineReport.report(agent, OwnerBaseline.apply(agent));
+        FrpPolicy.apply(agent, env.frpAccounts);   // ADR-010: защита от сброса; пустой список ничего не снимает
         Outcome out = apply(env, v.envelopeJson);
         ServerMove.tryMove(agent, cr);   // плановый переезд: первый адрес подписанного списка не совпадает с текущим
         return out;

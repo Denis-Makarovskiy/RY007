@@ -52,7 +52,7 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
 # встала), сбои vpn_install_failed / agent_update_failed идут как сбой с причиной (digest_mismatch, cert_mismatch, install_blocked...).
 _AGENT_OK = {"policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches",
              "vpn_config_applied", "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_install_ok", "agent_update_ok",
-             "key_rotated", "server_moved"}   # ADR-009: смена ключа подписи и адреса сервера (причина: planned_N | failover_N)
+             "key_rotated", "server_moved", "frp_applied"}   # ADR-009: смена ключа подписи и адреса сервера (причина: planned_N | failover_N)
 # не сбой и не успех работы: measure_deferred (мера принята, применить нечем, ADR-006), vpn_route (смена пути VPN: app | local | none),
 # vpn_name_unknown и vpn_uid_unknown (доля соединений, которым не нашли имя или владельца: меры обходятся или не видны)
 _AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unknown"}
