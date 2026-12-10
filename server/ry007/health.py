@@ -112,6 +112,34 @@ def vpn_devices(con: sqlite3.Connection) -> list[dict]:
     return out
 
 
+def trust_summary(con: sqlite3.Connection, *, current_key_id: str | None, next_key_id: str | None,
+                  primary_url: str | None) -> dict:
+    """ADR-009: можно ли менять ключ подписи и основной адрес. По последнему device_state каждого активного устройства
+    (старый агент или устройство без поля — «неизвестно», а не «знает»): сколько знают ключ-преемник, сколько уже закрепили
+    его, сколько ходят не на основной адрес. Безопасно менять ключ, когда `successor_known == active` и `unknown == 0`."""
+    rows = con.execute(
+        "SELECT s.payload_json FROM signal s JOIN device d ON d.id=s.device_id WHERE d.status='active' AND s.type='device_state' "
+        "AND s.rowid=(SELECT s2.rowid FROM signal s2 WHERE s2.device_id=s.device_id AND s2.type='device_state' "
+        "ORDER BY s2.received_at DESC, s2.rowid DESC LIMIT 1)").fetchall()
+    active = con.execute("SELECT COUNT(*) FROM device WHERE status='active'").fetchone()[0]
+    known = pinned_next = other_url = reporting = 0
+    for r in rows:
+        p = json.loads(r["payload_json"])
+        if "pinned_key_id" not in p:
+            continue
+        reporting += 1
+        if next_key_id and (p.get("successor_key_id") == next_key_id or p.get("pinned_key_id") == next_key_id):
+            known += 1
+        if next_key_id and p.get("pinned_key_id") == next_key_id:
+            pinned_next += 1
+        if primary_url and p.get("server_url") != primary_url:
+            other_url += 1
+    return {"active": active, "reporting": reporting, "unknown": active - reporting, "current_key_id": current_key_id,
+            "next_key_id": next_key_id, "successor_known": known if next_key_id else None,
+            "pinned_next_key": pinned_next if next_key_id else None,
+            "non_primary_url": other_url if primary_url else None}
+
+
 def _vpn_down_long(item: dict) -> bool:
     d = item.get("down_seconds")
     return isinstance(d, int) and d >= VPN_DOWN_MINUTES * 60

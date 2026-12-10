@@ -20,8 +20,21 @@ public final class PolicyEnvelope {
     public final List<Measure> measures;
     /** Меры неизвестного вида или с неверной целью: пропущены (политика подписана, но агент их не понимает). */
     public final int skipped;
+    /** Раздел {@code trust} (ADR-009): адреса сервера как пришли (не проверены на https: их проверяет {@link ServerFailover}). Пусто — раздела нет. */
+    public final List<String> serverUrls;
+    /** Ключ-преемник подписи (ADR-009) или null; форма проверена (key_id по шаблону, ключ 32 байта). */
+    public final String nextKeyId;
+    public final String nextPublicKey;
 
     PolicyEnvelope(String deviceId, String version, long serverTimeMs, boolean showReasons, List<Measure> measures, int skipped) {
+        this(deviceId, version, serverTimeMs, showReasons, measures, skipped, new ArrayList<String>(), null, null);
+    }
+
+    PolicyEnvelope(String deviceId, String version, long serverTimeMs, boolean showReasons, List<Measure> measures, int skipped,
+                   List<String> serverUrls, String nextKeyId, String nextPublicKey) {
+        this.serverUrls = Collections.unmodifiableList(serverUrls);
+        this.nextKeyId = nextKeyId;
+        this.nextPublicKey = nextPublicKey;
         this.deviceId = deviceId;
         this.version = version;
         this.serverTimeMs = serverTimeMs;
@@ -81,7 +94,20 @@ public final class PolicyEnvelope {
             list.add(new Measure(m.getString("id"), kind, targetKind, target, wait, reason, m.optString("created_by", ""), exp,
                     slowMode, windowSeconds, periodMinutes, kbps, delayMs));
         }
-        return new PolicyEnvelope(o.getString("device_id"), o.getString("version"), server, show, list, skipped);
+        List<String> urls = new ArrayList<>();
+        String nextId = null, nextPub = null;
+        JSONObject trust = o.optJSONObject("trust");   // кривой раздел доверия не отменяет подписанные меры: просто игнорируется
+        if (trust != null) {
+            JSONArray ua = trust.optJSONArray("server_urls");
+            if (ua != null) for (int i = 0; i < ua.length() && urls.size() < 16; i++) if (ua.opt(i) instanceof String) urls.add(ua.optString(i));
+            JSONObject nk = trust.optJSONObject("next_key");
+            if (nk != null && nk.opt("key_id") instanceof String && nk.opt("public_key") instanceof String
+                    && KeyRotation.validKeyId(nk.optString("key_id")) && KeyRotation.validPublicKey(nk.optString("public_key"))) {
+                nextId = nk.optString("key_id");
+                nextPub = nk.optString("public_key");
+            }
+        }
+        return new PolicyEnvelope(o.getString("device_id"), o.getString("version"), server, show, list, skipped, urls, nextId, nextPub);
     }
 
     static boolean knownKind(String k) {

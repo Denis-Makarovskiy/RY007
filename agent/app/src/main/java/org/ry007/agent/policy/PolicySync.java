@@ -3,9 +3,11 @@ package org.ry007.agent.policy;
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.EnforcementPlan;
+import org.ry007.agent.core.KeyRotation;
 import org.ry007.agent.core.PolicyEnvelope;
 import org.ry007.agent.core.PolicyVerifier;
 import org.ry007.agent.core.SafeModeGuard;
+import org.ry007.agent.core.ServerFailover;
 import org.ry007.agent.dpc.OwnerBaseline;
 import org.ry007.agent.net.ApiClient;
 import org.ry007.agent.pairing.Credentials;
@@ -43,11 +45,17 @@ public final class PolicySync {
             return Outcome.REVOKED;
         }
         if (!r.ok()) {
+            if (ServerFailover.isOutage(r.code)) ServerFailover.recordFailure(agent.state, System.currentTimeMillis());
             agent.eventThrottled("policy_fetch_failed", r.reason(), 3_600_000);
+            ServerMove.tryMove(agent, cr);   // адрес не отвечает давно: проверить другой адрес из подписанного списка (ADR-009)
             return Outcome.NETWORK_ERROR;
         }
-        PolicyVerifier.Result v = PolicyVerifier.verify(r.body, cr.publicKeyB64u, cr.keyId, cr.deviceId,
-                agent.state.getLong("last_policy_server_ms", 0));
+        ServerFailover.recordSuccess(agent.state);
+        // Ответ подписан ключом-преемником, объявленным раньше? Тогда проверяем его ключом и при успехе закрепляем (ADR-009).
+        KeyRotation.Key successor = KeyRotation.candidateFor(agent.state, r.body, cr.keyId);
+        PolicyVerifier.Result v = successor != null
+                ? PolicyVerifier.verify(r.body, successor.publicKeyB64u, successor.keyId, cr.deviceId, agent.state.getLong("last_policy_server_ms", 0))
+                : PolicyVerifier.verify(r.body, cr.publicKeyB64u, cr.keyId, cr.deviceId, agent.state.getLong("last_policy_server_ms", 0));
         if (!v.ok()) {
             agent.eventThrottled("policy_rejected", v.reason(), 600_000);
             if (v.status == PolicyVerifier.Status.BAD_SIGNATURE || v.status == PolicyVerifier.Status.KEY_MISMATCH
@@ -58,12 +66,29 @@ public final class PolicySync {
             return Outcome.REJECTED;
         }
         PolicyEnvelope env = v.envelope;
+        if (successor != null) {
+            try {
+                agent.saveCredentials(cr.withKey(successor.keyId, successor.publicKeyB64u));
+            } catch (Exception e) {
+                AgentLog.e("key rotation: save failed", e);
+                agent.eventThrottled("policy_rejected", "key_save_failed", 600_000);
+                return Outcome.REJECTED;   // закрепить не смогли: прежний ключ остаётся, повтор на следующем проходе
+            }
+            KeyRotation.promoted(agent.state, successor);
+            agent.event("key_rotated", null, 1);
+            cr = cr.withKey(successor.keyId, successor.publicKeyB64u);
+        }
+        // Раздел доверия из проверенной политики: ключ-преемник и адреса сервера (запоминаем; переключение — ServerMove)
+        KeyRotation.remember(agent.state, env, cr.keyId, cr.publicKeyB64u);
+        ServerFailover.remember(agent.state, env, agent.isDebuggableBuild());
         agent.anchorClock(env.serverTimeMs);   // время сервера — только из проверенной политики
         agent.state.putLong("last_policy_server_ms", env.serverTimeMs);
         agent.state.putLong("last_policy_at_ms", env.serverTimeMs);
         agent.state.put("last_policy_version", env.version);
         OwnerBaselineReport.report(agent, OwnerBaseline.apply(agent));
-        return apply(env, v.envelopeJson);
+        Outcome out = apply(env, v.envelopeJson);
+        ServerMove.tryMove(agent, cr);   // плановый переезд: первый адрес подписанного списка не совпадает с текущим
+        return out;
     }
 
     private Outcome apply(PolicyEnvelope env, String envelopeJson) {

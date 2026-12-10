@@ -62,6 +62,19 @@ public final class SignalEvents {
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
+    /**
+     * Доверие (ADR-009) для device_state: какой ключ подписи закреплён, знает ли агент ключ-преемника и каким адресом сервера
+     * пользуется. Нужно оператору, чтобы понять, когда безопасно менять ключ и адрес. Пустые значения не посылаются («неизвестно»).
+     */
+    public static JSONObject withTrust(JSONObject deviceState, String pinnedKeyId, String successorKeyId, String serverUrl) {
+        try {
+            if (pinnedKeyId != null && !pinnedKeyId.isEmpty()) deviceState.put("pinned_key_id", cut(pinnedKeyId, 64));
+            if (successorKeyId != null && !successorKeyId.isEmpty()) deviceState.put("successor_key_id", cut(successorKeyId, 64));
+            if (serverUrl != null && serverUrl.matches("^https?://[A-Za-z0-9.-]{1,200}(:[0-9]{1,5})?$")) deviceState.put("server_url", serverUrl);
+            return deviceState;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
     /** network: wifi | mobile | none | unknown. lastPolicyAtMs <= 0 — «неизвестно» (поле не посылается). vpn — {@link #vpnBlock}, null — нет. */
     public static JSONObject deviceState(long atMs, int battery, boolean charging, String network, long lastPolicyAtMs,
                                          String policyVersion, String agentVersion, boolean safeMode, JSONObject vpn) {

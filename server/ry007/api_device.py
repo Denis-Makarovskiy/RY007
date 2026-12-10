@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 
 from . import apk as apk_offers
-from . import audit, clock, devices, health, measures, signals, signing, vpn
+from . import audit, clock, devices, health, measures, signals, signing, trust, vpn
 from .api_common import run_idempotent
 from .auth_device import DevicePrincipal, require_device
 from .ctx import Ctx, get_ctx
@@ -65,6 +65,9 @@ def policy(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_device(
         raise ApiError(503, "temporarily_unavailable", "Ключ подписи не настроен.")
     with ctx.db.transaction() as con:
         pol = measures.policy_for_device(con, dev.device_id)
+        tr = trust.section(ctx.settings, ctx.signer, ctx.next_signer)
+        if tr:   # внутри подписанного envelope; на версию политики не влияет
+            pol["trust"] = tr
         envelope = json.dumps(pol, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         con.execute("UPDATE device SET last_seen_at=? WHERE id=?", (clock.iso(clock.now()), dev.device_id))
         health.record(con, "policy", "success", family_id=dev.family_id, device_id=dev.device_id)

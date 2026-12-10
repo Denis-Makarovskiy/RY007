@@ -126,6 +126,52 @@ def _check_apk_offers(r: Report, settings) -> None:  # noqa: ANN001
             r.ok(f"{label}: версия {offer['version_code']}, адрес и SHA-256 заданы (значения не печатаются)")
 
 
+def _check_trust(r: Report, settings) -> None:  # noqa: ANN001
+    """ADR-009: адреса сервера и ключ-преемник. Значения не печатаются."""
+    from . import signing, trust
+    urls, err = trust.parse_urls(settings.server_urls)
+    if err:
+        r.error(err)
+    elif urls:
+        r.ok(f"RY007_SERVER_URLS: {len(urls)} адрес(ов), только https; первый считается основным (значения не печатаются)")
+    else:
+        r.ok("RY007_SERVER_URLS не задан: телефонам адреса не объявляются (смена адреса по сети невозможна)")
+    if not settings.signing_key_next_file:
+        r.ok("ключ-преемник (RY007_SIGNING_KEY_NEXT_FILE) не задан: смена ключа по сети не готовится")
+        return
+    path = Path(settings.signing_key_next_file)
+    if not path.is_file():
+        r.error("RY007_SIGNING_KEY_NEXT_FILE: файла нет")
+        return
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode & 0o077:
+        r.error(f"ключ-преемник доступен другим пользователям (права {mode:04o}); нужно 0600")
+    try:
+        nxt = signing.signer_from_pem(path.read_bytes(), settings.signing_key_next_id)
+    except PermissionError:
+        r.warn("не могу прочитать ключ-преемник от имени текущего пользователя: запустите проверку от root или от ry007")
+        return
+    except Exception as exc:  # noqa: BLE001  - сообщение без содержимого ключа
+        r.error(f"ключ-преемник не разобран ({type(exc).__name__})")
+        return
+    if not trust.KEY_ID.match(nxt.key_id):
+        r.error("RY007_SIGNING_KEY_NEXT_ID: допустимы буквы, цифры и . _ : - (до 64 знаков)")
+    cur = None
+    if settings.signing_key_file and Path(settings.signing_key_file).is_file():
+        try:
+            cur = signing.signer_from_pem(Path(settings.signing_key_file).read_bytes(), settings.signing_key_id)
+        except Exception:  # noqa: BLE001  - текущий ключ проверяет _check_signing_key
+            cur = None
+    if cur is None:
+        r.warn("текущий ключ не прочитан: совпадение с ключом-преемником не проверено")
+    elif cur.public_raw == nxt.public_raw:
+        r.error("ключ-преемник совпадает с текущим ключом подписи: нужен другой ключ")
+    elif cur.key_id == nxt.key_id:
+        r.error("у ключа-преемника тот же key_id, что у текущего: телефоны не отличат их (задайте RY007_SIGNING_KEY_NEXT_ID)")
+    else:
+        r.ok(f"ключ-преемник разобран (key_id {nxt.key_id}), отличается от текущего")
+
+
 def _check_bot_token(r: Report, token: str) -> None:
     if not token:
         r.error("не задан RY007_BOT_TOKEN (бот не запустится)")
@@ -278,6 +324,8 @@ def run(env_file: Path | None, strict: bool, expected_owner: str) -> int:
     _check_apk_offers(r, settings)
     print("== ключ подписи")
     _check_signing_key(r, settings, expected_owner)
+    print("== адреса и смена ключа")
+    _check_trust(r, settings)
     print("== база данных")
     _check_database(r, settings)
     print("== приложение")

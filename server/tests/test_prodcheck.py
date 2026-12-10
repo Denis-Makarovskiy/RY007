@@ -178,3 +178,44 @@ def test_apk_offer_settings_checked(env, capsys) -> None:
     assert sha not in out and "example.invalid/v.apk" not in out        # значения не печатаются
     assert _run(write(RY007_VPN_APK_VERSION_CODE="5", RY007_VPN_APK_URL="http://example.invalid/v.apk", RY007_VPN_APK_SHA256=sha)) != 0
     assert _run(write(RY007_AGENT_APK_VERSION_CODE="5")) != 0            # неполный набор
+
+
+# --- ADR-009: адреса сервера и ключ-преемник ---------------------------------------------------------------------------
+@pytest.mark.parametrize("changes, text", [
+    ({"RY007_SERVER_URLS": "http://ry007.test.invalid"}, "RY007_SERVER_URLS"),
+    ({"RY007_SERVER_URLS": "https://ry007.test.invalid/api"}, "RY007_SERVER_URLS"),
+])
+def test_server_urls_errors(env, capsys, changes, text) -> None:
+    write, *_ = env
+    assert _run(write(**changes)) == 1
+    out = capsys.readouterr().out
+    assert text in out and "http://ry007" not in out   # значение не печатается
+
+
+def test_server_urls_and_next_key_ok(env, capsys) -> None:
+    write, key, tmp = env
+    nxt = tmp / "keys" / "next.pem"
+    nxt.write_bytes(signing.generate_private_pem())
+    nxt.chmod(0o600)
+    assert _run(write(RY007_SERVER_URLS="https://ry007.test.invalid,https://b.test.invalid", RY007_SIGNING_KEY_NEXT_FILE=str(nxt))) == 0
+    out = capsys.readouterr().out
+    assert "ключ-преемник разобран" in out and "https://b.test" not in out
+
+
+def test_next_key_same_as_current_is_error(env, capsys) -> None:
+    write, key, tmp = env
+    same = tmp / "keys" / "same.pem"
+    same.write_bytes(key.read_bytes())
+    same.chmod(0o600)
+    assert _run(write(RY007_SIGNING_KEY_NEXT_FILE=str(same))) == 1
+    assert "совпадает с текущим" in capsys.readouterr().out
+
+
+def test_next_key_missing_or_broken_is_error(env, capsys) -> None:
+    write, _key, tmp = env
+    assert _run(write(RY007_SIGNING_KEY_NEXT_FILE=str(tmp / "keys" / "none.pem"))) == 1
+    bad = tmp / "keys" / "bad.pem"
+    bad.write_text("не ключ")
+    bad.chmod(0o600)
+    assert _run(write(RY007_SIGNING_KEY_NEXT_FILE=str(bad))) == 1
+    assert "не разобран" in capsys.readouterr().out
