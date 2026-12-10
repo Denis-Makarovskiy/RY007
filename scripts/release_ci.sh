@@ -59,14 +59,20 @@ cmd_prepare() {
 
 cmd_verify() {
   local apk="$1" want="$2" apksigner out
-  apksigner="$(ls -d "${ANDROID_HOME:-/nonexistent}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)"
+  # Стабильная build-tools (без -rc/preview), самая новая.
+  apksigner="$(ls -d "${ANDROID_HOME:-/nonexistent}"/build-tools/*/apksigner 2>/dev/null | grep -Ev -- '-(rc|preview)' | sort -V | tail -1 || true)"
   [ -n "$apksigner" ] || { err "apksigner не найден в ANDROID_HOME/build-tools."; return 1; }
   out="$("$apksigner" verify --print-certs "$apk")" || { err "apksigner: $apk не проходит проверку подписи."; return 1; }
   local got count
-  got="$(printf '%s\n' "$out" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')"
+  # Формат строки зависит от версии apksigner: «Signer #1 certificate SHA-256 digest: …» или, для подписи по
+  # диапазонам SDK (v3.1), «Signer (minSdkVersion=…, maxSdkVersion=…) certificate SHA-256 digest: …». Берём все такие строки,
+  # одинаковые сертификаты считаем одним: разрешён ровно один сертификат.
+  got="$(printf '%s\n' "$out" | sed -nE 's/^Signer[^:]* certificate SHA-256 digest: *([0-9a-fA-F]{64}) *$/\1/p' | tr 'A-F' 'a-f' | sort -u)"
   count="$(printf '%s\n' "$got" | grep -c . || true)"
   if [ "$count" != 1 ] || [ "$got" != "$want" ]; then
     err "$apk подписан не тем сертификатом (ожидался $want, получено: ${got:-ничего})."
+    echo "Строки сертификатов от $apksigner (публичные):" >&2
+    printf '%s\n' "$out" | grep -i 'certificate' >&2 || echo "  (строк с certificate нет)" >&2
     return 1
   fi
   echo "Подпись $apk проверена: сертификат $got"
