@@ -12,7 +12,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 /**
  * Словарь красных флажков (ADR-013): темы, правила со сленгом на русском, английском и сербском, исключения, правила «добавили в
@@ -23,7 +22,33 @@ import java.util.regex.PatternSyntaxException;
  */
 public final class FlagDictionary {
     public static final String RESOURCE = "/ry007_red_flags_dict.json";
-    private static final int FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS;
+    // Без Pattern.UNICODE_CHARACTER_CLASS: Android (ICU) этот флаг не поддерживает и бросает IllegalArgumentException, из-за чего
+    // на телефоне не загружался весь словарь (rf_dict_bad:load_failed, v0.1.6). \\w и \\b переписываются в {@link #portable}
+    // в явные классы Unicode, одинаковые на JVM и на Android.
+    private static final int FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+    private static final String WORD = "\\p{L}\\p{N}_";
+    private static final String BOUNDARY = "(?:(?<=[" + WORD + "])(?![" + WORD + "])|(?<![" + WORD + "])(?=[" + WORD + "]))";
+
+    /** Переписывает \\w, \\W и \\b в классы Unicode: на JVM без флага они только ASCII, на Android флага нет. */
+    static String portable(String re) {
+        StringBuilder out = new StringBuilder(re.length() + 32);
+        boolean inClass = false;
+        for (int i = 0; i < re.length(); i++) {
+            char ch = re.charAt(i);
+            if (ch == '\\' && i + 1 < re.length()) {
+                char n = re.charAt(++i);
+                if (n == 'w') out.append(inClass ? WORD : "[" + WORD + "]");
+                else if (n == 'W' && !inClass) out.append("[^" + WORD + "]");
+                else if (n == 'b' && !inClass) out.append(BOUNDARY);
+                else out.append(ch).append(n);
+                continue;
+            }
+            if (ch == '[' && !inClass) inClass = true;
+            else if (ch == ']' && inClass) inClass = false;
+            out.append(ch);
+        }
+        return out.toString();
+    }
 
     public static final class Rule {
         public final String id;
@@ -155,8 +180,8 @@ public final class FlagDictionary {
     private static Pattern compile(String re, int[] bad) {
         if (re == null || re.isEmpty()) return null;
         try {
-            return Pattern.compile(re, FLAGS);
-        } catch (PatternSyntaxException e) {
+            return Pattern.compile(portable(re), FLAGS);
+        } catch (IllegalArgumentException e) {   // PatternSyntaxException и неподдержанные флаги
             bad[0]++;
             return null;
         }
@@ -166,8 +191,8 @@ public final class FlagDictionary {
     private static Pattern compileCase(String re, int[] bad) {
         if (re == null || re.isEmpty()) return null;
         try {
-            return Pattern.compile(re, Pattern.UNICODE_CHARACTER_CLASS);
-        } catch (PatternSyntaxException e) {
+            return Pattern.compile(portable(re));
+        } catch (IllegalArgumentException e) {
             bad[0]++;
             return null;
         }
