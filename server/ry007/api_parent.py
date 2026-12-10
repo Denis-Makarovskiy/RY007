@@ -7,12 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
 
-from . import clock, health, parent_service, provisioning, signals
+from . import access_code, clock, health, parent_service, provisioning, signals
 from .api_common import run_idempotent
 from .auth_parent import ParentPrincipal, require_parent
 from .ctx import Ctx, get_ctx
 from .errors import ApiError
-from .schemas import EnrollCodeIn, FamilySettingsIn, MeasureIn, RevokeIn, UiEventsIn
+from .schemas import AccessCodeIn, EnrollCodeIn, FrpAccountsIn, FamilySettingsIn, MeasureIn, RevokeIn, UiEventsIn
 
 router = APIRouter(prefix="/v1/parent", tags=["parent"])
 IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
@@ -35,6 +35,43 @@ def family_settings(body: FamilySettingsIn, request: Request, ctx: Context, p: P
     return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
                           handler=lambda con, rid: (200, parent_service.set_show_reasons(
                               con, _actor(p), value=body.show_reasons_to_teen, request_id=rid)))
+
+
+@router.get("/family/protection")
+def family_protection(ctx: Context, p: Parent) -> dict:
+    with ctx.db.read() as con:
+        return parent_service.protection(con, _actor(p), ctx.settings)
+
+
+@router.post("/family/access-code")
+def set_access_code(body: AccessCodeIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    """Задать или сменить код доступа к приложению на телефоне. Код нигде не хранится и не пишется: ни в БД, ни в аудите, ни в
+    журнале ключей (там только отпечаток, привязанный к ключу)."""
+    k = key or ""
+    fp = access_code.idem_fingerprint(body.code, p.parent_id, k)
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body={"code_fp": fp},
+                          handler=lambda con, rid: (200, parent_service.set_access_code(con, _actor(p), code=body.code, request_id=rid)))
+
+
+@router.post("/family/access-code/remove")
+def remove_access_code(request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body={},
+                          handler=lambda con, rid: (200, parent_service.remove_access_code(con, _actor(p), request_id=rid)))
+
+
+@router.post("/family/frp-accounts")
+def set_frp_accounts(body: FrpAccountsIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    """Заменить список числовых ID Google-аккаунтов защиты от сброса. ID личные: в ответе и журналах их нет."""
+    k = key or ""
+    fp = [access_code.idem_fingerprint(i, p.parent_id, k) for i in body.account_ids]
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body={"ids_fp": fp},
+                          handler=lambda con, rid: (200, parent_service.set_frp_accounts(con, _actor(p), ids=body.account_ids, request_id=rid)))
+
+
+@router.post("/family/frp-accounts/clear")
+def clear_frp_accounts(request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body={},
+                          handler=lambda con, rid: (200, parent_service.clear_frp_accounts(con, _actor(p), request_id=rid)))
 
 
 # --- устройства -------------------------------------------------------------------------------------------------------

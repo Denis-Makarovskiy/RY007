@@ -54,7 +54,7 @@ a.card:active { opacity: .8; }
 .chip-btn { padding: 8px 12px; }
 .field { display: block; margin: 12px 0; }
 .field .label { display: block; font-size: 14px; color: var(--hint); margin-bottom: 4px; }
-input[type="text"], input[type="number"], select, textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+input[type="text"], input[type="number"], input[type="password"], select, textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
 textarea { resize: vertical; }
 .custom { margin-top: 8px; }
 .custom input { width: 40%; }
@@ -81,3 +81,6 @@ textarea { resize: vertical; }
 .kv .unknown-val { color: var(--warn); font-weight: 600; }
 .setup-list { padding-left: 20px; margin: 6px 0; }
 .btn.danger.block { margin-top: 18px; }
+
+details { margin: 8px 0; }
+summary { cursor: pointer; font-size: 14px; }

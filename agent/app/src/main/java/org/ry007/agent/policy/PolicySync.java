@@ -2,12 +2,14 @@ package org.ry007.agent.policy;
 
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
+import org.ry007.agent.core.AccessGuard;
 import org.ry007.agent.core.EnforcementPlan;
 import org.ry007.agent.core.KeyRotation;
 import org.ry007.agent.core.PolicyEnvelope;
 import org.ry007.agent.core.PolicyVerifier;
 import org.ry007.agent.core.SafeModeGuard;
 import org.ry007.agent.core.ServerFailover;
+import org.ry007.agent.dpc.FrpPolicy;
 import org.ry007.agent.dpc.OwnerBaseline;
 import org.ry007.agent.net.ApiClient;
 import org.ry007.agent.pairing.Credentials;
@@ -86,9 +88,26 @@ public final class PolicySync {
         agent.state.putLong("last_policy_at_ms", env.serverTimeMs);
         agent.state.put("last_policy_version", env.version);
         OwnerBaselineReport.report(agent, OwnerBaseline.apply(agent));
+        applyAccessCode(env);   // ADR-012: параметры кода доступа к приложению; раздела нет - код снят
+        FrpPolicy.apply(agent, env.frpAccounts);   // ADR-010: защита от сброса; пустой список ничего не снимает
         Outcome out = apply(env, v.envelopeJson);
         ServerMove.tryMove(agent, cr);   // плановый переезд: первый адрес подписанного списка не совпадает с текущим
         return out;
+    }
+
+    /** Код доступа из проверенной политики (на каждом проходе: версия политики от кода не зависит). Кода и хеша в событиях нет. */
+    private void applyAccessCode(PolicyEnvelope env) {
+        try {
+            switch (AccessGuard.applyPolicy(agent.state, env.accessCodePresent, env.accessCode)) {
+                case SET: agent.event("access_code_applied", "set", 1); break;
+                case CHANGED: agent.event("access_code_applied", "changed", 1); break;
+                case REMOVED: agent.event("access_code_applied", "removed", 1); break;
+                case INVALID: agent.eventThrottled("access_code_bad_params", "invalid", 3_600_000); break;
+                default: break;
+            }
+        } catch (RuntimeException e) {
+            AgentLog.e("access code apply failed", e);
+        }
     }
 
     private Outcome apply(PolicyEnvelope env, String envelopeJson) {
@@ -146,7 +165,7 @@ public final class PolicySync {
     }
 
     private void onRevoked() {
-        agent.markRevoked();
+        agent.markRevoked();   // markRevoked забывает и код доступа: отвязанный телефон приложение не запирает
         try {
             enforcer.reconcile(EnforcementPlan.empty());
         } catch (Exception e) {

@@ -45,7 +45,28 @@ public class MainActivity extends Activity {
         render();
     }
 
+    private boolean lockShown;
+
+    /** Любое касание: пока сеанс кода открыт, отодвигает его конец; сеанс кончился (5 минут без действий) — снова просим код. */
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        if (agent == null) return;
+        if (agent.accessLocked()) {
+            if (!lockShown) render();
+        } else {
+            agent.unlock.touch(agent.monoNow());
+        }
+    }
+
     private void render() {
+        // ADR-012: всё в приложении, включая условия и «Оспорить», за кодом доступа, если родитель его задал
+        if (agent.accessLocked()) {
+            lockShown = true;
+            setContentView(UiKit.scroll(this, (LinearLayout) AccessUi.prompt(this, agent, this::render, null)));
+            return;
+        }
+        lockShown = false;
         if (!agent.termsAccepted()) showTerms();
         else if (agent.credentialState() != Credentials.LoadState.OK) showEnroll(agent.credentialState() == Credentials.LoadState.UNREADABLE);
         else showStatus();

@@ -70,10 +70,11 @@ public class GateActivity extends Activity {
         col.addView(UiKit.button(this, T.GATE_CANCEL, v -> goHome()));
         TextView appeal = UiKit.text(this, T.APPEAL, 16, false);
         appeal.setPadding(0, UiKit.dp(this, 16), 0, 0);
-        appeal.setOnClickListener(v -> {
+        // ADR-012: сам экран паузы работает без кода (мера должна действовать), а «Оспорить» просит код доступа
+        appeal.setOnClickListener(v -> AccessUi.require(this, agent, () -> {
             boolean sent = !measure.isEmpty() && Appeals.send(agent, measure, "");
             Toast.makeText(this, sent ? T.APPEAL_SENT : T.APPEAL_WAIT, Toast.LENGTH_LONG).show();
-        });
+        }));
         col.addView(appeal);
         setContentView(UiKit.scroll(this, col));
         updateOpen();

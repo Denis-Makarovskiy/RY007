@@ -126,6 +126,18 @@ def _check_apk_offers(r: Report, settings) -> None:  # noqa: ANN001
             r.ok(f"{label}: версия {offer['version_code']}, адрес и SHA-256 заданы (значения не печатаются)")
 
 
+def _check_frp(r: Report, settings) -> None:  # noqa: ANN001
+    """ADR-010: ID аккаунтов защиты от сброса. Значения не печатаются, только количество."""
+    from . import frp
+    ids, err = frp.parse(settings.frp_account_ids)
+    if err:
+        r.error(err)
+    elif ids:
+        r.ok(f"RY007_FRP_ACCOUNT_IDS: {len(ids)} аккаунт(ов), формат верный (значения не печатаются)")
+    else:
+        r.ok("RY007_FRP_ACCOUNT_IDS не задан: защита от сброса (FRP) телефонам не назначается")
+
+
 def _check_trust(r: Report, settings) -> None:  # noqa: ANN001
     """ADR-009: адреса сервера и ключ-преемник. Значения не печатаются."""
     from . import signing, trust
@@ -326,6 +338,8 @@ def run(env_file: Path | None, strict: bool, expected_owner: str) -> int:
     _check_signing_key(r, settings, expected_owner)
     print("== адреса и смена ключа")
     _check_trust(r, settings)
+    print("== защита от сброса (FRP)")
+    _check_frp(r, settings)
     print("== база данных")
     _check_database(r, settings)
     print("== приложение")

@@ -42,10 +42,21 @@ class FamilySettingsIn(Strict):
     show_reasons_to_teen: bool
 
 
+class AccessCodeIn(Strict):
+    """Код доступа к приложению на телефоне: 4-8 цифр. В журналах и ошибках не повторяется."""
+    code: Annotated[str, StringConstraints(pattern=r"^[0-9]{4,8}$")]
+
+
+class FrpAccountsIn(Strict):
+    """Числовые ID Google-аккаунтов защиты от сброса (ADR-010): до 5."""
+    account_ids: list[Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{5,30}$")]] = Field(min_length=1, max_length=5)
+
+
 class UiEventIn(Strict):
     """Лёгкое событие интерфейса Mini App. Только имя, экран и короткий код: ни текстов, ни идентификаторов."""
     name: Literal["screen_opened", "measure_created", "measure_revoked", "enroll_code_shown", "settings_changed",
-                  "form_abandoned", "error", "install_qr_shown", "install_qr_unavailable", "device_revoked"]
+                  "form_abandoned", "error", "install_qr_shown", "install_qr_unavailable", "device_revoked",
+                  "access_code_set", "access_code_removed", "frp_accounts_set", "frp_accounts_cleared"]
     screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings"] | None = None
     code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
 
@@ -134,6 +145,11 @@ class DeviceStateEvent(_Event):
     pinned_key_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]{1,64}$")] | None = None
     successor_key_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]{1,64}$")] | None = None
     server_url: Annotated[str, StringConstraints(pattern=r"^https?://[A-Za-z0-9.-]{1,200}(:[0-9]{1,5})?$")] | None = None
+    # ADR-010: защита от сброса (FRP) на телефоне. Без ID аккаунтов. Старый агент поля не шлёт: «неизвестно».
+    frp: Literal["on", "off", "unsupported", "failed", "unknown"] | None = None
+    # ADR-012: код доступа к приложению применён на телефоне (set | none | unknown) и метка кода (начало соли, не секрет). Старый агент: «неизвестно».
+    access_code: Literal["set", "none", "unknown"] | None = None
+    access_code_ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{4,16}$")] | None = None
 
 
 class TamperEvent(_Event):
@@ -169,7 +185,11 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # S3-RELEASE: установка и обновление APK приложения VPN и самого агента (причина: код сбоя или vNN)
                      "vpn_install_ok", "vpn_install_failed", "agent_update_ok", "agent_update_failed",
                      # ADR-009: смена ключа подписи и адреса сервера по подписанной политике
-                     "key_rotated", "server_moved", "server_move_failed")
+                     "key_rotated", "server_moved", "server_move_failed",
+                     # ADR-010: защита от сброса (FRP); причина короткий код, ID аккаунтов в событиях нет
+                     "frp_applied", "frp_unsupported", "frp_failed",
+                     # ADR-012: код доступа к приложению; код в событиях нет, count у lockout - число неверных вводов подряд
+                     "access_code_ok", "access_code_lockout", "access_code_applied", "access_code_bad_params")
 
 
 class AgentEvent(_Event):

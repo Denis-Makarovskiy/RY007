@@ -24,6 +24,8 @@ class Settings:
     signing_key_next_id: str = ""
     # Адреса сервера для телефонов (ADR-009): https-адреса через запятую, первый основной. Идут в подписанную политику. Пусто — нет.
     server_urls: str = ""
+    # ID выделенных Google-аккаунтов для защиты от сброса (ADR-010): числа через запятую. Личные данные: только окружение, repr скрыт.
+    frp_account_ids: str = field(default="", repr=False)
     dev_endpoints: bool = False
     # RY007-ASSUMPTION: максимальный срок меры по умолчанию 30 дней (ТЗ: «максимум настраиваемый»).
     measure_max_days: int = 30
@@ -79,6 +81,7 @@ class Settings:
             signing_key_next_file=os.getenv("RY007_SIGNING_KEY_NEXT_FILE", "").strip(),
             signing_key_next_id=os.getenv("RY007_SIGNING_KEY_NEXT_ID", "").strip(),
             server_urls=os.getenv("RY007_SERVER_URLS", "").strip(),
+            frp_account_ids=os.getenv("RY007_FRP_ACCOUNT_IDS", "").strip(),
             dev_endpoints=os.getenv("RY007_DEV_ENDPOINTS", "0").strip() in ("1", "true", "yes"),
             measure_max_days=_int("RY007_MEASURE_MAX_DAYS", 30),
             enroll_code_ttl_seconds=_int("RY007_ENROLL_CODE_TTL_SECONDS", 3600),
