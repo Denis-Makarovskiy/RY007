@@ -169,8 +169,10 @@ class BotHandler:
             con.execute("DELETE FROM bot_state WHERE telegram_user_id=?", (tg_id,))
         minutes = max(self.settings.enroll_code_ttl_seconds // 60, 1)
         return [Reply(tg_id, f"Код для телефона ({teen['display_name']}):\n\n{code['code']}\n\n"
-                             f"Введите его в приложении на телефоне подростка. Код одноразовый и действует {minutes} мин. "
-                             "Никому его не показывайте.")]
+                             "Как привязать: сбросьте телефон до заводских настроек, на экране приветствия 6 раз нажмите в одно место "
+                             "и отсканируйте QR установки RY007. После установки откроется экран RY007: подросток соглашается "
+                             "с условиями, затем введите этот код.\n\n"
+                             f"Код одноразовый и действует {minutes} мин. Никому его не показывайте.")]
 
     def _status(self, tg_id: int, actor: Actor) -> list[Reply]:
         with self.ctx.db.read() as con:
