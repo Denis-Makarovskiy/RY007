@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
@@ -97,6 +97,8 @@ def summary(con: sqlite3.Connection, since: datetime | None = None, unknown_afte
     out["frp"] = frp_summary(con)
     from . import redflags
     out["red_flags"] = {**out["features"]["red_flags"], **redflags.fleet(con)}   # ADR-013
+    from . import location
+    out["location"] = {**out["features"]["location"], **location.fleet(con)}   # ADR-015
     out["mcp_tokens_active"] = con.execute("SELECT COUNT(*) FROM mcp_token WHERE revoked_at IS NULL").fetchone()[0]
     return out
 
@@ -274,6 +276,9 @@ def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]
         result.append("red_flags_blind")        # включено, а ни доступа к уведомлениям, ни службы специальных возможностей нет
     if silent:
         result.append("red_flags_no_text")      # включено и выдано, но ни одного текста за NO_TEXT_DAYS суток: «неизвестно», не «всё хорошо»
+    from . import location   # ADR-015: период больше нуля, а точек нет дольше трёх периодов
+    if location.missing_devices(con):
+        result.append("location_missing")
     totals = summary(con)["features"]
     for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high"),
                         ("agent", "agent_error_rate_high")):

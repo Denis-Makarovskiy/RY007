@@ -78,6 +78,17 @@ async function main() {
     assert.equal(await page.locator('[data-flag="r-3"] .quote b').count(), 0);   // имя с телефона: текст, не разметка
     assert.match(await page.locator('[data-kv="red_flags"]').innerText(), /не полностью.*служба специальных возможностей/);
     step('красные флажки: новые темы, «кто или где», состояние на телефоне (работает не полностью)');
+    // ADR-015: последняя точка со временем и ссылкой на карту OpenStreetMap (без встроенной карты)
+    assert.match(await page.locator('[data-kv="location"]').innerText(), /работает, последняя точка 10 мин назад/);
+    assert.match(await page.locator('[data-loc="last"]').innerText(), /10 мин назад.*точность около 15 м/);
+    const mapHref = await page.locator('#location-map').getAttribute('href');
+    assert.equal(mapHref, 'https://www.openstreetmap.org/?mlat=10.50000&mlon=20.25000#map=16/10.50000/20.25000');
+    assert.equal(await page.locator('iframe, img, canvas').count(), 0);   // карта внутрь не встраивается
+    await page.evaluate(() => { window.__opened = []; window.Telegram = { WebApp: { initData: '', ready() {}, expand() {}, openLink(u) { window.__opened.push(u); } } }; });
+    await page.locator('#location-map').click();
+    assert.deepEqual(await page.evaluate(() => window.__opened), [mapHref]);   // во внешнем браузере через openLink
+    await page.evaluate(() => { delete window.Telegram; });
+    step('геолокация: последняя точка, возраст, ссылка на карту через внешний браузер');
     // XSS: фрагмент — текст
     const xss = page.locator('[data-flag="r-1"] .quote');
     assert.match(await xss.innerText(), /<img src=x onerror=alert\(1\)>/);
@@ -245,6 +256,23 @@ async function main() {
     await page.waitForFunction(() => window.__mockLog.filter((l) => l.route === '/family/red-flags').length === 2);
     assert.equal(await page.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/red-flags')[1].body.enabled), true);
     step('красные флажки: переключатель семьи, Idempotency-Key, состояние телефонов (off и «неизвестно»)');
+
+    // 7а-2. Местоположение (ADR-015): период, Idempotency-Key, состояние телефонов
+    await page.waitForSelector('[data-phones="location"] [data-phone="d-2"]');
+    assert.equal(await page.locator('#location-interval').inputValue(), '30');
+    assert.match((await page.locator('[data-phones="location"] [data-phone="d-3"]').innerText()).replace(/\s+/g, ' '), /устарело: последняя точка 25 ч назад \(на телефоне выключены службы геолокации\)/);   // старая точка: «устарело», не «работает»
+    assert.match((await page.locator('[data-phones="location"] [data-phone="d-2"]').innerText()).replace(/\s+/g, ' '), /неизвестно \(точек ещё не было\)/);   // нет точки: «неизвестно»
+    await page.selectOption('#location-interval', '60');
+    await page.waitForFunction(() => window.__mockLog.some((l) => l.route === '/family/location'));
+    const locReq = await page.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/location'));
+    assert.equal(locReq.length, 1);
+    assert.deepEqual(locReq[0].body, { interval_min: 60 });
+    assert.match(locReq[0].key, /^[0-9a-f-]{36}$/);
+    await page.waitForFunction(() => document.querySelector('#location-interval') && document.querySelector('#location-interval').value === '60');
+    await page.selectOption('#location-interval', '0');
+    await page.waitForFunction(() => window.__mockLog.filter((l) => l.route === '/family/location').length === 2);
+    await page.waitForFunction(() => /выключено/.test(document.querySelector('[data-phones="location"] [data-phone="d-3"]').textContent));
+    step('местоположение: выбор периода, Idempotency-Key, выключено и «неизвестно» на телефонах');
 
     // 7б. Код доступа к приложению и защита от сброса (ADR-012, ADR-010)
     const kvOf = async (pg, id) => (await pg.locator(`[data-kv="${id}"]`).innerText()).replace(/\s+/g, ' ');

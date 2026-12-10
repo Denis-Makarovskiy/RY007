@@ -16,6 +16,11 @@ export function loadSdk() {
 }
 
 export function webApp() { return (window.Telegram && window.Telegram.WebApp) || null; }
+/** Открыть внешнюю ссылку: в Telegram — через openLink (во внешнем браузере), иначе обычным окном. */
+export function openExternal(url) {
+  const wa = webApp();
+  if (wa && wa.openLink) wa.openLink(url); else window.open(url, '_blank', 'noopener');
+}
 export function isMock() { return devMode && qs.get('mock') === '1'; }
 
 /** Подписанная строка initData (идёт в заголовок). Идентификатор родителя из неё сервер берёт сам, проверив подпись. */

@@ -16,6 +16,7 @@ import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Process;
+import android.os.SystemClock;
 
 import org.json.JSONObject;
 
@@ -25,6 +26,7 @@ import org.ry007.agent.core.AccessGuard;
 import org.ry007.agent.core.FrpDecision;
 import org.ry007.agent.core.InstallDiff;
 import org.ry007.agent.core.KeyRotation;
+import org.ry007.agent.core.LocationPolicy;
 import org.ry007.agent.core.SignalEvents;
 import org.ry007.agent.core.TextFile;
 import org.ry007.agent.core.UsageAggregator;
@@ -104,6 +106,7 @@ public final class SignalCollector {
         }
         JSONObject ds = SignalEvents.deviceState(agent.eventTime(), level, charging, network(), agent.state.getLong("last_policy_at_ms", 0),
                 agent.state.get("last_policy_version"), agent.versionName(), agent.guard.isSafe(), vpnBlock());
+        withLocationBlock(ds);   // ADR-015: период, права и службы (без координат)
         SignalEvents.withFrp(ds, FrpDecision.report(agent.state));   // ADR-010: защита от сброса, без ID
         org.ry007.agent.core.AccessCode ac = AccessGuard.current(agent.state);   // ADR-012: только состояние и метка, без кода и хеша
         SignalEvents.withAccessCode(ds, AccessGuard.report(agent.state), ac == null ? null : ac.ref());
@@ -213,15 +216,29 @@ public final class SignalCollector {
     }
 
     // --- геолокация -------------------------------------------------------------------------------------------------
-    /** Раз в location_interval_min минут (0 или нет ключа — выключено; интервал приходит из QR, позже из политики). */
+    /**
+     * Раз в location_interval_min минут (0 или нет значения — выключено). Период приходит из подписанной политики (ADR-015),
+     * до первой политики — из QR. Вызывается из SyncWorker: он идёт и при выключенном экране. Срок считается монотонными
+     * часами и серверным временем ({@link LocationPolicy#due}), не стенными часами телефона.
+     */
     void collectLocation(long now) {
-        long interval = agent.state.getLong("location_interval_min", 0) * 60_000L;
+        int interval = LocationPolicy.stored(agent.state);
         if (interval <= 0) return;
-        if (now - agent.state.getLong("location_sent_ms", 0) < interval && now >= agent.state.getLong("location_sent_ms", 0)) return;
+        if (!LocationPolicy.due(interval, agent.state.getLong(LocationPolicy.K_SENT_ELAPSED, 0), SystemClock.elapsedRealtime(),
+                agent.state.getLong(LocationPolicy.K_SENT_SERVER, 0), agent.serverNow())) return;
         locateOnce();
     }
 
-    /** Одна точка немедленно (по запросу родителя, когда он появится в политике). */
+    /** Блок «location» для device_state: период, права, службы. Не требует координат. */
+    private void withLocationBlock(JSONObject ds) {
+        boolean perm = c.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        LocationManager lm = (LocationManager) c.getSystemService(Context.LOCATION_SERVICE);
+        boolean on = lm != null && (Build.VERSION.SDK_INT >= 28 ? lm.isLocationEnabled()
+                : lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+        SignalEvents.withLocation(ds, LocationPolicy.stored(agent.state), perm, on);
+    }
+
+    /** Одна точка немедленно (по запросу родителя, когда он появится в политике). Метка «последняя точка» ставится только при успехе. */
     public void locateOnce() {
         if (c.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             agent.eventThrottled("enforcement_degraded", "location_permission_missing", 24 * 3_600_000L);
@@ -229,7 +246,6 @@ public final class SignalCollector {
         }
         LocationManager lm = (LocationManager) c.getSystemService(Context.LOCATION_SERVICE);
         if (lm == null) return;
-        agent.state.putLong("location_sent_ms", System.currentTimeMillis());
         final Location[] got = new Location[1];
         String provider = lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ? LocationManager.GPS_PROVIDER
                 : lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ? LocationManager.NETWORK_PROVIDER : null;
@@ -257,8 +273,13 @@ public final class SignalCollector {
             return;
         }
         Location l = got[0];
-        if (l == null) return;
+        if (l == null) {   // сигнал не поймали: метку не ставим, следующий проход попробует снова
+            agent.eventThrottled("enforcement_degraded", "location_no_fix", 6 * 3_600_000L);
+            return;
+        }
         agent.queue.enqueue(SignalEvents.location(agent.eventTime(), l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : -1));
+        agent.state.putLong(LocationPolicy.K_SENT_ELAPSED, SystemClock.elapsedRealtime());
+        agent.state.putLong(LocationPolicy.K_SENT_SERVER, agent.serverNow());
     }
 
     // --- счётчики работы (петля обратной связи) ---------------------------------------------------------------------

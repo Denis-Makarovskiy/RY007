@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 
 from . import apk as apk_offers
-from . import access_code, audit, clock, devices, frp, health, measures, redflags, signals, signing, trust, vpn
+from . import access_code, audit, clock, devices, frp, health, location, measures, redflags, signals, signing, trust, vpn
 from .api_common import run_idempotent
 from .auth_device import DevicePrincipal, require_device
 from .ctx import Ctx, get_ctx
@@ -73,6 +73,7 @@ def policy(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_device(
         if ac:   # ADR-012: параметры кода доступа к приложению (солёный хеш); нет раздела = кода нет
             dv["access_code"] = ac
         dv["red_flags"] = redflags.section(con, ctx.settings, dev.family_id)   # ADR-013: распознавание, мессенджеры, телефон доверия
+        dv["location"] = location.section(con, dev.family_id)   # ADR-015: период геолокации, минуты (0 — выключено)
         if dv:   # всё внутри подписи; на версию политики не влияет
             pol["device"] = dv
         envelope = json.dumps(pol, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")

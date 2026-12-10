@@ -36,8 +36,9 @@ public final class ProvisioningExtras {
         if (url != null) agent.state.put("server_url", url);
         String pin = b.getString(PUBLIC_KEY_SHA256);
         if (pin != null && pin.matches("^[0-9a-fA-F]{64}$")) agent.state.put("key_pin_sha256", pin.toLowerCase(java.util.Locale.ROOT));
-        String loc = b.getString(LOCATION_INTERVAL_MINUTES);
-        if (loc != null && loc.matches("^[0-9]{1,4}$")) agent.state.put("location_interval_min", loc);
+        // Начальное значение до первой проверенной политики; дальше период задаёт сервер (device.location, ADR-015)
+        int loc = org.ry007.agent.core.LocationPolicy.parseExtra(b.getString(LOCATION_INTERVAL_MINUTES));
+        if (loc != org.ry007.agent.core.LocationPolicy.INVALID) agent.state.putLong(org.ry007.agent.core.LocationPolicy.K_INTERVAL, loc);
         if ("1".equals(b.getString(DEV_ALLOW_DEBUGGING))) agent.state.put("dev_allow_debugging", "1");
     }
 }

@@ -55,7 +55,7 @@ python agent/tools/make_provisioning_json.py \
 }
 ```
 
-Ключ `org.ry007.agent.PUBLIC_KEY_SHA256` обязателен в боевом QR; необязательные ключи extras: `org.ry007.agent.LOCATION_INTERVAL_MINUTES` (период геолокации; нет ключа — выключено),
+Ключ `org.ry007.agent.PUBLIC_KEY_SHA256` обязателен в боевом QR; необязательные ключи extras: `org.ry007.agent.LOCATION_INTERVAL_MINUTES` (начальный период геолокации до первой политики: 0 или 5..1440; нет ключа — геолокация ждёт политику; дальше период задаёт сервер, по умолчанию 30 минут, ADR-015),
 `org.ry007.agent.DEV_ALLOW_DEBUGGING=1` (**только для разработки**: оставляет отладку по USB; боевой QR его не содержит).
 
 В шаблоне выше проверка по подписи. При проверке по файлу вместо этого ключа стоит `PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM` (SHA-256 файла, base64url без заполнения), и тогда любая новая сборка требует нового QR.

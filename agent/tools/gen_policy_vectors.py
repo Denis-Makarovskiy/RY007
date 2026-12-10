@@ -104,6 +104,17 @@ def main() -> None:
             r = client.post("/v1/parent/family/red-flags", json={"enabled": False}, headers=env.parent_headers())
             assert r.status_code == 200, r.text
             red_flags_off = client.get("/v1/device/policy", headers=auth).json()
+            # ADR-015: период геолокации: 60 минут, затем выключено (0)
+            r = client.post("/v1/parent/family/location", json={"interval_min": 60}, headers=env.parent_headers())
+            assert r.status_code == 200, r.text
+            with_location = client.get("/v1/device/policy", headers=auth).json()
+            r = client.post("/v1/parent/family/location", json={"interval_min": 0}, headers=env.parent_headers())
+            assert r.status_code == 200, r.text
+            location_off = client.get("/v1/device/policy", headers=auth).json()
+            bad_loc = json.loads(signing.b64u_decode(with_location["envelope"]))
+            bad_loc["device"]["location"]["interval_min"] = 3   # подписано валидно, но число вне 0 | 5..1440: агент оставляет прежнее
+            bad_loc_env = json.dumps(bad_loc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+            bad_location = {**with_location, "envelope": signing.b64u_encode(bad_loc_env), "signature": env.signer.sign(bad_loc_env)}
             assert with_trust["key_id"] == valid["key_id"] and by_successor["key_id"] == next_id
             pub = env.signer.public_info()
             env_bytes = signing.b64u_decode(valid["envelope"])
@@ -126,6 +137,9 @@ def main() -> None:
                     "bad_access_code_params": bad_access,
                     "with_red_flags": with_red_flags,
                     "red_flags_off": red_flags_off,
+                    "with_location": with_location,
+                    "location_off": location_off,
+                    "bad_location_interval": bad_location,
                     "signed_by_successor": by_successor,
                     "no_reasons": no_reasons,
                     "tampered_envelope": {**valid, "envelope": signing.b64u_encode(tampered_env)},

@@ -143,6 +143,18 @@ public final class SignalEvents {
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
+    /**
+     * Блок «location» для device_state (ADR-015): период, который телефон сейчас держит, выданы ли права и включены ли службы
+     * геолокации. Только флаги и числа, координат тут нет.
+     */
+    public static JSONObject withLocation(JSONObject deviceState, int intervalMin, boolean permission, boolean servicesOn) {
+        try {
+            deviceState.put("location", new JSONObject().put("interval_min", intervalMin).put("permission", permission)
+                    .put("services_on", servicesOn));
+            return deviceState;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
     /** kind: vpn_disabled | factory_reset | developer_mode | time_changed | admin_removal | other | signature_invalid | usage_access_revoked | safe_mode */
     public static JSONObject tamper(long atMs, String kind, String detail) {
         try {
