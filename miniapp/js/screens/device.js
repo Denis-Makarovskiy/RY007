@@ -1,6 +1,6 @@
 import { h, uuid, fmtDateTime, fmtAge } from '../util.js';
 import { api } from '../api.js';
-import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText } from '../labels.js';
+import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText } from '../labels.js';
 import { statusBadge } from './home.js';
 import { track } from '../events.js';
 
@@ -55,9 +55,82 @@ function measureCard(m, ctx, reload) {
   return box;
 }
 
+function kv(label, value, id) {
+  const unknown = value === 'неизвестно';
+  return h('div', { class: 'kv', 'data-kv': id }, h('span', {}, label), h('span', { class: unknown ? 'unknown-val' : '' }, value));
+}
+
+/** Состояние телефона. Нет данных от телефона — «неизвестно», никогда не «в порядке». */
+export function phoneStateBlock(d, st, tz) {
+  const ph = (st && st.phone) || {};
+  const box = h('div', { class: 'card', id: 'phone-state' });
+  const contact = d.last_contact_at && d.last_contact_age_seconds != null ? fmtAge(d.last_contact_age_seconds) : 'неизвестно';
+  box.append(
+    kv('Последний контакт', contact, 'contact'),
+    kv('Версия агента', ph.agent_version || 'неизвестно', 'agent'),
+    kv('Версия приложения VPN', ph.vpn_app_version || 'неизвестно', 'vpn_app'),
+    kv('Владелец устройства (Device Owner)', ownerText(ph.device_owner), 'owner'),
+    kv('VPN', vpnText(ph.vpn), 'vpn'),
+    kv('Код доступа к приложению', ph.access_code && ph.access_code.status !== 'unknown' ? codeStatusText(ph.access_code.status) : 'неизвестно', 'access_code'),
+    kv('Защита от сброса', frpStatusText(ph.frp), 'frp'));
+  const setup = ph.setup;
+  const missing = setup && setup.status === 'reported' ? setup.missing : [];
+  box.append(h('h3', {}, 'Что не настроено на телефоне'));
+  if (!setup) {
+    box.append(h('p', { class: 'muted', 'data-setup': 'unknown' }, 'Неизвестно: сервер не отдал данные.'));
+  } else if (setup.status === 'reported') {
+    box.append(h('p', { class: 'small' }, `Телефон сообщил ${fmtDateTime(setup.reported_at, tz)}. Если вы уже всё включили, сообщение обновится в течение суток.`));
+    if (!missing.length) box.append(h('p', { class: 'note warn', 'data-setup': 'reported' }, 'Телефон сообщил, что настройка не закончена, но без подробностей.'));
+    const list = h('ul', { class: 'setup-list', 'data-setup': 'reported' });
+    for (const c of missing) {
+      const it = SETUP_ITEMS[c];
+      list.append(h('li', {}, h('strong', {}, it ? it.title : `Пункт «${c}»`), it && h('div', { class: 'small' }, `Как исправить: ${it.fix}`)));
+    }
+    if (missing.length) box.append(list);
+  } else {
+    box.append(h('p', { class: 'muted', 'data-setup': 'none' }, 'Телефон не сообщал о проблемах с настройкой. Это не гарантия, что всё включено.'));
+  }
+  return box;
+}
+
+function disconnectBlock(d, ctx) {
+  const box = h('div', { id: 'disconnect-box' });
+  const err = h('p', { class: 'error', role: 'alert', hidden: true });
+  const key = uuid();
+  const show = () => box.replaceChildren(h('button', { class: 'btn danger block', type: 'button', id: 'disconnect', onclick: ask }, 'Отвязать телефон'));
+  const ask = () => {
+    const input = h('input', { id: 'confirm-name', type: 'text', autocomplete: 'off', placeholder: d.teen_name });
+    const go = h('button', { class: 'btn danger block', type: 'button', id: 'disconnect-go', disabled: true }, 'Отвязать окончательно');
+    input.addEventListener('input', () => { go.disabled = input.value.trim().toLowerCase() !== d.teen_name.trim().toLowerCase(); });
+    go.addEventListener('click', async () => {
+      go.disabled = true; err.hidden = true;
+      try {
+        await api.revokeDevice(d.device_id, 'Отвязано родителем в приложении', key);
+        track('device_revoked', 'device');
+        ctx.flash(`Телефон «${d.label}» отвязан. RY007 на нём больше не получает меры и не шлёт данные. Чтобы привязать заново, сбросьте телефон и начните с «Добавить телефон».`);
+        location.hash = '#/';
+      } catch (e) {
+        track('error', 'device', e.code);
+        err.hidden = false; err.textContent = errText(e);
+        go.disabled = input.value.trim().toLowerCase() !== d.teen_name.trim().toLowerCase();
+      }
+    });
+    box.replaceChildren(h('div', { class: 'card' },
+      h('strong', {}, `Отвязать «${d.label}»?`),
+      h('p', { class: 'small' }, 'Меры с телефона перестанут действовать, данные приходить не будут, VPN-доступ будет закрыт. Вернуть это устройство без нового сброса и привязки нельзя.'),
+      h('label', { class: 'field' }, h('span', { class: 'label' }, `Для подтверждения напишите имя: ${d.teen_name}`), input),
+      err, go,
+      h('button', { class: 'btn block', type: 'button', id: 'disconnect-cancel', onclick: show }, 'Отмена')));
+    input.focus();
+  };
+  show();
+  return box;
+}
+
 export async function render(root, ctx, deviceId) {
-  const [{ devices }, { measures }, { signals }, { red_flags: flags }] = await Promise.all([
-    api.devices(), api.measures(deviceId), api.signals(deviceId), api.redFlags(deviceId)]);
+  const [{ devices }, { measures }, { signals }, { red_flags: flags }, st] = await Promise.all([
+    api.devices(), api.measures(deviceId), api.signals(deviceId), api.redFlags(deviceId),
+    api.deviceState(deviceId).catch((e) => { track('error', 'device', e.code); return null; })]);
   const d = devices.find((x) => x.device_id === deviceId);
   if (!d) { root.append(h('p', { class: 'error' }, 'Устройство не найдено.'), h('a', { class: 'btn', href: '#/' }, 'К списку')); return; }
   const tz = ctx.me.family.timezone;
@@ -74,6 +147,8 @@ export async function render(root, ctx, deviceId) {
     ? `Условия приняты: версия ${d.terms.version}, ${fmtDateTime(d.terms.accepted_at, tz)}`
     : 'Условия приняты: неизвестно';
   root.append(h('div', { class: 'small', 'data-terms': '' }, terms));
+
+  root.append(h('h2', {}, 'Состояние телефона'), phoneStateBlock(d, st, tz));
 
   if (d.status !== 'revoked') {
     root.append(h('a', { class: 'btn primary block', href: `#/device/${encodeURIComponent(deviceId)}/new` }, 'Новая мера'));
@@ -98,4 +173,6 @@ export async function render(root, ctx, deviceId) {
   const list = h('ul', { class: 'signals' });
   for (const s of signals) list.append(h('li', {}, h('span', {}, signalText(s)), h('span', { class: 'small' }, fmtDateTime(s.phone_occurred_at || s.received_at, tz))));
   if (signals.length) root.append(list);
+
+  if (d.status !== 'revoked') root.append(disconnectBlock(d, ctx));
 }

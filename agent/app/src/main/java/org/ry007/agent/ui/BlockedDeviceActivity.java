@@ -68,10 +68,11 @@ public class BlockedDeviceActivity extends Activity {
         final EditText say = UiKit.input(this, "Что вы хотите сказать родителю (необязательно)", true);
         col.addView(UiKit.spacer(this, 16));
         col.addView(say);
-        col.addView(UiKit.button(this, T.APPEAL, v -> {
+        // ADR-012: экран блокировки работает без кода, «Оспорить» просит код доступа; «Экстренный вызов» всегда свободен
+        col.addView(UiKit.button(this, T.APPEAL, v -> AccessUi.require(this, agent, () -> {
             boolean sent = !measureId.isEmpty() && Appeals.send(agent, measureId, say.getText().toString());
             Toast.makeText(this, sent ? T.APPEAL_SENT : T.APPEAL_WAIT, Toast.LENGTH_LONG).show();
-        }));
+        })));
         col.addView(UiKit.button(this, T.EMERGENCY, v -> startActivity(new Intent(Intent.ACTION_DIAL))));
         setContentView(UiKit.scroll(this, col));
     }

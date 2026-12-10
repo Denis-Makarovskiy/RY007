@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 
-from . import clock, health
+from . import access_code, clock, health
 from .notify import outbox
 from .schemas import AgentEvent, AppealEvent, RedFlagEvent, SignalEvent, TamperEvent
 
@@ -37,7 +37,7 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
         elif isinstance(ev, AppealEvent):
             outbox.enqueue_appeal(con, family_id=family_id, device_id=device_id, signal_id=sid, measure_id=ev.measure_id)
         elif isinstance(ev, AgentEvent):
-            _record_agent_event(con, family_id, device_id, ev)
+            _record_agent_event(con, family_id, device_id, ev, sid, phone_time)
         elif isinstance(ev, TamperEvent):
             outbox.enqueue_tamper(con, family_id=family_id, device_id=device_id, signal_id=sid, kind=ev.kind,
                                   occurred_at=phone_time)
@@ -50,18 +50,29 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
 # S1F (приложение VPN): vpn_closed_site, vpn_closed_window, vpn_shaped — счётчики использования мер; vpn_config_applied — принята
 # новая версия конфигурации (причина: tunnel | controls_only). S3-RELEASE: vpn_install_ok / agent_update_ok (причина vNN: какая версия
 # встала), сбои vpn_install_failed / agent_update_failed идут как сбой с причиной (digest_mismatch, cert_mismatch, install_blocked...).
-_AGENT_OK = {"policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches",
+_AGENT_OK = {"access_code_applied", "policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches",
              "vpn_config_applied", "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_install_ok", "agent_update_ok",
              "key_rotated", "server_moved", "frp_applied"}   # ADR-009: смена ключа подписи и адреса сервера (причина: planned_N | failover_N)
 # не сбой и не успех работы: measure_deferred (мера принята, применить нечем, ADR-006), vpn_route (смена пути VPN: app | local | none),
 # vpn_name_unknown и vpn_uid_unknown (доля соединений, которым не нашли имя или владельца: меры обходятся или не видны)
-_AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unknown"}
+_AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unknown",
+               # ADR-012: подросток ввёл код (access_code_ok, не чаще раза в час) / упёрся в паузу после неверных вводов (lockout)
+               "access_code_ok", "access_code_lockout"}
 _AGENT_REASON_KEPT = {"vpn_route", "vpn_config_applied", "vpn_install_ok", "agent_update_ok", "server_moved"}   # успех, у которого причина — часть смысла: name:reason
 # vpn_state: переход состояния приложения VPN; эти причины — «работает» (туннель, только меры, сервер лёг но меры идут), остальные — сбой
 VPN_STATE_OK = {"up", "controls_only", "open"}
 
 
-def _record_agent_event(con: sqlite3.Connection, family_id: str, device_id: str, ev: AgentEvent) -> None:
+def _record_agent_event(con: sqlite3.Connection, family_id: str, device_id: str, ev: AgentEvent, signal_id: str = "",
+                        phone_time: str = "") -> None:
+    if ev.name in ("access_code_ok", "access_code_lockout"):   # использование функции: видно в «Здоровье функций»
+        health.record(con, "access_code", "success", reason="unlock_ok" if ev.name == "access_code_ok" else "lockout",
+                      family_id=family_id, device_id=device_id, count=ev.count if ev.name == "access_code_lockout" else 1)
+    if ev.name == "access_code_lockout":   # родителю: сколько раз ввели неверный код (кода и текста ввода у нас нет)
+        outbox.enqueue_code_lockout(con, family_id=family_id, device_id=device_id, signal_id=signal_id, wrong=ev.count,
+                                    occurred_at=phone_time)
+    elif ev.name == "access_code_bad_params":
+        health.record(con, "access_code", "failure", reason="bad_params", family_id=family_id, device_id=device_id)
     if ev.name == "vpn_state":
         ok = ev.reason in VPN_STATE_OK
         health.record(con, "agent", "success" if ok else "failure", reason=f"vpn_state:{ev.reason}" if ev.reason else "vpn_state",
@@ -72,6 +83,34 @@ def _record_agent_event(con: sqlite3.Connection, family_id: str, device_id: str,
     else:
         health.record(con, "agent", "failure", reason=f"{ev.name}:{ev.reason}" if ev.reason else ev.name,
                       family_id=family_id, device_id=device_id, count=ev.count)
+
+
+def _setup_state(con: sqlite3.Connection, device_id: str) -> dict:
+    """Что телефон последним сообщил как «не настроено» (событие агента setup_incomplete; коды через «_»).
+    Нет такого события — «none_reported»: это не гарантия, что всё настроено (агент шлёт его не чаще раза в сутки)."""
+    r = con.execute("SELECT payload_json, received_at FROM signal WHERE device_id=? AND type='agent_event' "
+                    "AND json_extract(payload_json, '$.name')='setup_incomplete' ORDER BY received_at DESC, rowid DESC LIMIT 1",
+                    (device_id,)).fetchone()
+    if r is None:
+        return {"status": "none_reported", "missing": [], "reported_at": None}
+    code = json.loads(r["payload_json"]).get("reason") or ""
+    return {"status": "reported", "missing": [c for c in code.split("_") if c] if code else [], "reported_at": r["received_at"]}
+
+
+def _access_code_state(con: sqlite3.Connection, family_id: str, fresh: dict) -> dict:
+    """Код доступа к приложению (ADR-012): что задано у семьи и применено ли на телефоне.
+    applied: код задан и телефон сообщает тот же; pending: задан, а на телефоне ещё нет (или другой); pending_removal: убран,
+    а телефон ещё держит старый; none: кода нет нигде; unknown: телефон не сообщал (старый агент или нет свежих данных)."""
+    rec = access_code.get(con, family_id)
+    reported = fresh.get("access_code") if fresh else None
+    out = {"server_set": rec is not None, "reported": reported if reported in ("set", "none") else None}
+    if reported not in ("set", "none"):
+        out["status"] = "unknown"
+    elif rec is not None:
+        out["status"] = "applied" if reported == "set" and fresh.get("access_code_ref") == access_code.ref_of(rec["salt"]) else "pending"
+    else:
+        out["status"] = "none" if reported == "none" else "pending_removal"
+    return out
 
 
 def list_signals(con: sqlite3.Connection, family_id: str, *, device_id: str | None = None, type_: str | None = None,
@@ -103,7 +142,7 @@ def list_red_flags(con: sqlite3.Connection, family_id: str, *, device_id: str | 
 
 def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknown_after_seconds: int) -> dict | None:
     """Состояние устройства для родителя. Нет данных или они старше порога — "unknown", а не "ok"."""
-    dev = con.execute("SELECT id, status, last_seen_at, terms_version, terms_accepted_at FROM device WHERE id=? AND family_id=?",
+    dev = con.execute("SELECT id, status, last_seen_at, terms_version, terms_accepted_at, agent_version FROM device WHERE id=? AND family_id=?",
                       (device_id, family_id)).fetchone()
     if dev is None:
         return None
@@ -133,4 +172,16 @@ def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknow
         else:
             out["device_state"] = {"status": "ok", "received_at": ds["received_at"],
                                    "phone_occurred_at": ds["phone_occurred_at"], **json.loads(ds["payload_json"])}
+    # Сводка «состояние телефона» для экрана родителя. Нет данных — None (в интерфейсе «неизвестно»), а не «хорошо».
+    fresh = out["device_state"] if out["device_state"].get("status") == "ok" else {}
+    vpn_block = fresh.get("vpn") if isinstance(fresh.get("vpn"), dict) else None
+    out["phone"] = {
+        "agent_version": fresh.get("agent_version") or dev["agent_version"] or None,
+        "vpn_app_version": (vpn_block or {}).get("app_version"),
+        "device_owner": fresh.get("device_owner"),
+        "vpn": ({k: vpn_block.get(k) for k in ("route", "app_installed", "state", "reason")} if vpn_block else None),
+        "setup": _setup_state(con, device_id),
+        "frp": fresh.get("frp"),   # ADR-010: on | off | unsupported | failed | unknown; нет данных - None («неизвестно»)
+        "access_code": _access_code_state(con, family_id, fresh),
+    }
     return out

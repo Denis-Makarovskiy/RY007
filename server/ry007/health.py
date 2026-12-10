@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
@@ -156,12 +156,15 @@ def frp_summary(con: sqlite3.Connection) -> dict:
     return counts
 
 
-def frp_bad_long(con: sqlite3.Connection) -> int:
-    """Устройства, у которых подряд идущие свежие device_state с frp in failed/unsupported/off тянутся больше FRP_BAD_HOURS."""
+def frp_bad_long(con: sqlite3.Connection, env_configured: bool = True) -> int:
+    """Устройства, у которых подряд идущие свежие device_state с frp in failed/unsupported/off тянутся больше FRP_BAD_HOURS.
+    Считаются устройства семей, где ID заданы в Mini App (ADR-012), а при `env_configured` — все (общий список на сервере)."""
     now = clock.now()
     cut = clock.iso(now - timedelta(hours=VPN_STATE_FRESH_HOURS))
     n = 0
-    for d in con.execute("SELECT id FROM device WHERE status='active'").fetchall():
+    for d in con.execute("SELECT id, family_id FROM device WHERE status='active'").fetchall():
+        if not env_configured and not con.execute("SELECT 1 FROM family_frp_account WHERE family_id=?", (d["family_id"],)).fetchone():
+            continue
         rows = con.execute("SELECT payload_json, received_at FROM signal WHERE device_id=? AND type='device_state' "
                            "ORDER BY received_at DESC, rowid DESC LIMIT 500", (d["id"],)).fetchall()
         if not rows or rows[0]["received_at"] < cut:
@@ -173,6 +176,34 @@ def frp_bad_long(con: sqlite3.Connection) -> int:
             since = r["received_at"]
         if since is not None and now - clock.parse_iso(since) > timedelta(hours=FRP_BAD_HOURS):
             n += 1
+    return n
+
+
+ACCESS_CODE_PENDING_HOURS = 24   # код задан или убран больше суток назад, а свежее device_state сообщает другое -> флажок нам (ADR-012)
+
+
+def access_code_pending_long(con: sqlite3.Connection) -> int:
+    """Активные устройства с свежим device_state, где код доступа не совпадает с заданным в семье, дольше ACCESS_CODE_PENDING_HOURS."""
+    from . import access_code
+    now = clock.now()
+    cut = clock.iso(now - timedelta(hours=VPN_STATE_FRESH_HOURS))
+    n = 0
+    for d in con.execute("SELECT id, family_id FROM device WHERE status='active'").fetchall():
+        r = con.execute("SELECT payload_json, received_at FROM signal WHERE device_id=? AND type='device_state' "
+                        "ORDER BY received_at DESC, rowid DESC LIMIT 1", (d["id"],)).fetchone()
+        if r is None or r["received_at"] < cut:
+            continue   # молчащим устройством занимается silent_devices
+        payload = json.loads(r["payload_json"])
+        if payload.get("access_code") not in ("set", "none"):
+            continue   # старый агент: «неизвестно», не флажок
+        rec = access_code.get(con, d["family_id"])
+        same = (rec is None and payload["access_code"] == "none") or (
+            rec is not None and payload["access_code"] == "set" and payload.get("access_code_ref") == access_code.ref_of(rec["salt"]))
+        changed_at = (rec or {}).get("updated_at")
+        if not same and (rec is None or now - clock.parse_iso(changed_at) > timedelta(hours=ACCESS_CODE_PENDING_HOURS)):
+            if rec is not None or con.execute("SELECT 1 FROM audit_log WHERE family_id=? AND action='family.access_code_removed' AND created_at<?",
+                                              (d["family_id"], clock.iso(now - timedelta(hours=ACCESS_CODE_PENDING_HOURS)))).fetchone():
+                n += 1
     return n
 
 
@@ -231,8 +262,10 @@ def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]
         result.append("notifications_dead")
     if any(_vpn_down_long(it) for it in vpn_devices(con)):
         result.append("vpn_down_long")
-    if frp_configured and frp_bad_long(con):
+    if frp_bad_long(con, env_configured=frp_configured):
         result.append("frp_not_active")
+    if access_code_pending_long(con):
+        result.append("access_code_not_applied")
     totals = summary(con)["features"]
     for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high"),
                         ("agent", "agent_error_rate_high")):

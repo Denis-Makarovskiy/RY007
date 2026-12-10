@@ -55,3 +55,55 @@ export const ERRORS = {
   network: 'Нет связи с сервером. Проверьте интернет и повторите.',
 };
 export const errText = (e) => ERRORS[e.code] || e.detail || 'Что-то пошло не так. Повторите позже.';
+
+// --- состояние телефона и QR установки (ADR-011). Неизвестное остаётся «неизвестно», а не «в порядке». ---
+export const SETUP_ITEMS = {
+  usage: { title: 'Нет доступа к данным об использовании', fix: 'Настройки телефона, Приложения, Особый доступ, Доступ к данным об использовании, RY007: включить.' },
+  battery: { title: 'Батарея ограничивает RY007', fix: 'Настройки телефона, Приложения, RY007, Батарея: выбрать «Без ограничений».' },
+  autostart: { title: 'Автозапуск не подтверждён', fix: 'Включите автозапуск RY007 в настройках телефона (на Xiaomi и похожих: Безопасность, Автозапуск).' },
+  notif: { title: 'Уведомления выключены', fix: 'Настройки телефона, Приложения, RY007, Уведомления: включить.' },
+  loc: { title: 'Нет доступа к местоположению', fix: 'Настройки телефона, Приложения, RY007, Разрешения, Местоположение: разрешить.' },
+};
+export const VPN_STATES = {
+  up: 'Работает через туннель',
+  controls_only: 'Только меры: туннеля нет, меры действуют',
+  open: 'Напрямую: туннель не используется',
+  stopped: 'Выключен',
+  starting: 'Запускается',
+  error: 'Ошибка приложения VPN',
+  unknown: 'Неизвестно',
+};
+export const VPN_REASONS = { no_endpoint: 'нет точки входа', no_config: 'нет настроек', server_down: 'сервер VPN не отвечает', permission: 'нет разрешения на VPN' };
+export function vpnText(vpn) {
+  if (!vpn) return 'неизвестно';
+  if (vpn.app_installed === false) return 'Приложение VPN не установлено';
+  const base = VPN_STATES[vpn.state] || 'неизвестно';
+  return vpn.reason && vpn.state !== 'up' ? `${base} (причина: ${VPN_REASONS[vpn.reason] || vpn.reason})` : base;
+}
+export const ownerText = (v) => (v === true ? 'да' : v === false ? 'нет' : 'неизвестно');
+export const QR_REASONS = {
+  no_apk_url: 'на сервере не указана ссылка на сборку агента',
+  no_signature: 'на сервере нет подписи сборки агента',
+  no_server_url: 'на сервере не указан свой адрес',
+  no_key: 'на сервере нет ключа подписи',
+  qr_render_failed: 'не удалось нарисовать картинку',
+};
+
+// --- код доступа к приложению и защита от сброса (ADR-012, ADR-010) ---
+export const CODE_STATUS = {
+  applied: { text: 'код применён на телефоне', cls: 'ok' },
+  pending: { text: 'ещё не применён: телефон получит код при ближайшей связи', cls: 'unknown' },
+  pending_removal: { text: 'код ещё не снят на телефоне: он получит это при ближайшей связи', cls: 'unknown' },
+  none: { text: 'кода нет (и на телефоне тоже)', cls: '' },
+  unknown: { text: 'неизвестно', cls: 'unknown' },
+};
+export const codeStatusText = (st) => (CODE_STATUS[st] || CODE_STATUS.unknown).text;
+export const FRP_STATUS = {
+  on: 'защита включена',
+  off: 'защита выключена',
+  unsupported: 'телефон не поддерживает защиту',
+  failed: 'не удалось включить защиту',
+  unknown: 'неизвестно',
+};
+export const frpStatusText = (v) => FRP_STATUS[v] || 'неизвестно';
+export const PEOPLE_API_URL = 'https://developers.google.com/people/api/rest/v1/people/get';

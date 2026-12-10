@@ -266,7 +266,7 @@ def test_device_state_vpn_block_is_stored_and_shown(env, device):
     assert _post(env, device, [_vpn_state()]).status_code == 202
     ds = _state(env, device["device_id"])["device_state"]
     assert ds["vpn"] == {"route": "app", "app_installed": True, "state": "up", "config_version": "9f2ab7c1d3e4", "engine": "xray",
-                         "reason": None, "down_seconds": None}
+                         "reason": None, "down_seconds": None, "app_version": None}
 
 
 def test_device_state_without_vpn_block_is_unknown_not_ok(env, device):

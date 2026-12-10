@@ -21,6 +21,7 @@ import org.json.JSONObject;
 
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
+import org.ry007.agent.core.AccessGuard;
 import org.ry007.agent.core.FrpDecision;
 import org.ry007.agent.core.InstallDiff;
 import org.ry007.agent.core.KeyRotation;
@@ -102,6 +103,8 @@ public final class SignalCollector {
         JSONObject ds = SignalEvents.deviceState(agent.eventTime(), level, charging, network(), agent.state.getLong("last_policy_at_ms", 0),
                 agent.state.get("last_policy_version"), agent.versionName(), agent.guard.isSafe(), vpnBlock());
         SignalEvents.withFrp(ds, FrpDecision.report(agent.state));   // ADR-010: защита от сброса, без ID
+        org.ry007.agent.core.AccessCode ac = AccessGuard.current(agent.state);   // ADR-012: только состояние и метка, без кода и хеша
+        SignalEvents.withAccessCode(ds, AccessGuard.report(agent.state), ac == null ? null : ac.ref());
         org.ry007.agent.pairing.Credentials cr = agent.credentials();
         if (cr != null) {   // ADR-009: какой ключ и адрес закреплены; оператор по этому видит, когда безопасно менять
             KeyRotation.Key succ = KeyRotation.successor(agent.state);

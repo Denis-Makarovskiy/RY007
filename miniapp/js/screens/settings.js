@@ -1,7 +1,174 @@
-import { h, uuid } from '../util.js';
+import { h, uuid, fmtDateTime } from '../util.js';
 import { api } from '../api.js';
-import { errText } from '../labels.js';
+import { errText, codeStatusText, CODE_STATUS, frpStatusText, PEOPLE_API_URL } from '../labels.js';
 import { track } from '../events.js';
+
+/** Состояние каждого телефона: имя, что сообщает телефон. Нет данных или сбой запроса — «неизвестно», не «хорошо». */
+async function phoneStates() {
+  let devices = [];
+  try { devices = (await api.devices()).devices.filter((d) => d.status !== 'revoked'); } catch (e) { track('error', 'settings', e.code); return null; }
+  return Promise.all(devices.map(async (d) => {
+    try { const st = await api.deviceState(d.device_id); return { d, phone: st.phone || {} }; } catch (e) { track('error', 'settings', e.code); return { d, phone: {} }; }
+  }));
+}
+
+function phoneList(states, pick, id) {
+  const box = h('div', { class: 'small', 'data-phones': id });
+  if (states === null) { box.append(h('p', { class: 'muted' }, 'Состояние телефонов: неизвестно, не удалось получить данные.')); return box; }
+  if (!states.length) { box.append(h('p', { class: 'muted' }, 'Привязанных телефонов нет.')); return box; }
+  for (const { d, phone } of states) {
+    const t = pick(phone);
+    box.append(h('div', { class: 'kv', 'data-phone': d.device_id }, h('span', {}, d.label), h('span', { class: t.unknown ? 'unknown-val' : '' }, t.text)));
+  }
+  return box;
+}
+
+function accessCodeCard(ctx, prot, states, reload) {
+  const card = h('div', { class: 'card', id: 'access-code-card' });
+  const err = h('p', { class: 'error', role: 'alert', hidden: true });
+  const body = h('div', {});
+  const isSet = !!prot.access_code.set;
+  const showError = (m) => { err.hidden = false; err.textContent = m; };
+
+  const showMain = () => {
+    err.hidden = true;
+    const row = h('div', {}, h('button', { class: 'btn block', type: 'button', id: 'ac-open', onclick: showForm }, isSet ? 'Сменить код' : 'Задать код'));
+    if (isSet) row.append(h('button', { class: 'btn danger block', type: 'button', id: 'ac-remove', onclick: askRemove }, 'Убрать код'));
+    body.replaceChildren(row);
+  };
+  const showForm = () => {
+    const c1 = h('input', { id: 'ac-code', type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: '8', placeholder: '4-8 цифр' });
+    const c2 = h('input', { id: 'ac-code2', type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: '8', placeholder: 'Ещё раз' });
+    const save = h('button', { class: 'btn primary block', type: 'button', id: 'ac-save' }, 'Сохранить код');
+    const key = uuid();
+    save.addEventListener('click', async () => {
+      err.hidden = true;
+      const a = c1.value.trim(); const b = c2.value.trim();
+      if (!/^[0-9]{4,8}$/.test(a)) { showError('Код: от 4 до 8 цифр.'); return; }
+      if (a !== b) { showError('Коды не совпадают. Введите один и тот же код дважды.'); return; }
+      save.disabled = true;
+      try {
+        await api.setAccessCode(a, key);
+        c1.value = ''; c2.value = '';
+        track('access_code_set', 'settings');
+        ctx.flash('Код сохранён. На телефоне он начнёт действовать при ближайшей связи.');
+        await reload();
+      } catch (e) {
+        track('error', 'settings', e.code);
+        showError(errText(e)); save.disabled = false;
+      }
+    });
+    body.replaceChildren(
+      h('label', { class: 'field' }, h('span', { class: 'label' }, 'Новый код'), c1),
+      h('label', { class: 'field' }, h('span', { class: 'label' }, 'Повторите код'), c2),
+      save, h('button', { class: 'btn block', type: 'button', id: 'ac-cancel', onclick: () => { track('form_abandoned', 'settings'); showMain(); } }, 'Отмена'));
+    c1.focus();
+  };
+  const askRemove = () => {
+    const key = uuid();
+    const go = h('button', { class: 'btn danger block', type: 'button', id: 'ac-remove-go' }, 'Да, убрать код');
+    go.addEventListener('click', async () => {
+      go.disabled = true; err.hidden = true;
+      try {
+        await api.removeAccessCode(key);
+        track('access_code_removed', 'settings');
+        ctx.flash('Код убран. Приложение на телефоне будет открываться без кода после ближайшей связи.');
+        await reload();
+      } catch (e) {
+        track('error', 'settings', e.code);
+        showError(errText(e)); go.disabled = false;
+      }
+    });
+    body.replaceChildren(h('p', {}, 'Убрать код? Подросток сможет открывать приложение RY007 без кода.'), go,
+      h('button', { class: 'btn block', type: 'button', id: 'ac-remove-cancel', onclick: showMain }, 'Отмена'));
+  };
+  showMain();
+  card.append(
+    h('strong', {}, 'Код доступа к приложению RY007'),
+    h('p', { class: 'small' }, 'Приложение RY007 на телефоне подростка откроется только с этим кодом, включая условия и кнопку «Оспорить». Экраны, которые система показывает сама (пауза перед запуском, блок телефона), работают без кода: так меры действуют всегда. Кнопки в них, которые ведут в приложение («Подробнее», «Оспорить»), просят код. Когда подросток видит условия и может оспорить, решаете вы: код вы можете сменить или убрать в любой момент.'),
+    h('div', { class: 'kv', 'data-kv': 'ac-server' }, h('span', {}, 'Сейчас'),
+      h('span', {}, isSet ? `задан (${fmtDateTime(prot.access_code.updated_at, ctx.me.family.timezone)})` : 'не задан')),
+    h('h3', {}, 'На телефонах'),
+    phoneList(states, (ph) => { const st = (ph.access_code && ph.access_code.status) || 'unknown'; return { text: codeStatusText(st), unknown: st === 'unknown' || !CODE_STATUS[st] }; }, 'access-code'),
+    err, body,
+    h('p', { class: 'small' }, 'Код нигде не показывается и не хранится в открытом виде. Если забыли, задайте новый. После 5 неверных вводов телефон ждёт 30 секунд, потом всё дольше, а вам придёт сообщение в бот.'));
+  return card;
+}
+
+function frpCard(ctx, prot, states, reload) {
+  const card = h('div', { class: 'card', id: 'frp-card' });
+  const err = h('p', { class: 'error', role: 'alert', hidden: true });
+  const body = h('div', {});
+  const frp = prot.frp;
+  const showError = (m) => { err.hidden = false; err.textContent = m; };
+  const parse = (text) => text.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+
+  const showMain = () => {
+    err.hidden = true;
+    const row = h('div', {}, h('button', { class: 'btn block', type: 'button', id: 'frp-open', onclick: showForm }, frp.count ? 'Изменить ID' : 'Задать ID'));
+    if (frp.count) row.append(h('button', { class: 'btn danger block', type: 'button', id: 'frp-clear', onclick: askClear }, 'Убрать ID'));
+    body.replaceChildren(row);
+  };
+  const showForm = () => {
+    const input = h('textarea', { id: 'frp-ids', rows: '3', autocomplete: 'off', placeholder: 'Например: 100000000000000001' });
+    const save = h('button', { class: 'btn primary block', type: 'button', id: 'frp-save' }, 'Сохранить');
+    const key = uuid();
+    save.addEventListener('click', async () => {
+      err.hidden = true;
+      const ids = [...new Set(parse(input.value))];
+      if (!ids.length) { showError('Введите хотя бы один числовой ID.'); return; }
+      if (ids.some((i) => !/^[0-9]{5,30}$/.test(i))) { showError('ID Google-аккаунта состоит только из цифр (от 5 до 30 знаков). E-mail не подходит.'); return; }
+      if (ids.length > 5) { showError('Не больше 5 аккаунтов.'); return; }
+      save.disabled = true;
+      try {
+        await api.setFrpAccounts(ids, key);
+        track('frp_accounts_set', 'settings');
+        ctx.flash('ID сохранены. Телефон применит защиту при ближайшей связи.');
+        await reload();
+      } catch (e) {
+        track('error', 'settings', e.code);
+        showError(errText(e)); save.disabled = false;
+      }
+    });
+    body.replaceChildren(
+      h('label', { class: 'field' }, h('span', { class: 'label' }, 'Числовые ID через запятую или с новой строки (до 5). Новый список заменит прежний.'), input),
+      save, h('button', { class: 'btn block', type: 'button', id: 'frp-cancel', onclick: () => { track('form_abandoned', 'settings'); showMain(); } }, 'Отмена'));
+    input.focus();
+  };
+  const askClear = () => {
+    const key = uuid();
+    const go = h('button', { class: 'btn danger block', type: 'button', id: 'frp-clear-go' }, 'Да, убрать ID');
+    go.addEventListener('click', async () => {
+      go.disabled = true; err.hidden = true;
+      try {
+        await api.clearFrpAccounts(key);
+        track('frp_accounts_cleared', 'settings');
+        ctx.flash('ID убраны. Защита, которую телефон уже включил, сама не снимется.');
+        await reload();
+      } catch (e) {
+        track('error', 'settings', e.code);
+        showError(errText(e)); go.disabled = false;
+      }
+    });
+    body.replaceChildren(h('p', {}, 'Убрать ID из настроек семьи? Защита, которую телефон уже включил, сама не снимается; новые телефоны её не получат.'), go,
+      h('button', { class: 'btn block', type: 'button', id: 'frp-clear-cancel', onclick: showMain }, 'Отмена'));
+  };
+  showMain();
+  const current = frp.count ? `${frp.count} (${frp.accounts.join(', ')})` : 'не заданы';
+  card.append(
+    h('strong', {}, 'Защита от сброса'),
+    h('p', { class: 'small' }, 'После сброса телефона через recovery он попросит войти в один из выделенных Google-аккаунтов. Нужны числовые ID этих аккаунтов (не e-mail); аккаунт должен быть вашим, не подростка.'),
+    h('details', { id: 'frp-help' }, h('summary', {}, 'Как найти числовой ID'),
+      h('p', { class: 'small' }, 'Откройте страницу People API и нажмите «Try this API». Укажите resourceName: people/me и personFields: names, войдите в нужный аккаунт. В ответе найдите resourceName вида people/123456789012345678901: число после «people/» и есть ID.'),
+      h('a', { href: PEOPLE_API_URL, target: '_blank', rel: 'noopener noreferrer', id: 'frp-link' }, 'Открыть People API: people.get')),
+    h('div', { class: 'kv', 'data-kv': 'frp-server' }, h('span', {}, 'Заданы в семье'), h('span', {}, current)),
+    frp.server_extra > 0 ? h('p', { class: 'small', 'data-frp-extra': '' }, `Ещё ${frp.server_extra} из общей настройки сервера: они тоже действуют. Всего аккаунтов в защите: ${frp.active_total}.`) : '',
+    h('h3', {}, 'На телефонах'),
+    phoneList(states, (ph) => ({ text: frpStatusText(ph.frp), unknown: !ph.frp || ph.frp === 'unknown' }), 'frp'),
+    err, body,
+    h('p', { class: 'small' }, 'ID личные: показываются скрыто (последние 4 цифры) и не попадают в журналы.'));
+  return card;
+}
 
 export async function render(root, ctx) {
   const err = h('p', { class: 'error', role: 'alert', hidden: true });
@@ -27,4 +194,14 @@ export async function render(root, ctx) {
         h('span', { class: 'grow' }, h('strong', {}, 'Показывать подростку причину мер'),
           h('span', { class: 'small block-text' }, 'Когда мера сработала, подросток видит, почему. По умолчанию включено.')),
         input), err));
+
+  const [protResult, states] = await Promise.all([
+    api.protection().then((p) => ({ p }), (e) => { track('error', 'settings', e.code); return { e }; }), phoneStates()]);
+  if (protResult.e) {
+    root.append(h('div', { class: 'card', id: 'protection-error' }, h('p', { class: 'error', role: 'alert' }, errText(protResult.e)),
+      h('p', { class: 'small' }, 'Код доступа и защита от сброса: неизвестно, не удалось получить настройки.')));
+    return;
+  }
+  const reload = () => ctx.rerender();
+  root.append(accessCodeCard(ctx, protResult.p, states, reload), frpCard(ctx, protResult.p, states, reload));
 }

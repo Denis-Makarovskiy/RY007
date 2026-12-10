@@ -63,3 +63,14 @@ def qr_png(data: dict[str, Any]) -> bytes:
     buf = io.BytesIO()
     segno.make(json.dumps(data, separators=(",", ":"), ensure_ascii=False), error="m").save(buf, kind="png", scale=8, border=4)
     return buf.getvalue()
+
+
+def install_qr(s: Settings, public_raw: bytes | None) -> tuple[bytes | None, str | None]:
+    """PNG с QR установки или (None, причина-код). Общая для бота и Mini App. Причины: из `build` и `qr_render_failed`."""
+    data, reason = build(s, key_sha256(public_raw))
+    if data is None:
+        return None, reason
+    try:
+        return qr_png(data), None
+    except Exception:  # noqa: BLE001 — без картинки не молчим, а говорим «не готов»
+        return None, "qr_render_failed"

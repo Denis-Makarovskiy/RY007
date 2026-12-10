@@ -37,3 +37,18 @@ def test_trust_vectors_for_agent():
     assert bs["key_id"] == v["successor_key_id"]
     assert signing.verify(v["successor_public_key"], bs["envelope"], bs["signature"])
     assert not signing.verify(v["public_key"], bs["envelope"], bs["signature"])
+
+
+def test_access_code_vectors_for_agent():
+    """ADR-012: векторы с кодом доступа подписаны действующим ключом; хеш настоящего кода сервера сходится, негодный раздел подписан валидно."""
+    from ry007 import access_code
+    v = json.loads(VECTORS.read_text(encoding="utf-8"))
+    cases = v["cases"]
+    for name in ("with_access_code", "with_access_code_and_frp", "bad_access_code_params"):
+        assert signing.verify(v["public_key"], cases[name]["envelope"], cases[name]["signature"]), name
+    rec = json.loads(signing.b64u_decode(cases["with_access_code"]["envelope"]))["device"]["access_code"]
+    assert access_code.verify_record(v["access_code_plain"], rec) and not access_code.verify_record("000000", rec)
+    both = json.loads(signing.b64u_decode(cases["with_access_code_and_frp"]["envelope"]))["device"]
+    assert set(both) == {"access_code", "frp_accounts"}
+    assert json.loads(signing.b64u_decode(cases["bad_access_code_params"]["envelope"]))["device"]["access_code"]["iter"] == 10
+    assert "device" not in json.loads(signing.b64u_decode(cases["valid"]["envelope"]))

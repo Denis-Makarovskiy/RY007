@@ -54,6 +54,7 @@ async function route() {
     track('form_abandoned', prev.screen);
     newMeasure.dropDraft();
   }
+  if (prev && prev.screen === 'add_phone' && r.screen !== 'add_phone' && addPhone.abandoned()) track('form_abandoned', 'add_phone');
   prev = r;
   drawTabs(r.screen);
   const root = h('div', { class: 'screen', 'data-screen': r.screen });

@@ -27,6 +27,7 @@ from ry007.app import create_app  # noqa: E402
 from ry007.config import Settings  # noqa: E402
 
 NOW = "2026-12-09T10:00:00Z"
+ACCESS_CODE = "482913"   # выдуманный код для тестов агента
 
 
 def _pem(label: str) -> bytes:
@@ -84,6 +85,17 @@ def main() -> None:
             succ_settings = dataclasses.replace(settings, signing_key_pem=next_pem.decode(), signing_key_id=next_id)
             with TestClient(create_app(succ_settings)) as c3:
                 by_successor = c3.get("/v1/device/policy", headers=auth).json()
+            # ADR-012: политика с кодом доступа к приложению (выдуманный код 482913), без ID и с ID защиты от сброса; а также подписанная
+            # политика с негодным разделом (число итераций ниже допустимого): агент должен его отвергнуть, а не «снять код»
+            r = client.post("/v1/parent/family/access-code", json={"code": ACCESS_CODE}, headers=env.parent_headers())
+            assert r.status_code == 200, r.text
+            with_access = client.get("/v1/device/policy", headers=auth).json()
+            with TestClient(create_app(frp_settings)) as c5:
+                with_access_frp = c5.get("/v1/device/policy", headers=auth).json()
+            bad = json.loads(signing.b64u_decode(with_access["envelope"]))
+            bad["device"]["access_code"]["iter"] = 10
+            bad_env = json.dumps(bad, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+            bad_access = {**with_access, "envelope": signing.b64u_encode(bad_env), "signature": env.signer.sign(bad_env)}
             assert with_trust["key_id"] == valid["key_id"] and by_successor["key_id"] == next_id
             pub = env.signer.public_info()
             env_bytes = signing.b64u_decode(valid["envelope"])
@@ -94,12 +106,16 @@ def main() -> None:
                 "note": "Сгенерировано agent/tools/gen_policy_vectors.py настоящим кодом сервера. Данные выдуманные.",
                 "public_key": pub["public_key"], "key_id": pub["key_id"], "server_time": valid["server_time"],
                 "other_public_key": other.public_info()["public_key"],
+                "access_code_plain": ACCESS_CODE,
                 "successor_key_id": next_id,
                 "successor_public_key": signing.signer_from_pem(next_pem, next_id).public_info()["public_key"],
                 "cases": {
                     "valid": valid,
                     "with_trust": with_trust,
                     "with_frp": with_frp,
+                    "with_access_code": with_access,
+                    "with_access_code_and_frp": with_access_frp,
+                    "bad_access_code_params": bad_access,
                     "signed_by_successor": by_successor,
                     "no_reasons": no_reasons,
                     "tampered_envelope": {**valid, "envelope": signing.b64u_encode(tampered_env)},

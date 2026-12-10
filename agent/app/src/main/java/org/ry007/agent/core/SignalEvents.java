@@ -99,6 +99,20 @@ public final class SignalEvents {
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
+    /**
+     * ADR-012: код доступа к приложению для device_state: set | none | unknown и метка кода (начало соли, не секрет; только при set).
+     * Самого кода и хеша здесь нет.
+     */
+    public static JSONObject withAccessCode(JSONObject deviceState, String state, String ref) {
+        try {
+            if ("set".equals(state) || "none".equals(state) || "unknown".equals(state)) {
+                deviceState.put("access_code", state);
+                if ("set".equals(state) && ref != null && ref.matches("^[A-Za-z0-9_-]{4,16}$")) deviceState.put("access_code_ref", ref);
+            }
+            return deviceState;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
     /** kind: vpn_disabled | factory_reset | developer_mode | time_changed | admin_removal | other | signature_invalid | usage_access_revoked | safe_mode */
     public static JSONObject tamper(long atMs, String kind, String detail) {
         try {

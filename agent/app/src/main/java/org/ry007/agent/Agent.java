@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo;
 import android.os.SystemClock;
 import android.provider.Settings;
 
+import org.ry007.agent.core.AccessGuard;
 import org.ry007.agent.core.Consent;
 import org.ry007.agent.core.EnforcementPlan;
 import org.ry007.agent.core.FileKeyValueStore;
@@ -18,6 +19,7 @@ import org.ry007.agent.core.ServerClock;
 import org.ry007.agent.core.SignalEvents;
 import org.ry007.agent.core.SignalQueue;
 import org.ry007.agent.core.TextFile;
+import org.ry007.agent.core.UnlockSession;
 import org.ry007.agent.core.VendorProfile;
 import org.ry007.agent.pairing.Credentials;
 import org.ry007.agent.pairing.KeystoreSecretBox;
@@ -56,6 +58,8 @@ public final class Agent {
     public final LaunchGate gate;
     public final PolicyStore policies;
     public final VendorProfile vendor;
+    /** Сеанс «открыто кодом доступа» (ADR-012): только в памяти, закрывается при погасшем экране и после 5 минут без действий. */
+    public final UnlockSession unlock = new UnlockSession();
     private final SecretBox box = new KeystoreSecretBox("ry007_agent_secrets");
     private volatile Credentials.Loaded creds;
 
@@ -127,6 +131,8 @@ public final class Agent {
     /** Родитель отвязал телефон: меры снимаются (план пустой), политика забывается. Защита самого агента остаётся. */
     public void markRevoked() {
         state.put("revoked", "1");
+        AccessGuard.clear(state);   // RY007-ASSUMPTION: отвязанного телефона код не запирает (родитель ушёл, взять новый код неоткуда)
+        unlock.lock();
         policies.clear();
     }
 
@@ -161,6 +167,26 @@ public final class Agent {
     public long eventTime() {
         long s = serverNow();
         return s > 0 ? s : System.currentTimeMillis();
+    }
+
+    // --- код доступа (ADR-012) --------------------------------------------------------------------------------------
+    /** Монотонные часы для сеанса «открыто кодом». */
+    public long monoNow() {
+        return SystemClock.elapsedRealtime();
+    }
+
+    /**
+     * Время для паузы после неверных вводов: серверное «сейчас» (переживает перезагрузку), пока его нет, монотонные часы.
+     * RY007-ASSUMPTION: кода без проверенной политики не бывает, значит якорь есть; запасной вариант нужен только для полноты.
+     */
+    public long accessNow() {
+        long s = serverNow();
+        return s > 0 ? s : SystemClock.elapsedRealtime();
+    }
+
+    /** Нужен ли код прямо сейчас: код задан, а сеанс не открыт. */
+    public boolean accessLocked() {
+        return AccessGuard.required(state) && !unlock.isOpen(monoNow());
     }
 
     // --- план ------------------------------------------------------------------------------------------------------
