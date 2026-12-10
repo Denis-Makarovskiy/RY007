@@ -89,13 +89,18 @@ def _dns(con: sqlite3.Connection) -> list[str]:
     return json.loads(r["dns_json"]) if r else []
 
 
-def build_config(con: sqlite3.Connection, device_id: str) -> dict[str, Any]:
-    """Содержимое envelope. `content_version` — хеш содержимого без времени: телефон видит, изменилось ли оно."""
+def build_config(con: sqlite3.Connection, device_id: str, apk: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Содержимое envelope. `content_version` — хеш содержимого без времени: телефон видит, изменилось ли оно.
+    `apk` (ожидаемые APK, см. `ry007.apk`) подписан вместе с конфигурацией, но в `content_version` не входит: смена версии
+    APK не должна заставлять приложение VPN заново принимать ту же конфигурацию. Нет предложения — ключа `apk` нет."""
     body = {"v": 1, "device_id": device_id, "tunnel": _tunnel(con, device_id), "split": _split(con),
             "controls": _controls(con, device_id), "dns": _dns(con), "bypass_packages": []}
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()[:16]
     now = clock.iso(clock.now())
-    return {**body, "content_version": digest, "server_time": now}
+    out = {**body, "content_version": digest, "server_time": now}
+    if apk:
+        out["apk"] = apk
+    return out
 
 
 def envelope_bytes(cfg: dict[str, Any]) -> bytes:

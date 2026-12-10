@@ -168,3 +168,13 @@ def test_env_file_parse_quotes_and_errors(tmp_path: Path) -> None:
     f.write_text("broken line\n")
     with pytest.raises(ValueError):
         prodcheck.parse_env_file(f)
+
+
+def test_apk_offer_settings_checked(env, capsys) -> None:
+    write, _key, _ = env
+    sha = "cd" * 32
+    assert _run(write(RY007_VPN_APK_VERSION_CODE="5", RY007_VPN_APK_URL="https://example.invalid/v.apk", RY007_VPN_APK_SHA256=sha)) == 0
+    out = capsys.readouterr().out
+    assert sha not in out and "example.invalid/v.apk" not in out        # значения не печатаются
+    assert _run(write(RY007_VPN_APK_VERSION_CODE="5", RY007_VPN_APK_URL="http://example.invalid/v.apk", RY007_VPN_APK_SHA256=sha)) != 0
+    assert _run(write(RY007_AGENT_APK_VERSION_CODE="5")) != 0            # неполный набор

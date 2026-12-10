@@ -7,7 +7,7 @@
 
 ## Что нужно заранее
 
-1. Подписанный APK агента (`org.ry007.agent`), выложенный по https-адресу, который телефон откроет при настройке (после первого экрана настройки у телефона уже есть Wi-Fi: его можно передать в QR).
+1. Подписанный APK агента (`org.ry007.agent`), выложенный по https-адресу, который телефон откроет при настройке (после первого экрана настройки у телефона уже есть Wi-Fi: его можно передать в QR). Боевой путь: ссылка на файл из GitHub Release (репозиторий публичный), сборка и подпись описаны в [release.md](release.md); данные для QR лежат в `release-info.txt` релиза.
 2. Адрес сервера RY007 (https).
 3. Отпечаток публичного ключа подписи политик (**обязателен для боевой сборки**: закрепляет ключ сервера ещё до привязки, иначе подмена адреса сервера в QR обошла бы подпись; ADR-006). Получить:
 
@@ -16,6 +16,19 @@ curl -s https://HOST/v1/public-key | python3 -c "import sys,json,base64,hashlib;
 ```
 
 ## Сборка JSON для QR
+
+Боевой способ (APK из GitHub Release; телефон проверяет подпись агента, поэтому новая сборка с тем же ключом не требует нового QR):
+
+```
+python agent/tools/make_provisioning_json.py --release-info release-info.txt \
+  --server-url https://HOST --key-sha256 <64 hex> > qr.json
+```
+
+Или по частям: `--apk-url https://.../ry007-agent-X.apk --cert-sha256 <64 hex сертификата подписи агента>` (скрипт переводит его в url-safe base64
+без заполнения, 43 знака, как требует Android для `PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM`). Проверка задаётся **одним** из двух способов:
+подписью (выше) или контрольной суммой файла (ниже, для отладочных APK).
+
+Способ с контрольной суммой файла:
 
 ```
 python agent/tools/make_provisioning_json.py \
@@ -32,7 +45,7 @@ python agent/tools/make_provisioning_json.py \
 {
   "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "org.ry007.agent/org.ry007.agent.dpc.AgentAdminReceiver",
   "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "<https-адрес APK>",
-  "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM": "<SHA-256 файла APK, base64url без заполнения>",
+  "android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM": "<SHA-256 сертификата подписи агента, base64url без заполнения>",
   "android.app.extra.PROVISIONING_SKIP_ENCRYPTION": false,
   "android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED": true,
   "android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE": {
@@ -45,7 +58,7 @@ python agent/tools/make_provisioning_json.py \
 Ключ `org.ry007.agent.PUBLIC_KEY_SHA256` обязателен в боевом QR; необязательные ключи extras: `org.ry007.agent.LOCATION_INTERVAL_MINUTES` (период геолокации; нет ключа — выключено),
 `org.ry007.agent.DEV_ALLOW_DEBUGGING=1` (**только для разработки**: оставляет отладку по USB; боевой QR его не содержит).
 
-Контрольная сумма считается от того APK, который лежит по ссылке. Изменили APK — пересоберите QR.
+В шаблоне выше проверка по подписи. При проверке по файлу вместо этого ключа стоит `PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM` (SHA-256 файла, base64url без заполнения), и тогда любая новая сборка требует нового QR.
 
 ## Установка
 

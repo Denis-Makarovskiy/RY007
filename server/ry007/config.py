@@ -47,6 +47,16 @@ class Settings:
     ui_events_per_minute: int = 120
     # Каталог со статикой Mini App. Пусто — `miniapp/` в корне репозитория.
     miniapp_dir: str = ""
+    # Ожидаемые APK (S3-RELEASE, ADR-008): версия, https-адрес и SHA-256 файла. Только из окружения сервера, в git их нет.
+    # Попадают в подписанную конфигурацию `GET /v1/device/vpn-config`; пусто или неполно — предложения нет.
+    vpn_apk_version_code: str = ""
+    vpn_apk_version_name: str = ""
+    vpn_apk_url: str = ""
+    vpn_apk_sha256: str = ""
+    agent_apk_version_code: str = ""
+    agent_apk_version_name: str = ""
+    agent_apk_url: str = ""
+    agent_apk_sha256: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -69,5 +79,13 @@ class Settings:
             mcp_max_tokens_per_parent=_int("RY007_MCP_MAX_TOKENS_PER_PARENT", 5),
             ui_events_per_minute=_int("RY007_UI_EVENTS_PER_MINUTE", 120),
             miniapp_dir=os.getenv("RY007_MINIAPP_DIR", "").strip(),
+            vpn_apk_version_code=os.getenv("RY007_VPN_APK_VERSION_CODE", "").strip(),
+            vpn_apk_version_name=os.getenv("RY007_VPN_APK_VERSION_NAME", "").strip(),
+            vpn_apk_url=os.getenv("RY007_VPN_APK_URL", "").strip(),
+            vpn_apk_sha256=os.getenv("RY007_VPN_APK_SHA256", "").strip(),
+            agent_apk_version_code=os.getenv("RY007_AGENT_APK_VERSION_CODE", "").strip(),
+            agent_apk_version_name=os.getenv("RY007_AGENT_APK_VERSION_NAME", "").strip(),
+            agent_apk_url=os.getenv("RY007_AGENT_APK_URL", "").strip(),
+            agent_apk_sha256=os.getenv("RY007_AGENT_APK_SHA256", "").strip(),
             mcp_allowed_hosts=tuple(x for x in os.getenv("RY007_MCP_ALLOWED_HOSTS", "").replace(" ", "").split(",") if x),
         )

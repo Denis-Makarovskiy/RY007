@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- Установка и обновление приложения VPN и самого агента владельцем устройства (PackageInstaller, S3-RELEASE). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Список установленных приложений для app_installed и для мер по пакету. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
@@ -133,6 +135,10 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Итог установки APK (PackageInstaller): система шлёт его в явно названный приёмник, снаружи он недоступен. -->
+        <receiver
+            android:name=".dpc.ApkInstallReceiver"
+            android:exported="false" />
         <receiver
             android:name=".sched.ExpiryReceiver"
             android:exported="false" />

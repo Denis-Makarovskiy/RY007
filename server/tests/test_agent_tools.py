@@ -64,3 +64,67 @@ def test_cli_requires_key_unless_debug_flag(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("sys.argv", base + ["--key-sha256", "ab" * 32])
     tool.main()
     assert "ab" * 32 in capsys.readouterr().out
+
+
+# --- S3-RELEASE: проверка подписи агента в QR, release-info ------------------------------------------------------------
+CERT_HEX = "3ee344ee855e578d2a46777a08655053a42752863dc03f3b33cafadf00dde9e1"     # выдуманный отпечаток (тестовое хранилище)
+CERT_B64 = "PuNE7oVeV40qRnd6CGVQU6QnUoY9wD87M8r63wDd6eE"
+
+
+def test_signature_checksum_replaces_package_checksum():
+    out = tool.build(**_args(checksum=None), signature_checksum=CERT_B64)
+    assert out["android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM"] == CERT_B64
+    assert "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM" not in out
+    out = tool.build(**_args())
+    assert out["android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM"] == SUM
+    assert "android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM" not in out
+
+
+def test_exactly_one_apk_check():
+    with pytest.raises(SystemExit):
+        tool.build(**_args(checksum=None))                                      # ни одной
+    with pytest.raises(SystemExit):
+        tool.build(**_args(), signature_checksum=CERT_B64)                       # обе
+    with pytest.raises(SystemExit):
+        tool.build(**_args(checksum=None), signature_checksum="short")
+
+
+def test_hex_to_b64url():
+    assert tool.hex_to_b64url(CERT_HEX) == CERT_B64
+    assert tool.hex_to_b64url(CERT_HEX.upper()) == CERT_B64
+    assert len(CERT_B64) == 43
+    for bad in ("", "zz", "ab" * 31):
+        with pytest.raises(SystemExit):
+            tool.hex_to_b64url(bad)
+
+
+def test_cli_with_release_info(tmp_path, capsys, monkeypatch):
+    info = tmp_path / "release-info.txt"
+    info.write_text(f"# комментарий\nversion_name=0.1.0\nagent_apk_url=https://example.org/dl/ry007-agent-0.1.0.apk\n"
+                    f"agent_cert_sha256={CERT_HEX}\nvpn_cert_sha256={'ee' * 32}\n", encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["x", "--release-info", str(info), "--server-url", "https://example.org", "--key-sha256", "ab" * 32])
+    tool.main()
+    import json
+    out = json.loads(capsys.readouterr().out)
+    assert out["android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION"] == "https://example.org/dl/ry007-agent-0.1.0.apk"
+    assert out["android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM"] == CERT_B64
+    assert out["android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE"]["org.ry007.agent.PUBLIC_KEY_SHA256"] == "ab" * 32
+
+
+def test_cli_release_info_without_url_and_conflicting_flags(tmp_path, monkeypatch):
+    info = tmp_path / "ri.txt"
+    info.write_text(f"agent_cert_sha256={CERT_HEX}\n", encoding="utf-8")        # запуск не по тегу: ссылки нет
+    base = ["x", "--server-url", "https://example.org", "--key-sha256", "ab" * 32]
+    monkeypatch.setattr("sys.argv", base + ["--release-info", str(info)])
+    with pytest.raises(SystemExit):
+        tool.main()
+    monkeypatch.setattr("sys.argv", base + ["--apk-url", "https://example.org/a.apk", "--cert-sha256", CERT_HEX, "--checksum", SUM])
+    with pytest.raises(SystemExit):
+        tool.main()
+
+
+def test_release_script_b64url_matches_tool():
+    import subprocess
+    script = Path(__file__).resolve().parents[2] / "scripts" / "release_ci.sh"
+    out = subprocess.run(["bash", str(script), "b64url", CERT_HEX], capture_output=True, text=True, check=True).stdout.strip()
+    assert out == tool.hex_to_b64url(CERT_HEX)

@@ -114,6 +114,18 @@ def _check_signing_key(r: Report, settings, expected_owner: str) -> None:  # noq
         r.error(f"ключ подписи не разобран ({type(exc).__name__})")
 
 
+def _check_apk_offers(r: Report, settings) -> None:  # noqa: ANN001
+    from . import apk
+    for label, fn in (("APK приложения VPN (RY007_VPN_APK_*)", apk.vpn_offer), ("APK агента (RY007_AGENT_APK_*)", apk.agent_offer)):
+        offer, err = fn(settings)
+        if err:
+            r.error(f"{label}: {err}")
+        elif offer is None:
+            r.ok(f"{label}: не задан (предложения об установке и обновлении телефонам не отдаются)")
+        else:
+            r.ok(f"{label}: версия {offer['version_code']}, адрес и SHA-256 заданы (значения не печатаются)")
+
+
 def _check_bot_token(r: Report, token: str) -> None:
     if not token:
         r.error("не задан RY007_BOT_TOKEN (бот не запустится)")
@@ -263,6 +275,7 @@ def run(env_file: Path | None, strict: bool, expected_owner: str) -> int:
         r.warn("RY007_MCP_ALLOWED_HOSTS пуст: проверка Host для /mcp выключена. Укажите поддомен сервиса")
     print("== токен бота")
     _check_bot_token(r, settings.telegram_bot_token)
+    _check_apk_offers(r, settings)
     print("== ключ подписи")
     _check_signing_key(r, settings, expected_owner)
     print("== база данных")

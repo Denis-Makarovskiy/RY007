@@ -48,13 +48,14 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
 # Успехи работы агента; остальные имена — сбои с причиной (в журнале работы функции `agent`).
 # vpn_applied: туннель поднят; vpn_dns_blocked и vpn_window_switches — счётчики использования (сколько имён закрыто, сколько раз переключились окна).
 # S1F (приложение VPN): vpn_closed_site, vpn_closed_window, vpn_shaped — счётчики использования мер; vpn_config_applied — принята
-# новая версия конфигурации (причина: tunnel | controls_only).
+# новая версия конфигурации (причина: tunnel | controls_only). S3-RELEASE: vpn_install_ok / agent_update_ok (причина vNN: какая версия
+# встала), сбои vpn_install_failed / agent_update_failed идут как сбой с причиной (digest_mismatch, cert_mismatch, install_blocked...).
 _AGENT_OK = {"policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches",
-             "vpn_config_applied", "vpn_closed_site", "vpn_closed_window", "vpn_shaped"}
+             "vpn_config_applied", "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_install_ok", "agent_update_ok"}
 # не сбой и не успех работы: measure_deferred (мера принята, применить нечем, ADR-006), vpn_route (смена пути VPN: app | local | none),
 # vpn_name_unknown и vpn_uid_unknown (доля соединений, которым не нашли имя или владельца: меры обходятся или не видны)
 _AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unknown"}
-_AGENT_REASON_KEPT = {"vpn_route", "vpn_config_applied"}   # успех, у которого причина — часть смысла: name:reason
+_AGENT_REASON_KEPT = {"vpn_route", "vpn_config_applied", "vpn_install_ok", "agent_update_ok"}   # успех, у которого причина — часть смысла: name:reason
 # vpn_state: переход состояния приложения VPN; эти причины — «работает» (туннель, только меры, сервер лёг но меры идут), остальные — сбой
 VPN_STATE_OK = {"up", "controls_only", "open"}
 
