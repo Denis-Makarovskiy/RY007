@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 
 from . import apk as apk_offers
-from . import access_code, audit, clock, devices, frp, health, measures, signals, signing, trust, vpn
+from . import access_code, audit, clock, devices, frp, health, measures, redflags, signals, signing, trust, vpn
 from .api_common import run_idempotent
 from .auth_device import DevicePrincipal, require_device
 from .ctx import Ctx, get_ctx
@@ -72,6 +72,7 @@ def policy(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_device(
         ac = access_code.section(con, dev.family_id)
         if ac:   # ADR-012: параметры кода доступа к приложению (солёный хеш); нет раздела = кода нет
             dv["access_code"] = ac
+        dv["red_flags"] = redflags.section(con, ctx.settings, dev.family_id)   # ADR-013: распознавание, мессенджеры, телефон доверия
         if dv:   # всё внутри подписи; на версию политики не влияет
             pol["device"] = dv
         envelope = json.dumps(pol, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -110,6 +111,10 @@ def post_signals(body: SignalBatchIn, request: Request, ctx: Context,
                 audit.write(con, family_id=dev.family_id, actor_type="device", actor_id=dev.device_id,
                             action="signal.tamper_attempt", object_type="device", object_id=dev.device_id,
                             request_id=rid, details={"kind": ev.kind})
+            elif ev.type == "red_flag":   # только тема и серьёзность: ни фрагмента, ни имён в аудит не идёт
+                audit.write(con, family_id=dev.family_id, actor_type="device", actor_id=dev.device_id,
+                            action="signal.red_flag", object_type="device", object_id=dev.device_id,
+                            request_id=rid, details={"topic": ev.topic, "severity": ev.severity})
             elif ev.type == "appeal":   # оспаривание меры тоже в аудит: родитель и мы видим, кто и что оспорил
                 audit.write(con, family_id=dev.family_id, actor_type="device", actor_id=dev.device_id,
                             action="signal.appeal", object_type="measure", object_id=ev.measure_id,

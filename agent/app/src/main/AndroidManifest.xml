@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Установка и обновление приложения VPN и самого агента владельцем устройства (PackageInstaller, S3-RELEASE). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Красные флажки (ADR-013): чтение контактов (владелец устройства выдаёт себе сам), чтобы заметить, что пишет человек не из контактов. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Список установленных приложений для app_installed и для мер по пакету. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
@@ -111,6 +113,38 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Красные флажки (ADR-013): текст входящих уведомлений мессенджеров. Доступ включает человек в настройках. -->
+        <service
+            android:name=".redflags.RedFlagNotificationService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Красные флажки (ADR-013): текст в окнах мессенджеров; список пакетов задаётся из политики. -->
+        <service
+            android:name=".redflags.RedFlagAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/red_flags_accessibility" />
+        </service>
+
+        <!-- Экран поддержки при суициде и самоповреждении; запускает только агент. Без кода доступа (это помощь, не мера). -->
+        <activity
+            android:name=".ui.SupportActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop" />
 
         <service
             android:name=".watch.WatchService"

@@ -47,6 +47,10 @@ class AccessCodeIn(Strict):
     code: Annotated[str, StringConstraints(pattern=r"^[0-9]{4,8}$")]
 
 
+class RedFlagsSettingsIn(Strict):
+    enabled: bool
+
+
 class FrpAccountsIn(Strict):
     """Числовые ID Google-аккаунтов защиты от сброса (ADR-010): до 5."""
     account_ids: list[Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{5,30}$")]] = Field(min_length=1, max_length=5)
@@ -56,7 +60,8 @@ class UiEventIn(Strict):
     """Лёгкое событие интерфейса Mini App. Только имя, экран и короткий код: ни текстов, ни идентификаторов."""
     name: Literal["screen_opened", "measure_created", "measure_revoked", "enroll_code_shown", "settings_changed",
                   "form_abandoned", "error", "install_qr_shown", "install_qr_unavailable", "device_revoked",
-                  "access_code_set", "access_code_removed", "frp_accounts_set", "frp_accounts_cleared"]
+                  "access_code_set", "access_code_removed", "frp_accounts_set", "frp_accounts_cleared",
+                  "red_flags_enabled", "red_flags_disabled"]
     screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings"] | None = None
     code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
 
@@ -127,6 +132,16 @@ class VpnStateBlock(Strict):
     down_seconds: int | None = Field(default=None, ge=0, le=31_536_000)
 
 
+class RedFlagsStateBlock(Strict):
+    """Что телефон сообщает о распознавании красных флажков (ADR-013). Только флаги и числа, ни текста, ни имён."""
+    enabled: bool                       # раздел политики получен и распознавание включено
+    notification_access: bool           # выдан доступ к уведомлениям
+    accessibility: bool                 # включена служба специальных возможностей
+    contacts: bool                      # выдано чтение контактов (без него «незнакомый контакт» не работает)
+    dict_version: int | None = Field(default=None, ge=0, le=100000)   # версия словаря на телефоне
+    last_text_at: AwareDatetime | None = None                       # когда телефон последний раз видел текст мессенджера (серверное время агента)
+
+
 class DeviceStateEvent(_Event):
     type: Literal["device_state"]
     battery_percent: int = Field(ge=0, le=100)
@@ -150,6 +165,8 @@ class DeviceStateEvent(_Event):
     # ADR-012: код доступа к приложению применён на телефоне (set | none | unknown) и метка кода (начало соли, не секрет). Старый агент: «неизвестно».
     access_code: Literal["set", "none", "unknown"] | None = None
     access_code_ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{4,16}$")] | None = None
+    # ADR-013: состояние распознавания красных флажков. Старый агент блок не шлёт: «неизвестно».
+    red_flags: RedFlagsStateBlock | None = None
 
 
 class TamperEvent(_Event):
@@ -161,10 +178,14 @@ class TamperEvent(_Event):
 
 class RedFlagEvent(_Event):
     type: Literal["red_flag"]
-    topic: Literal["suicide_selfharm", "drugs", "alcohol", "obsession", "bullying", "adult_stranger", "other"]
+    topic: Literal["suicide_selfharm", "drugs", "alcohol", "obsession", "bullying", "adult_stranger", "other",
+                   "blackmail", "money_request", "unknown_contact", "new_group"]
     severity: int = Field(ge=1, le=3)
     untrusted_app: Text(255, 1)
+    # Короткий фрагмент вокруг найденного (агент режет до 160 знаков). У unknown_contact и new_group здесь имя собеседника или группы.
     untrusted_fragment: Text(500, 1)
+    # Короткий хеш беседы с телефона (ADR-013): чтобы группировать флажки одной беседы, имени в нём нет.
+    conversation_ref: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8,32}$")] | None = None
 
 
 class AppealEvent(_Event):
@@ -189,7 +210,11 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # ADR-010: защита от сброса (FRP); причина короткий код, ID аккаунтов в событиях нет
                      "frp_applied", "frp_unsupported", "frp_failed",
                      # ADR-012: код доступа к приложению; код в событиях нет, count у lockout - число неверных вводов подряд
-                     "access_code_ok", "access_code_lockout", "access_code_applied", "access_code_bad_params")
+                     "access_code_ok", "access_code_lockout", "access_code_applied", "access_code_bad_params",
+                     # ADR-013: красные флажки на телефоне. rf_scan_stats: count текстов просмотрено за час (причина notif | a11y);
+                     # rf_flag_capped: сработал суточный потолок (причина-тема); остальные - сбои с причиной
+                     "rf_scan_stats", "rf_flag_capped", "rf_support_shown", "rf_dict_bad", "rf_contacts_unreadable",
+                     "rf_support_failed", "rf_listener_down", "rf_a11y_down")
 
 
 class AgentEvent(_Event):

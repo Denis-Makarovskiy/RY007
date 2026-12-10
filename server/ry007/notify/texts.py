@@ -19,9 +19,15 @@ TOPIC_RU = {
     "alcohol": "алкоголь",
     "obsession": "одержимость",
     "bullying": "травля",
-    "adult_stranger": "взрослый незнакомец",
+    "adult_stranger": "взрослый незнакомец или давление (фото, встреча, секрет)",
+    "blackmail": "шантаж или угрозы",
+    "money_request": "просьбы о деньгах или кодах",
+    "unknown_contact": "пишет человек не из контактов",
+    "new_group": "подростка добавили в новую группу или чат",
     "other": "другая тема",
 }
+# Для этих тем фрагмент это имя собеседника или группы, а не текст переписки.
+CONTACT_TOPICS = ("unknown_contact", "new_group")
 SEVERITY_RU = {1: "низкая", 2: "средняя", 3: "высокая"}
 TAMPER_RU = {
     "vpn_disabled": "выключена VPN-защита приложения",
@@ -72,18 +78,25 @@ def age_text(seconds: int | None) -> str:
 
 def flag_block(flag: dict, tz: ZoneInfo) -> str:
     """Один красный флажок: тема, серьёзность, приложение, время, фрагмент. `flag` — поля как в signals.list_red_flags."""
+    what = "Кто или где" if flag["topic"] in CONTACT_TOPICS else "Фрагмент"
     return (f"Тема: {TOPIC_RU.get(flag['topic'], flag['topic'])}\n"
             f"Серьёзность: {SEVERITY_RU.get(flag['severity'], flag['severity'])}\n"
             f"Приложение: {quote(flag.get('untrusted_app'), 100)}\n"
             f"Время: {fmt_time(flag.get('phone_occurred_at') or flag.get('received_at'), tz)}\n"
-            f"Фрагмент: {quote(flag.get('untrusted_fragment'))}")
+            f"{what}: {quote(flag.get('untrusted_fragment'))}")
 
 
 def urgent_red_flag(teen: str, device_label: str, flag: dict, tz: ZoneInfo) -> str:
-    return (f"СРОЧНО. Красный флажок: {teen}\n"
-            f"Устройство: {quote(device_label, 60)}\n\n{flag_block(flag, tz)}\n\n"
-            "Лучше поговорить с подростком сейчас, спокойно и без обвинений. "
-            "Если есть угроза жизни, звоните в экстренную службу.\n"
+    """Красный флажок, сразу. «СРОЧНО» и совет про экстренную службу только при высокой серьёзности; незнакомый контакт и новая
+    группа это сигнал внимания (низкая серьёзность), без тревоги."""
+    sev = flag.get("severity")
+    head = "СРОЧНО. Красный флажок" if sev == 3 else "Красный флажок" if flag["topic"] not in CONTACT_TOPICS else "Новый контакт"
+    tail = ("Лучше поговорить с подростком сейчас, спокойно и без обвинений. "
+            "Если есть угроза жизни, звоните в экстренную службу.\n") if sev == 3 else (
+        "Это сигнал внимания, не обвинение: возможно, это знакомый из школы или секции. Спросите подростка спокойно.\n"
+        if flag["topic"] in CONTACT_TOPICS else "Поговорите с подростком спокойно и без обвинений.\n")
+    return (f"{head}: {teen}\n"
+            f"Устройство: {quote(device_label, 60)}\n\n{flag_block(flag, tz)}\n\n{tail}"
             f"{QUOTE_NOTE}")
 
 

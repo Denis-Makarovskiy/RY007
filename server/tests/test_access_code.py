@@ -35,7 +35,7 @@ def _state(env, device):
 
 
 def test_no_code_no_section(env, device):
-    assert "device" not in env.fetch_policy(device["device_token"])
+    assert "access_code" not in env.fetch_policy(device["device_token"]).get("device", {})
 
 
 def test_set_code_goes_to_signed_envelope_as_salted_hash(env, device):
@@ -108,7 +108,7 @@ def test_remove_code(env, device):
     h = env.parent_headers()
     r = env.client.post("/v1/parent/family/access-code/remove", headers=h)
     assert r.status_code == 200 and r.json()["set"] is False
-    assert "device" not in env.fetch_policy(device["device_token"])
+    assert "access_code" not in env.fetch_policy(device["device_token"]).get("device", {})
     with env.ctx.db.read() as con:
         assert con.execute("SELECT COUNT(*) FROM audit_log WHERE action='family.access_code_removed'").fetchone()[0] == 1
     # повтор тем же ключом не пишет аудит второй раз
@@ -157,7 +157,7 @@ def test_family_frp_validation_and_clear(env, device):
     env.client.post("/v1/parent/family/frp-accounts", json={"account_ids": IDS}, headers=env.parent_headers())
     r = env.client.post("/v1/parent/family/frp-accounts/clear", headers=env.parent_headers())
     assert r.status_code == 200
-    assert "device" not in env.fetch_policy(device["device_token"])
+    assert "access_code" not in env.fetch_policy(device["device_token"]).get("device", {})
     with env.ctx.db.read() as con:
         audit_rows = "\n".join(str(tuple(x)) for x in con.execute("SELECT * FROM audit_log"))
         keys = "\n".join(str(tuple(x)) for x in con.execute("SELECT * FROM idempotency_keys"))
@@ -171,7 +171,7 @@ def test_frp_and_code_share_device_section(env, device):
     _set(env)
     env.client.post("/v1/parent/family/frp-accounts", json={"account_ids": IDS}, headers=env.parent_headers())
     dv = env.fetch_policy(device["device_token"])["device"]
-    assert set(dv) == {"access_code", "frp_accounts"}
+    assert set(dv) == {"access_code", "frp_accounts", "red_flags"}
 
 
 # --- статус на телефоне -----------------------------------------------------------------------------------------------

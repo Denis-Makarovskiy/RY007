@@ -49,7 +49,7 @@ RY007_DEV_ENDPOINTS=1 uvicorn --factory ry007.app:create_app --reload
 
 ## Бот и MCP
 
-Решение: [ADR-003](../docs/decisions/ADR-003-bot-and-mcp.md). Бот запускается отдельным процессом (`RY007_BOT_TOKEN` в окружении, база общая с веб-сервером): `python -m ry007.bot`. Команды: `/start` (создать семью), `/add_phone` (код привязки), `/status`, `/flags`, `/mcp_token`, `/mcp_revoke`, `/help`. Красные флажки и попытки обхода попадают в очередь уведомлений при приёме сигналов; бот отправляет их сам каждые 10 секунд (`suicide_selfharm` сразу, остальное сводкой).
+Решение: [ADR-003](../docs/decisions/ADR-003-bot-and-mcp.md). Бот запускается отдельным процессом (`RY007_BOT_TOKEN` в окружении, база общая с веб-сервером): `python -m ry007.bot`. Команды: `/start` (создать семью), `/add_phone` (код привязки), `/status`, `/flags`, `/mcp_token`, `/mcp_revoke`, `/help`. Красные флажки и попытки обхода попадают в очередь уведомлений при приёме сигналов; бот отправляет их сам каждые 10 секунд (с ADR-013 каждый флажок идёт сразу, сводки нет). Красные флажки с телефона (ADR-013): события `red_flag` приходят обычным путём сигналов, переключатель семьи `POST /v1/parent/family/red-flags`, раздел политики `device.red_flags`, переменные `RY007_HELPLINE_PHONE`, `RY007_HELPLINE_LABEL`, `RY007_RED_FLAGS_PACKAGES`, флажки здоровья `red_flags_blind` и `red_flags_no_text`.
 
 MCP: `POST /mcp` (streamable HTTP, `Authorization: Bearer <токен из /mcp_token>`). Инструменты: `devices_list`, `device_state`, `measures_list`, `measure_create`, `measure_revoke`, `signals_recent`, `red_flags_list`, `settings_get`, `settings_set`, `enroll_code_create`. Изменяющие требуют `parent_confirmed=true`.
 

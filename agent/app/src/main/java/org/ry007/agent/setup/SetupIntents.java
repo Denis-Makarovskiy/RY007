@@ -37,6 +37,15 @@ public final class SetupIntents {
                 }
                 if (!opened) tryStart(a, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self));
                 break;
+            case SetupChecklist.NOTIFICATION_ACCESS:   // ADR-013
+                if (!tryStart(a, new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) tryStart(a, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self));
+                break;
+            case SetupChecklist.ACCESSIBILITY:
+                if (!tryStart(a, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))) tryStart(a, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self));
+                break;
+            case SetupChecklist.CONTACTS:   // владелец устройства выдаёт сам; если не вышло, человек даёт право в сведениях о приложении
+                tryStart(a, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self));
+                break;
             case SetupChecklist.NOTIFICATIONS:
                 tryStart(a, new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg));
                 break;

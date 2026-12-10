@@ -12,7 +12,8 @@ from .api_common import run_idempotent
 from .auth_parent import ParentPrincipal, require_parent
 from .ctx import Ctx, get_ctx
 from .errors import ApiError
-from .schemas import AccessCodeIn, EnrollCodeIn, FrpAccountsIn, FamilySettingsIn, MeasureIn, RevokeIn, UiEventsIn
+from .schemas import (AccessCodeIn, EnrollCodeIn, FrpAccountsIn, FamilySettingsIn, MeasureIn, RedFlagsSettingsIn, RevokeIn,
+                      UiEventsIn)
 
 router = APIRouter(prefix="/v1/parent", tags=["parent"])
 IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
@@ -35,6 +36,13 @@ def family_settings(body: FamilySettingsIn, request: Request, ctx: Context, p: P
     return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
                           handler=lambda con, rid: (200, parent_service.set_show_reasons(
                               con, _actor(p), value=body.show_reasons_to_teen, request_id=rid)))
+
+
+@router.post("/family/red-flags")
+def family_red_flags(body: RedFlagsSettingsIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    """Включить или выключить распознавание красных флажков на телефонах семьи (ADR-013). По умолчанию включено."""
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
+                          handler=lambda con, rid: (200, parent_service.set_red_flags(con, _actor(p), value=body.enabled, request_id=rid)))
 
 
 @router.get("/family/protection")

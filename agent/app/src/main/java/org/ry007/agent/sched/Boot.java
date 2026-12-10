@@ -9,6 +9,10 @@ import org.ry007.agent.core.SetupChecklist;
 import org.ry007.agent.core.TimeDriftDetector;
 import org.ry007.agent.dpc.OwnerBaseline;
 import org.ry007.agent.policy.Enforcer;
+import org.ry007.agent.redflags.RedFlagAccess;
+import org.ry007.agent.redflags.RedFlagAccessibilityService;
+import org.ry007.agent.redflags.RedFlagNotificationService;
+import org.ry007.agent.redflags.RedFlagRuntime;
 import org.ry007.agent.setup.SetupFacts;
 import org.ry007.agent.signals.SignalCollector;
 import org.ry007.agent.watch.WatchService;
@@ -42,6 +46,7 @@ public final class Boot {
         try {
             checkClockJump(agent);
             checkUsageAccess(agent);
+            checkRedFlags(agent);
             new Enforcer(agent).tick();
             long last = agent.state.getLong("last_sync_wall_ms", 0);
             long now = System.currentTimeMillis();
@@ -62,6 +67,33 @@ public final class Boot {
         agent.state.putLong("drift_wall", wall);
         agent.state.putLong("drift_elapsed", elapsed);
         agent.state.put("drift_boot", boot);
+    }
+
+    /**
+     * ADR-013: красные флажки включены в политике, а чего-то из нужного нет (доступ к уведомлениям, служба специальных возможностей,
+     * контакты): раз в сутки событие setup_incomplete (то же, что у доступа к статистике), и видно на экране «Нужно включить» и родителю в
+     * состоянии телефона. Потеря уже выданного доступа: событие rf_listener_down / rf_a11y_down. Службу уведомлений просим переподключиться.
+     */
+    private static void checkRedFlags(Agent agent) {
+        RedFlagRuntime rt = RedFlagRuntime.get(agent.context);
+        if (!rt.policy().enabled || agent.credentials() == null || agent.revoked()) return;
+        boolean nacc = RedFlagAccess.notificationAccess(agent.context);
+        boolean a11y = RedFlagAccess.accessibility(agent.context);
+        if (nacc && !RedFlagNotificationService.isConnected()) {
+            try {
+                android.service.notification.NotificationListenerService.requestRebind(RedFlagAccess.notificationService(agent.context));
+            } catch (RuntimeException e) {
+                AgentLog.e("rebind listener", e);
+            }
+        }
+        boolean wasNacc = "1".equals(agent.state.get("rf_nacc_was")), wasA11y = "1".equals(agent.state.get("rf_a11y_was"));
+        if (wasNacc && !nacc) agent.event("rf_listener_down", "access_revoked", 1);
+        if (wasA11y && !a11y) agent.event("rf_a11y_down", "access_revoked", 1);
+        if (nacc != wasNacc) agent.state.put("rf_nacc_was", nacc ? "1" : "0");
+        if (a11y != wasA11y) agent.state.put("rf_a11y_was", a11y ? "1" : "0");
+        RedFlagAccessibilityService.refresh();   // список мессенджеров мог измениться в политике
+        String missing = SetupChecklist.missingCode(SetupChecklist.build(SetupFacts.read(agent), agent.vendor));
+        if (!missing.isEmpty()) agent.eventThrottled("setup_incomplete", missing, 24 * 3_600_000L);
     }
 
     private static void checkUsageAccess(Agent agent) {

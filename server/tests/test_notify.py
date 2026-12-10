@@ -62,25 +62,34 @@ def test_urgent_flag_sent_immediately(env, device):
     assert rows(env) == [("red_flag_urgent", "sent")]
 
 
-def test_other_flags_held_then_one_digest(env, device):
+def test_every_flag_goes_right_away_no_digest(env, device):
+    """ADR-013, решение владельца 10.12.2026: ни одного копления, каждый флажок уходит сразу отдельным сообщением."""
     post(env, device, [flag("drugs"), flag("bullying", 3)])
-    assert [r[1] for r in rows(env)] == ["held", "held"]
+    assert [r[1] for r in rows(env)] == ["pending", "pending"]
     s = FakeSender()
-    assert flush(env, s).sent == 0 and s.sent == []          # окно сводки ещё не истекло
-    with clock.frozen(clock.now() + timedelta(minutes=31)):
-        res = flush(env, s)
-        assert res.digests_made == 1 and res.sent == 1
-        assert "Сводка красных флажков: 2" in s.sent[0][1] and "наркотики" in s.sent[0][1] and "травля" in s.sent[0][1]
-        flush(env, s)
-    assert len(s.sent) == 1                                   # сводка не повторяется
-    assert sorted(r[1] for r in rows(env)) == ["merged", "merged", "sent"]
+    res = flush(env, s)
+    assert res.sent == 2 and res.digests_made == 0
+    assert any("наркотики" in t for _, t in s.sent) and any("травля" in t for _, t in s.sent)
+    assert not any("Сводка красных флажков" in t for _, t in s.sent)
 
 
-def test_urgent_does_not_wait_for_digest_and_goes_first(env, device):
-    post(env, device, [flag("drugs"), flag("suicide_selfharm", 3, "текст")])
+def test_urgent_mark_only_for_high_severity(env, device):
+    post(env, device, [flag("drugs", 2), flag("suicide_selfharm", 3, "текст")])
     s = FakeSender()
     flush(env, s)
-    assert len(s.sent) == 1 and s.sent[0][1].startswith("СРОЧНО")
+    assert len(s.sent) == 2
+    by_topic = {("СРОЧНО" in t): t for _, t in s.sent}
+    assert "суицид" in by_topic[True] and "наркотики" in by_topic[False]
+
+
+def test_contact_flags_say_who_not_fragment(env, device):
+    post(env, device, [flag("unknown_contact", 1, "Аноним Икс", "org.telegram.messenger"), flag("new_group", 1, "Группа «Бесплатные скины»")])
+    s = FakeSender()
+    flush(env, s)
+    assert len(s.sent) == 2
+    for _, t in s.sent:
+        assert "Кто или где: «" in t and "Фрагмент:" not in t and "СРОЧНО" not in t and t.startswith("Новый контакт")
+    assert any("не из контактов" in t for _, t in s.sent) and any("в новую группу" in t for _, t in s.sent)
 
 
 def test_tamper_notified_once_immediately(env, device):
@@ -168,4 +177,4 @@ def test_summary_counts_notifications(env, device):
     flush(env, FakeSender())
     with env.ctx.db.read() as con:
         s = health.summary(con)
-    assert s["notifications"]["sent"] == 1 and s["notifications"]["held"] == 1 and s["features"]["notify"]["success_reasons"] == {"red_flag_urgent": 1}
+    assert s["notifications"]["sent"] == 2 and s["notifications"]["held"] == 0 and s["features"]["notify"]["success_reasons"] == {"red_flag_urgent": 2}

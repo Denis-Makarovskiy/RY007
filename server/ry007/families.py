@@ -45,12 +45,13 @@ def set_show_reasons(con: sqlite3.Connection, *, family_id: str, parent_id: str,
 
 
 def overview(con: sqlite3.Connection, family_id: str, parent_id: str) -> dict:
-    fam = con.execute("SELECT id, name, timezone, show_reasons_to_teen FROM family WHERE id=?", (family_id,)).fetchone()
+    fam = con.execute("SELECT id, name, timezone, show_reasons_to_teen, red_flags_enabled FROM family WHERE id=?", (family_id,)).fetchone()
     teens = con.execute("SELECT id, display_name FROM teen WHERE family_id=? ORDER BY created_at, id", (family_id,)).fetchall()
     return {
         "parent_id": parent_id,
         "family": {"id": fam["id"], "name": fam["name"], "timezone": fam["timezone"],
-                   "show_reasons_to_teen": bool(fam["show_reasons_to_teen"])},
+                   "show_reasons_to_teen": bool(fam["show_reasons_to_teen"]),
+                   "red_flags_enabled": bool(fam["red_flags_enabled"])},
         "teens": [{"id": t["id"], "display_name": t["display_name"]} for t in teens],
     }
 

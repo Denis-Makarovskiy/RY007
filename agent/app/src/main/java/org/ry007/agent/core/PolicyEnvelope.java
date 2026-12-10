@@ -41,9 +41,20 @@ public final class PolicyEnvelope {
         this(deviceId, version, serverTimeMs, showReasons, measures, skipped, serverUrls, nextKeyId, nextPublicKey, frpAccounts, false, null);
     }
 
+    /** Раздел {@code device.red_flags} (ADR-013). Нет раздела или он негоден — {@link RedFlagsPolicy#OFF}: без явного указания сервера тексты не читаются. */
+    public final RedFlagsPolicy redFlags;
+
     PolicyEnvelope(String deviceId, String version, long serverTimeMs, boolean showReasons, List<Measure> measures, int skipped,
                    List<String> serverUrls, String nextKeyId, String nextPublicKey, List<String> frpAccounts,
                    boolean accessCodePresent, AccessCode accessCode) {
+        this(deviceId, version, serverTimeMs, showReasons, measures, skipped, serverUrls, nextKeyId, nextPublicKey, frpAccounts,
+                accessCodePresent, accessCode, RedFlagsPolicy.OFF);
+    }
+
+    PolicyEnvelope(String deviceId, String version, long serverTimeMs, boolean showReasons, List<Measure> measures, int skipped,
+                   List<String> serverUrls, String nextKeyId, String nextPublicKey, List<String> frpAccounts,
+                   boolean accessCodePresent, AccessCode accessCode, RedFlagsPolicy redFlags) {
+        this.redFlags = redFlags == null ? RedFlagsPolicy.OFF : redFlags;
         this.accessCodePresent = accessCodePresent;
         this.accessCode = accessCode;
         this.frpAccounts = Collections.unmodifiableList(frpAccounts);
@@ -126,7 +137,7 @@ public final class PolicyEnvelope {
         boolean acPresent = device != null && device.has("access_code");
         AccessCode ac = acPresent ? AccessCode.parse(device.optJSONObject("access_code")) : null;
         return new PolicyEnvelope(o.getString("device_id"), o.getString("version"), server, show, list, skipped, urls, nextId, nextPub,
-                frpAccounts(device), acPresent, ac);
+                frpAccounts(device), acPresent, ac, RedFlagsPolicy.parse(device == null ? null : device.optJSONObject("red_flags")));
     }
 
     /** {@code device.frp_accounts}: не больше 5 числовых ID (5-30 цифр). Любой негодный элемент или лишний размер — весь список пуст («нет» лучше негодного). */

@@ -113,6 +113,36 @@ public final class SignalEvents {
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
+    /**
+     * ADR-013: красный флажок. topic: suicide_selfharm | drugs | alcohol | obsession | bullying | adult_stranger | blackmail |
+     * money_request | unknown_contact | new_group | other. Фрагмент режется до 160 знаков, хеш беседы 8-32 hex или не посылается.
+     */
+    public static JSONObject redFlag(long atMs, String topic, int severity, String app, String fragment, String conversationRef) {
+        try {
+            JSONObject o = base("red_flag", atMs).put("topic", topic).put("severity", Math.max(1, Math.min(3, severity)))
+                    .put("untrusted_app", cut(app, 255)).put("untrusted_fragment", cut(fragment, RedFlagMatcher.FRAGMENT_MAX + 2));
+            if (conversationRef != null && conversationRef.matches("^[0-9a-f]{8,32}$")) o.put("conversation_ref", conversationRef);
+            return o;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /**
+     * ADR-013: блок {@code red_flags} в device_state: включено ли распознавание, выданы ли доступ к уведомлениям, служба специальных
+     * возможностей и чтение контактов, версия словаря, когда последний раз виден текст мессенджера (lastTextAtMs <= 0 — не видел).
+     * Только флаги и числа.
+     */
+    public static JSONObject withRedFlags(JSONObject deviceState, boolean enabled, boolean notificationAccess, boolean accessibility,
+                                          boolean contacts, int dictVersion, long lastTextAtMs) {
+        try {
+            JSONObject b = new JSONObject().put("enabled", enabled).put("notification_access", notificationAccess)
+                    .put("accessibility", accessibility).put("contacts", contacts);
+            if (dictVersion >= 0 && dictVersion <= 100000) b.put("dict_version", dictVersion);
+            if (lastTextAtMs > 0) b.put("last_text_at", Iso.format(lastTextAtMs));
+            deviceState.put("red_flags", b);
+            return deviceState;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
     /** kind: vpn_disabled | factory_reset | developer_mode | time_changed | admin_removal | other | signature_invalid | usage_access_revoked | safe_mode */
     public static JSONObject tamper(long atMs, String kind, String detail) {
         try {

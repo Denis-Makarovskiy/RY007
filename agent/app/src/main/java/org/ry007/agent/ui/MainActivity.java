@@ -163,6 +163,11 @@ public class MainActivity extends Activity {
         for (final SetupChecklist.Item it : items) {
             col.addView(UiKit.text(this, itemName(it.id) + (it.done ? " — " + T.SETUP_DONE : ""), 16, false));
             if (it.id.equals(SetupChecklist.USAGE_ACCESS) && !it.done) col.addView(UiKit.text(this, T.SETUP_USAGE_WHY, 14, false));
+            if (!it.done) {   // ADR-013: зачем нужен пункт красных флажков
+                if (it.id.equals(SetupChecklist.NOTIFICATION_ACCESS)) col.addView(UiKit.text(this, T.SETUP_NACC_WHY + " " + T.SETUP_RESTRICTED, 14, false));
+                if (it.id.equals(SetupChecklist.ACCESSIBILITY)) col.addView(UiKit.text(this, T.SETUP_A11Y_WHY + " " + T.SETUP_RESTRICTED, 14, false));
+                if (it.id.equals(SetupChecklist.CONTACTS)) col.addView(UiKit.text(this, T.SETUP_CONT_WHY, 14, false));
+            }
             if (!it.done) {
                 col.addView(UiKit.button(this, T.SETUP_OPEN, v -> SetupIntents.open(this, agent, it.id)));
                 if (it.id.equals(SetupChecklist.AUTOSTART)) {
@@ -207,6 +212,9 @@ public class MainActivity extends Activity {
             case SetupChecklist.BATTERY: return T.SETUP_BATTERY;
             case SetupChecklist.AUTOSTART: return T.SETUP_AUTOSTART;
             case SetupChecklist.NOTIFICATIONS: return T.SETUP_NOTIF;
+            case SetupChecklist.NOTIFICATION_ACCESS: return T.SETUP_NACC;
+            case SetupChecklist.ACCESSIBILITY: return T.SETUP_A11Y;
+            case SetupChecklist.CONTACTS: return T.SETUP_CONT;
             default: return T.SETUP_LOCATION;
         }
     }

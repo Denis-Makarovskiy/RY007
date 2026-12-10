@@ -30,8 +30,8 @@ def _client(tmp_path: Path, **over):  # noqa: ANN202
     return app, client, Env(client, settings, app.state.ctx.signer, ids)
 
 
-def test_no_device_section_by_default(env, device) -> None:
-    assert "device" not in env.fetch_policy(device["device_token"])
+def test_no_frp_in_device_section_by_default(env, device) -> None:
+    assert "frp_accounts" not in env.fetch_policy(device["device_token"]).get("device", {})   # раздел device теперь несёт и red_flags (ADR-013)
 
 
 def test_accounts_in_signed_envelope(tmp_path: Path) -> None:
@@ -41,7 +41,7 @@ def test_accounts_in_signed_envelope(tmp_path: Path) -> None:
         r = client.get("/v1/device/policy", headers=env.device_headers(dev["device_token"])).json()
         assert signing.verify(env.signer.public_info()["public_key"], r["envelope"], r["signature"])
         pol = json.loads(signing.b64u_decode(r["envelope"]))
-        assert pol["device"] == {"frp_accounts": ["100000000000000001", "100000000000000002"]}
+        assert pol["device"]["frp_accounts"] == ["100000000000000001", "100000000000000002"]
         # подделка списка ломает подпись
         pol["device"]["frp_accounts"] = ["999999999"]
         forged = signing.b64u_encode(json.dumps(pol, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode())

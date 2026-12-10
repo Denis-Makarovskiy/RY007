@@ -68,6 +68,11 @@ class Settings:
     agent_apk_version_name: str = ""
     agent_apk_url: str = ""
     agent_apk_sha256: str = ""
+    # ADR-013: красные флажки. Пакеты мессенджеров (через запятую; пусто - список по умолчанию из redflags.DEFAULT_PACKAGES) и
+    # телефон доверия для экрана поддержки при суициде/самоповреждении. Номера по умолчанию нет (RY007-ASSUMPTION): задаётся окружением.
+    red_flags_packages: str = ""
+    helpline_label: str = ""
+    helpline_phone: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -104,5 +109,8 @@ class Settings:
             agent_apk_version_name=os.getenv("RY007_AGENT_APK_VERSION_NAME", "").strip(),
             agent_apk_url=os.getenv("RY007_AGENT_APK_URL", "").strip(),
             agent_apk_sha256=os.getenv("RY007_AGENT_APK_SHA256", "").strip(),
+            red_flags_packages=os.getenv("RY007_RED_FLAGS_PACKAGES", "").strip(),
+            helpline_label=os.getenv("RY007_HELPLINE_LABEL", "").strip(),
+            helpline_phone=os.getenv("RY007_HELPLINE_PHONE", "").strip(),
             mcp_allowed_hosts=tuple(x for x in os.getenv("RY007_MCP_ALLOWED_HOSTS", "").replace(" ", "").split(",") if x),
         )

@@ -67,6 +67,9 @@ async function handle(method, path, body, key) {
     const st = structuredClone(s.device_state[d.device_id]);
     st.phone.access_code = phoneAccess(d.device_id);
     st.phone.frp = d.device_id === 'd-1' ? 'on' : null;
+    // ADR-013: выключено семьёй — off; у телефона без данных блока нет («неизвестно»)
+    if (s.me.family.red_flags_enabled === false) st.phone.red_flags = { status: 'off', missing: [] };
+    else if (!st.phone.red_flags) st.phone.red_flags = { status: 'unknown', missing: [] };
     return { device_id: d.device_id, status: d.status, reason: d.reason, ...st, server_time: iso };
   }
   if (method === 'GET' && route === '/family/protection') {
@@ -106,6 +109,10 @@ async function handle(method, path, body, key) {
     } else if (route === '/family/settings') {
       s.me.family.show_reasons_to_teen = !!body.show_reasons_to_teen;
       out = { show_reasons_to_teen: s.me.family.show_reasons_to_teen };
+    } else if (route === '/family/red-flags') {
+      if (typeof body.enabled !== 'boolean') throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
+      s.me.family.red_flags_enabled = body.enabled;
+      out = { red_flags_enabled: body.enabled };
     } else if (route === '/family/access-code') {
       if (!/^[0-9]{4,8}$/.test(body.code || '')) throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
       mockProt.codeSet = true; mockProt.everSet = true; mockProt.codeUpdated = iso;

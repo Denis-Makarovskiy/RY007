@@ -96,6 +96,14 @@ def main() -> None:
             bad["device"]["access_code"]["iter"] = 10
             bad_env = json.dumps(bad, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
             bad_access = {**with_access, "envelope": signing.b64u_encode(bad_env), "signature": env.signer.sign(bad_env)}
+            # ADR-013: раздел device.red_flags с телефоном доверия и своим списком мессенджеров (выдуманные), затем выключенный семьёй
+            rf_settings = dataclasses.replace(settings, helpline_phone="000-00-00", helpline_label="Тестовая линия доверия",
+                                              red_flags_packages="org.example.chat,com.example.messenger")
+            with TestClient(create_app(rf_settings)) as c6:
+                with_red_flags = c6.get("/v1/device/policy", headers=auth).json()
+            r = client.post("/v1/parent/family/red-flags", json={"enabled": False}, headers=env.parent_headers())
+            assert r.status_code == 200, r.text
+            red_flags_off = client.get("/v1/device/policy", headers=auth).json()
             assert with_trust["key_id"] == valid["key_id"] and by_successor["key_id"] == next_id
             pub = env.signer.public_info()
             env_bytes = signing.b64u_decode(valid["envelope"])
@@ -116,6 +124,8 @@ def main() -> None:
                     "with_access_code": with_access,
                     "with_access_code_and_frp": with_access_frp,
                     "bad_access_code_params": bad_access,
+                    "with_red_flags": with_red_flags,
+                    "red_flags_off": red_flags_off,
                     "signed_by_successor": by_successor,
                     "no_reasons": no_reasons,
                     "tampered_envelope": {**valid, "envelope": signing.b64u_encode(tampered_env)},

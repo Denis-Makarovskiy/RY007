@@ -82,6 +82,7 @@ public final class OwnerBaseline {
         grant(dpm, admin, c, Manifest.permission.ACCESS_FINE_LOCATION);
         grant(dpm, admin, c, Manifest.permission.ACCESS_COARSE_LOCATION);
         grant(dpm, admin, c, Manifest.permission.ACCESS_BACKGROUND_LOCATION);   // RY007-ASSUMPTION: на Android 12+ владелец может не получить датчики; проверить
+        grant(dpm, admin, c, Manifest.permission.READ_CONTACTS);   // ADR-013: «незнакомый контакт»; без права этих сигналов нет, а не «все незнакомые»
         if (Build.VERSION.SDK_INT >= 33) grant(dpm, admin, c, Manifest.permission.POST_NOTIFICATIONS);
         return new Report(true, missing);
     }

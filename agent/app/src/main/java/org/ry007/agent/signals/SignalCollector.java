@@ -33,6 +33,8 @@ import org.ry007.agent.core.VpnHealthTracker;
 import org.ry007.agent.core.VpnRoute;
 import org.ry007.agent.core.VpnStatsDelta;
 import org.ry007.agent.core.VpnStatus;
+import org.ry007.agent.redflags.RedFlagAccess;
+import org.ry007.agent.redflags.RedFlagRuntime;
 import org.ry007.agent.vpn.VpnSync;
 
 import java.io.File;
@@ -105,6 +107,9 @@ public final class SignalCollector {
         SignalEvents.withFrp(ds, FrpDecision.report(agent.state));   // ADR-010: защита от сброса, без ID
         org.ry007.agent.core.AccessCode ac = AccessGuard.current(agent.state);   // ADR-012: только состояние и метка, без кода и хеша
         SignalEvents.withAccessCode(ds, AccessGuard.report(agent.state), ac == null ? null : ac.ref());
+        RedFlagRuntime rf = RedFlagRuntime.get(c);   // ADR-013: состояние распознавания, только флаги и числа
+        SignalEvents.withRedFlags(ds, rf.policy().enabled, RedFlagAccess.notificationAccess(c), RedFlagAccess.accessibility(c),
+                RedFlagAccess.contacts(c), rf.dictVersion(), rf.lastTextSeenMs());
         org.ry007.agent.pairing.Credentials cr = agent.credentials();
         if (cr != null) {   // ADR-009: какой ключ и адрес закреплены; оператор по этому видит, когда безопасно менять
             KeyRotation.Key succ = KeyRotation.successor(agent.state);
@@ -276,6 +281,10 @@ public final class SignalCollector {
             agent.state.putLong("stat_dropped_reported", dropped);
         }
         flushVpnStats();
+        for (String src : new String[]{"notif", "a11y"}) {   // ADR-013: сколько текстов просмотрено за час (признак использования)
+            long scanned = RedFlagRuntime.get(c).takeScanCount(src);
+            if (scanned > 0) agent.event("rf_scan_stats", src, (int) Math.min(scanned, 100000));
+        }
         agent.state.putLong("stat_sent", 0);
         agent.state.putLong("stat_failed", 0);
         agent.state.remove("stat_failed_reason");

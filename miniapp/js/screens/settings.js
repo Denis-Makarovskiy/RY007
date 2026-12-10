@@ -1,6 +1,6 @@
 import { h, uuid, fmtDateTime } from '../util.js';
 import { api } from '../api.js';
-import { errText, codeStatusText, CODE_STATUS, frpStatusText, PEOPLE_API_URL } from '../labels.js';
+import { errText, codeStatusText, CODE_STATUS, frpStatusText, redFlagsText, PEOPLE_API_URL } from '../labels.js';
 import { track } from '../events.js';
 
 /** Состояние каждого телефона: имя, что сообщает телефон. Нет данных или сбой запроса — «неизвестно», не «хорошо». */
@@ -170,6 +170,37 @@ function frpCard(ctx, prot, states, reload) {
   return card;
 }
 
+/** Красные флажки в переписке (ADR-013): включатель семьи и состояние на каждом телефоне. Неизвестное остаётся «неизвестно». */
+function redFlagsCard(ctx, states, reload) {
+  const err = h('p', { class: 'error', role: 'alert', hidden: true });
+  const input = h('input', { type: 'checkbox', role: 'switch', id: 'red-flags', class: 'switch' });
+  input.checked = ctx.me.family.red_flags_enabled !== false;
+  input.addEventListener('change', async () => {
+    const want = input.checked;
+    input.disabled = true; err.hidden = true;
+    try {
+      const r = await api.setRedFlags(want, uuid());
+      ctx.me.family.red_flags_enabled = r.red_flags_enabled;
+      track(want ? 'red_flags_enabled' : 'red_flags_disabled', 'settings');
+      ctx.flash(want ? 'Распознавание включено. Телефон узнает при ближайшей связи.' : 'Распознавание выключено. Телефон узнает при ближайшей связи.');
+      await reload();
+    } catch (e) {
+      input.checked = !want;
+      track('error', 'settings', e.code);
+      err.hidden = false; err.textContent = errText(e);
+      input.disabled = false;
+    }
+  });
+  return h('div', { class: 'card', id: 'red-flags-card' },
+    h('label', { class: 'row', for: 'red-flags' },
+      h('span', { class: 'grow' }, h('strong', {}, 'Красные флажки в переписке'),
+        h('span', { class: 'small block-text' }, 'Телефон сам замечает опасные темы (самоповреждение, наркотики, шантаж, давление взрослых, травля и другие) и новых людей: пишет не из контактов или добавили в группу. Вы получаете тему, приложение, время и короткий фрагмент сразу. Вся переписка остаётся на телефоне. Подросток согласился с этим при первом запуске. По умолчанию включено.')),
+      input), err,
+    h('p', { class: 'small' }, 'Нужны доступ к уведомлениям и служба специальных возможностей на телефоне: их включает человек в настройках, молча это сделать нельзя. Если их нет, ниже будет «работает не полностью»; если данных нет, «неизвестно».'),
+    h('h3', {}, 'На телефонах'),
+    phoneList(states, (ph) => ({ text: redFlagsText(ph.red_flags), unknown: !ph.red_flags || ph.red_flags.status === 'unknown' || ph.red_flags.status === 'partial' }), 'red-flags'));
+}
+
 export async function render(root, ctx) {
   const err = h('p', { class: 'error', role: 'alert', hidden: true });
   const input = h('input', { type: 'checkbox', role: 'switch', id: 'show-reasons', class: 'switch' });
@@ -197,6 +228,8 @@ export async function render(root, ctx) {
 
   const [protResult, states] = await Promise.all([
     api.protection().then((p) => ({ p }), (e) => { track('error', 'settings', e.code); return { e }; }), phoneStates()]);
+  const reloadRf = () => ctx.rerender();
+  root.append(redFlagsCard(ctx, states, reloadRf));
   if (protResult.e) {
     root.append(h('div', { class: 'card', id: 'protection-error' }, h('p', { class: 'error', role: 'alert' }, errText(protResult.e)),
       h('p', { class: 'small' }, 'Код доступа и защита от сброса: неизвестно, не удалось получить настройки.')));

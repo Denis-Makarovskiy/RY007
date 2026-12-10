@@ -221,6 +221,20 @@ def test_next_key_missing_or_broken_is_error(env, capsys) -> None:
     assert "не разобран" in capsys.readouterr().out
 
 
+def test_red_flags_helpline_and_packages_checked(env, capsys) -> None:
+    write, _key, _ = env
+    assert _run(write()) == 0
+    out = capsys.readouterr().out
+    assert "RY007_HELPLINE_PHONE не задан" in out and "112" in out          # предупреждение, но не ошибка
+    assert _run(write(RY007_HELPLINE_PHONE="+000 11-22-33")) == 0
+    out = capsys.readouterr().out
+    assert "RY007_HELPLINE_PHONE задан" in out and "11-22-33" not in out
+    assert _run(write(RY007_HELPLINE_PHONE="<script>")) == 1
+    assert "RY007_HELPLINE_PHONE: допустимы" in capsys.readouterr().out
+    assert _run(write(RY007_HELPLINE_PHONE="000", RY007_RED_FLAGS_PACKAGES="org.example.chat,bad pkg!")) == 0
+    assert "1 из 2 имён негодны" in capsys.readouterr().out
+
+
 def test_frp_ids_checked_and_not_printed(env, capsys) -> None:
     write, _key, _ = env
     assert _run(write(RY007_FRP_ACCOUNT_IDS="100000000000000001,100000000000000002")) == 0
