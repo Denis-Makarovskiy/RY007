@@ -1,0 +1,62 @@
+{
+ "d-1": {
+  "phone": {
+   "agent_version": "0.3.0",
+   "vpn_app_version": "0.2.1",
+   "device_owner": true,
+   "vpn": {
+    "route": "app",
+    "app_installed": true,
+    "state": "controls_only",
+    "reason": "no_endpoint"
+   },
+   "setup": {
+    "status": "reported",
+    "missing": [
+     "battery",
+     "autostart"
+    ],
+    "reported_at": "2026-12-09T08:00:00Z"
+   }
+  }
+ },
+ "d-2": {
+  "phone": {
+   "agent_version": "0.2.0",
+   "vpn_app_version": null,
+   "device_owner": null,
+   "vpn": null,
+   "setup": {
+    "status": "none_reported",
+    "missing": [],
+    "reported_at": null
+   }
+  }
+ },
+ "d-3": {
+  "phone": {
+   "agent_version": null,
+   "vpn_app_version": null,
+   "device_owner": null,
+   "vpn": null,
+   "setup": {
+    "status": "none_reported",
+    "missing": [],
+    "reported_at": null
+   }
+  }
+ },
+ "d-4": {
+  "phone": {
+   "agent_version": "0.2.0",
+   "vpn_app_version": null,
+   "device_owner": false,
+   "vpn": null,
+   "setup": {
+    "status": "none_reported",
+    "missing": [],
+    "reported_at": null
+   }
+  }
+ }
+}

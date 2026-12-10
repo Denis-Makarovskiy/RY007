@@ -6,11 +6,13 @@ let state = null;
 const seen = new Map();   // Idempotency-Key -> ответ
 export const log = [];    // журнал запросов для тестов: window.__mockLog
 window.__mockLog = log;
+const QR_OFF = params.get('mock_qr') === 'none';
+const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 let netFailLeft = params.get('mock_net_fail') === '1' ? 1 : 0;
 
 async function load() {
   if (state) return state;
-  const names = ['me', 'devices', 'measures', 'signals', 'red_flags'];
+  const names = ['me', 'devices', 'measures', 'signals', 'red_flags', 'device_state'];
   const parts = await Promise.all(names.map((n) => fetch(`mock/${n}.json`).then((r) => r.json())));
   state = Object.fromEntries(names.map((n, i) => [n, parts[i]]));
   state.ui = [];
@@ -47,6 +49,15 @@ async function handle(method, path, body, key) {
   if (method === 'GET' && route === '/devices/overview') {
     return { devices: s.devices.devices.map((d) => ({ ...d, active_measures: s.measures.measures.filter((m) => m.device_id === d.device_id && m.status === 'active').length })), server_time: iso };
   }
+  if (method === 'GET' && route === '/install-qr') {
+    return QR_OFF ? { ready: false, reason: 'no_apk_url', png_data_url: null } : { ready: true, reason: null, png_data_url: TINY_PNG };
+  }
+  const stm = route.match(/^\/devices\/([^/]+)\/state$/);
+  if (method === 'GET' && stm) {
+    const d = s.devices.devices.find((x) => x.device_id === stm[1]);
+    if (!d) throw err(404, 'not_found', 'Устройство не найдено.');
+    return { device_id: d.device_id, status: d.status, reason: d.reason, ...structuredClone(s.device_state[d.device_id]), server_time: iso };
+  }
   if (method === 'GET' && route === '/measures') return { measures: byDevice(s.measures.measures.filter((m) => m.status === 'active')), server_time: iso };
   if (method === 'GET' && route === '/signals') return { signals: byDevice(s.signals.signals).slice(0, +q.get('limit') || 50) };
   if (method === 'GET' && route === '/red-flags') return { red_flags: byDevice(s.red_flags.red_flags).slice(0, +q.get('limit') || 50) };
@@ -69,6 +80,12 @@ async function handle(method, path, body, key) {
       if (!m) throw err(404, 'not_found', 'Мера не найдена.');
       m.status = 'revoked';
       out = { id: m.id, status: 'revoked' };
+    } else if (/^\/devices\/[^/]+\/revoke$/.test(route)) {
+      const d = s.devices.devices.find((x) => x.device_id === route.split('/')[2]);
+      if (!d) throw err(404, 'not_found', 'Устройство не найдено.');
+      if (d.status === 'revoked') throw err(409, 'conflict', 'Устройство уже отозвано.');
+      d.status = 'revoked';
+      out = { device_id: d.device_id, status: 'revoked', revoked_at: iso, vpn_client_revoked: false };
     } else if (route === '/devices/enroll-codes') {
       out = { code_id: `c-${seen.size + 1}`, code: 'K7M2Q-9XPR4', expires_at: new Date(now.getTime() + 900000).toISOString().replace(/\.\d+Z$/, 'Z') };
     } else if (route === '/family/settings') {

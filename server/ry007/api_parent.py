@@ -1,12 +1,13 @@
 """API родителя (Mini App, бот и MCP будут вызывать эти же рычаги). Вход — Telegram initData."""
 from __future__ import annotations
 
+import base64
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
 
-from . import clock, parent_service, signals
+from . import clock, health, parent_service, provisioning, signals
 from .api_common import run_idempotent
 from .auth_parent import ParentPrincipal, require_parent
 from .ctx import Ctx, get_ctx
@@ -74,6 +75,18 @@ def revoke_device(device_id: str, body: RevokeIn, request: Request, ctx: Context
 def device_state(device_id: str, ctx: Context, p: Parent) -> dict:
     with ctx.db.read() as con:
         return parent_service.device_state(con, _actor(p), device_id, ctx.settings)
+
+
+@router.get("/install-qr")
+def install_qr(ctx: Context, p: Parent) -> dict:
+    """QR установки агента для Mini App: картинка data-URL (CSP Mini App разрешает `img-src data:`) или причина, почему не готов.
+    В QR секретов нет (адрес сборки, подпись сборки, адрес сервера, отпечаток ключа политики); всё равно отдаём только родителю."""
+    png, reason = provisioning.install_qr(ctx.settings, ctx.signer.public_raw if ctx.signer else None)
+    if png is None:
+        health.record_failure(ctx.db, "miniapp", f"install_qr_unavailable:{reason}", family_id=p.family_id)
+        return {"ready": False, "reason": reason, "png_data_url": None}
+    health.record_success(ctx.db, "miniapp", "install_qr_served", family_id=p.family_id)
+    return {"ready": True, "reason": None, "png_data_url": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
 
 
 # --- меры -------------------------------------------------------------------------------------------------------------

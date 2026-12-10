@@ -74,3 +74,10 @@ textarea { resize: vertical; }
 .tab { flex: 1; text-align: center; padding: 12px 4px; font-size: 13px; color: var(--hint); text-decoration: none; }
 .tab.active { color: var(--btn); font-weight: 700; }
 :focus-visible { outline: 2px solid var(--btn); outline-offset: 2px; }
+.qr-box { text-align: center; margin: 10px 0; }
+.qr { width: 240px; max-width: 100%; height: auto; image-rendering: pixelated; background: #fff; padding: 6px; border-radius: 8px; }
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.kv span:first-child { color: var(--hint); }
+.kv .unknown-val { color: var(--warn); font-weight: 600; }
+.setup-list { padding-left: 20px; margin: 6px 0; }
+.btn.danger.block { margin-top: 18px; }

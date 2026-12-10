@@ -6,7 +6,7 @@ import sqlite3
 import uuid
 from datetime import timedelta
 
-from . import audit, clock, health
+from . import audit, clock, health, vpn
 from .errors import ApiError
 from .tokens import hash_token, new_token
 
@@ -116,7 +116,13 @@ def revoke(con: sqlite3.Connection, *, family_id: str, device_id: str, parent_id
     con.execute("UPDATE device SET status='revoked', revoked_at=?, revoked_by=? WHERE id=?", (now, parent_id, device_id))
     audit.write(con, family_id=family_id, actor_type="parent", actor_id=parent_id, action="device.revoke",
                 object_type="device", object_id=device_id, reason=reason or None, request_id=request_id, details={})
-    return {"device_id": device_id, "status": "revoked", "revoked_at": now}
+    # VPN-клиент устройства гасим в нашей базе в той же транзакции. С сервера VPN его уберёт оператор при ближайшей
+    # синхронизации (`vpn_admin`, см. docs/deploy.md); сюда никаких обращений к серверу VPN нет.
+    vpn_revoked = vpn.revoke_client(con, device_id)
+    if vpn_revoked:
+        audit.write(con, family_id=family_id, actor_type="parent", actor_id=parent_id, action="vpn_client.revoke",
+                    object_type="device", object_id=device_id, reason="устройство отвязано", request_id=request_id, details={})
+    return {"device_id": device_id, "status": "revoked", "revoked_at": now, "vpn_client_revoked": vpn_revoked}
 
 
 def list_devices(con: sqlite3.Connection, family_id: str) -> list[dict]:

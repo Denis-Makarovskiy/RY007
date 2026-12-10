@@ -45,7 +45,7 @@ class FamilySettingsIn(Strict):
 class UiEventIn(Strict):
     """Лёгкое событие интерфейса Mini App. Только имя, экран и короткий код: ни текстов, ни идентификаторов."""
     name: Literal["screen_opened", "measure_created", "measure_revoked", "enroll_code_shown", "settings_changed",
-                  "form_abandoned", "error"]
+                  "form_abandoned", "error", "install_qr_shown", "install_qr_unavailable", "device_revoked"]
     screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings"] | None = None
     code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
 
@@ -111,6 +111,7 @@ class VpnStateBlock(Strict):
     reason: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
     config_version: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")] | None = None
     engine: Literal["xray", "none", "unknown"] = "unknown"
+    app_version: Text(40) | None = None   # версия приложения VPN; старый агент не шлёт — «неизвестно»
     # сколько секунд приложение VPN неисправно, пока оно нужно (по серверному времени агента); нет поля — неизвестно
     down_seconds: int | None = Field(default=None, ge=0, le=31_536_000)
 
@@ -126,6 +127,7 @@ class DeviceStateEvent(_Event):
     policy_version: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{0,64}$")] | None = None
     agent_version: Text(40) | None = None
     safe_mode: bool | None = None
+    device_owner: bool | None = None   # агент — владелец устройства; нет поля — «неизвестно» (не «да»)
     # S1F: состояние VPN. Старый агент и агент без прохода связи с VPN блок не шлют: тогда «неизвестно».
     vpn: VpnStateBlock | None = None
     # ADR-009: какой ключ подписи закреплён, знает ли агент ключ-преемника и каким адресом сервера пользуется. Старый агент: «неизвестно».

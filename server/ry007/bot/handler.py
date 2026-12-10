@@ -39,6 +39,7 @@ class Reply:
     text: str
     button: tuple[str, str] | None = None   # (подпись, ссылка на Mini App)
     photo: bytes | None = None               # картинка (PNG); text тогда идёт подписью
+    menu_button: bool = False                # транспорт ставит этому чату постоянную кнопку меню «Семья» (Mini App)
 
 
 class BotHandler:
@@ -106,6 +107,11 @@ class BotHandler:
             return [Reply(tg_id, "Такой команды нет.\n\n" + HELP)]
         return self._free_text(update_id, tg_id, actor, text)
 
+    def parent_chat_ids(self) -> list[int]:
+        """Telegram-идентификаторы всех родителей из базы (для кнопки меню при запуске бота). Без сети."""
+        with self.ctx.db.read() as con:
+            return [r["telegram_user_id"] for r in con.execute("SELECT DISTINCT telegram_user_id FROM parent ORDER BY telegram_user_id")]
+
     # --- состояния разговора ------------------------------------------------------------------------------------------
     def _clear_state(self, tg_id: int) -> None:
         with self.ctx.db.transaction() as con:
@@ -127,10 +133,11 @@ class BotHandler:
     def _start(self, update_id: int, tg_id: int, sender: dict) -> list[Reply]:
         allowed = self.settings.bot_allowed_telegram_ids
         miniapp = ("Открыть приложение", self.settings.miniapp_url) if self.settings.miniapp_url else None
+        menu = bool(self.settings.miniapp_url)
         with self.ctx.db.transaction() as con:
             exists = con.execute("SELECT 1 FROM parent WHERE telegram_user_id=?", (tg_id,)).fetchone()
             if exists:
-                return [Reply(tg_id, "Вы уже зарегистрированы. Что я умею — в /help.", miniapp)]
+                return [Reply(tg_id, "Вы уже зарегистрированы. Что я умею — в /help.", miniapp, menu_button=menu)]
             if allowed and tg_id not in allowed:
                 raise ApiError(403, "forbidden", "Этот бот пока закрыт для новых семей.")
             if not self._claim(con, update_id):
@@ -143,7 +150,7 @@ class BotHandler:
         return [Reply(tg_id, "Здравствуйте! Семья создана, вы в ней родитель.\n\n"
                              "Первый шаг: привяжите телефон подростка. Команда /add_phone выдаст одноразовый код.\n"
                              "Телефон открыт по умолчанию: ограничения появляются только по конкретной причине и на срок.\n\n" + HELP,
-                      miniapp)]
+                      miniapp, menu_button=menu)]
 
     def _add_phone_ask(self, update_id: int, tg_id: int, actor: Actor) -> list[Reply]:
         with self.ctx.db.transaction() as con:
@@ -183,15 +190,10 @@ class BotHandler:
                  "2) на экране приветствия 6 раз нажмите в одно место, откроется сканер;\n"
                  "3) отсканируйте этот QR и подключитесь к Wi-Fi, когда телефон попросит;\n"
                  "4) телефон сам скачает и поставит RY007, затем откроется экран RY007 с условиями для подростка.")
-        data, reason = provisioning.build(self.settings, self.key_sha256)
-        if data is not None:
-            try:
-                png = provisioning.qr_png(data)
-            except Exception:  # noqa: BLE001 — без картинки не молчим, а говорим «не готов»
-                data, reason = None, "qr_render_failed"
-            else:
-                health.record_success(self.ctx.db, "bot", "install_qr_shown", family_id=actor.family_id)
-                return Reply(tg_id, steps, photo=png)
+        png, reason = provisioning.install_qr(self.settings, self.ctx.signer.public_raw if self.ctx.signer else None)
+        if png is not None:
+            health.record_success(self.ctx.db, "bot", "install_qr_shown", family_id=actor.family_id)
+            return Reply(tg_id, steps, photo=png)
         health.record_failure(self.ctx.db, "bot", f"install_qr_unavailable:{reason}", family_id=actor.family_id)
         return Reply(tg_id, "Шаг 1. QR установки RY007 пока не готов: на сервере ещё нет данных о подписанной сборке агента. "
                             "Администратор видит это у себя. Когда сборка будет готова, /add_phone пришлёт QR. Код ниже пригодится после установки.")

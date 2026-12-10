@@ -74,6 +74,18 @@ def _record_agent_event(con: sqlite3.Connection, family_id: str, device_id: str,
                       family_id=family_id, device_id=device_id, count=ev.count)
 
 
+def _setup_state(con: sqlite3.Connection, device_id: str) -> dict:
+    """Что телефон последним сообщил как «не настроено» (событие агента setup_incomplete; коды через «_»).
+    Нет такого события — «none_reported»: это не гарантия, что всё настроено (агент шлёт его не чаще раза в сутки)."""
+    r = con.execute("SELECT payload_json, received_at FROM signal WHERE device_id=? AND type='agent_event' "
+                    "AND json_extract(payload_json, '$.name')='setup_incomplete' ORDER BY received_at DESC, rowid DESC LIMIT 1",
+                    (device_id,)).fetchone()
+    if r is None:
+        return {"status": "none_reported", "missing": [], "reported_at": None}
+    code = json.loads(r["payload_json"]).get("reason") or ""
+    return {"status": "reported", "missing": [c for c in code.split("_") if c] if code else [], "reported_at": r["received_at"]}
+
+
 def list_signals(con: sqlite3.Connection, family_id: str, *, device_id: str | None = None, type_: str | None = None,
                  limit: int = 50) -> list[dict]:
     sql = "SELECT * FROM signal WHERE family_id=?"
@@ -103,7 +115,7 @@ def list_red_flags(con: sqlite3.Connection, family_id: str, *, device_id: str | 
 
 def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknown_after_seconds: int) -> dict | None:
     """Состояние устройства для родителя. Нет данных или они старше порога — "unknown", а не "ok"."""
-    dev = con.execute("SELECT id, status, last_seen_at, terms_version, terms_accepted_at FROM device WHERE id=? AND family_id=?",
+    dev = con.execute("SELECT id, status, last_seen_at, terms_version, terms_accepted_at, agent_version FROM device WHERE id=? AND family_id=?",
                       (device_id, family_id)).fetchone()
     if dev is None:
         return None
@@ -133,4 +145,14 @@ def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknow
         else:
             out["device_state"] = {"status": "ok", "received_at": ds["received_at"],
                                    "phone_occurred_at": ds["phone_occurred_at"], **json.loads(ds["payload_json"])}
+    # Сводка «состояние телефона» для экрана родителя. Нет данных — None (в интерфейсе «неизвестно»), а не «хорошо».
+    fresh = out["device_state"] if out["device_state"].get("status") == "ok" else {}
+    vpn_block = fresh.get("vpn") if isinstance(fresh.get("vpn"), dict) else None
+    out["phone"] = {
+        "agent_version": fresh.get("agent_version") or dev["agent_version"] or None,
+        "vpn_app_version": (vpn_block or {}).get("app_version"),
+        "device_owner": fresh.get("device_owner"),
+        "vpn": ({k: vpn_block.get(k) for k in ("route", "app_installed", "state", "reason")} if vpn_block else None),
+        "setup": _setup_state(con, device_id),
+    }
     return out

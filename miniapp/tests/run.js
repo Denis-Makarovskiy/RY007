@@ -147,6 +147,73 @@ async function main() {
     assert.match(await page.locator('#code').innerText(), /^[A-Z0-9]{5}-[A-Z0-9]{5}$/);
     assert.match(await page.locator('#code-box').innerText(), /Действует до/);
     step('код привязки и срок');
+    assert.equal(await page.locator('#install-qr').count(), 1);
+    assert.match(await page.locator('#install-qr').getAttribute('src'), /^data:image\/png;base64,/);
+    assert.equal(await page.locator('#install-steps li').count(), 5);
+    assert.match(await page.locator('#install-steps').innerText(), /6 раз нажмите/);
+    assert.match(await page.locator('#install-steps').innerText(), /Wi-Fi/);
+    assert.match(await page.locator('#install-steps').innerText(), /соглашается/);
+    assert.equal(await page.locator('#qr-missing').count(), 0);
+    step('QR установки и шаги показаны перед кодом');
+    // QR не готов: понятная причина, код всё равно выдан
+    const pageQ = await ctx.newPage();
+    pageQ.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });
+    await pageQ.goto(`${base}/app/?mock=1&mock_qr=none#/add-phone`);
+    await pageQ.waitForSelector('body[data-ready="add_phone"]');
+    await pageQ.click('#get-code');
+    await pageQ.waitForSelector('#code');
+    assert.match(await pageQ.locator('#qr-missing').innerText(), /QR установки пока не готов: на сервере не указана ссылка на сборку/);
+    assert.equal(await pageQ.locator('img').count(), 0);
+    step('QR не готов: «пока не готов» с причиной, без картинки');
+    await pageQ.close();
+
+    // состояние телефона: известное и неизвестное
+    await page.goto(`${base}/app/?mock=1#/device/d-1`);
+    await ready('device');
+    const kvText = async (pg, id) => (await pg.locator(`[data-kv="${id}"]`).innerText()).replace(/\s+/g, ' ');
+    assert.match(await kvText(page, 'agent'), /0\.3\.0/);
+    assert.match(await kvText(page, 'vpn_app'), /0\.2\.1/);
+    assert.match(await kvText(page, 'owner'), /да$/);
+    assert.match(await kvText(page, 'vpn'), /Только меры.*нет точки входа/);
+    assert.match(await kvText(page, 'contact'), /2 мин назад/);
+    const setupText = await page.locator('#phone-state').innerText();
+    assert.match(setupText, /Батарея ограничивает RY007/);
+    assert.match(setupText, /Без ограничений/);
+    assert.match(setupText, /Автозапуск не подтверждён/);
+    step('состояние телефона: версии, Device Owner, VPN, что не настроено и как исправить');
+    await page.goto(`${base}/app/?mock=1#/device/d-2`);
+    await ready('device');
+    for (const id of ['vpn_app', 'owner', 'vpn']) assert.match(await kvText(page, id), /неизвестно$/);
+    assert.doesNotMatch(await page.locator('#phone-state').innerText(), /не гарантия, что всё включено[\s\S]*да\b/);
+    assert.match(await page.locator('[data-setup="none"]').innerText(), /не гарантия/);
+    step('состояние телефона без данных: везде «неизвестно»');
+
+    // отвязка: подтверждение именем, потом возврат на главную
+    await page.goto(`${base}/app/?mock=1#/device/d-1`);
+    await ready('device');
+    await page.click('#disconnect');
+    assert.equal(await page.locator('#disconnect-go').isDisabled(), true);
+    await page.fill('#confirm-name', 'Мира');
+    assert.equal(await page.locator('#disconnect-go').isDisabled(), true);
+    await page.click('#disconnect-cancel');
+    assert.equal(await page.locator('#disconnect').count(), 1);
+    assert.equal(await page.evaluate(() => window.__mockLog.filter((l) => /\/revoke$/.test(l.route) && l.route.startsWith('/devices')).length), 0);
+    await page.click('#disconnect');
+    await page.fill('#confirm-name', ' алекс ');
+    assert.equal(await page.locator('#disconnect-go').isDisabled(), false);
+    await page.screenshot({ path: path.join(SHOTS, 'disconnect_confirm.png'), fullPage: true });
+    await page.click('#disconnect-go');
+    await ready('home');
+    assert.match(await page.locator('.flash').innerText(), /отвязан/);
+    assert.match(await page.locator('[data-device="d-1"]').innerText(), /Отозвано/);
+    const rv = await page.evaluate(() => window.__mockLog.filter((l) => l.method === 'POST' && l.route === '/devices/d-1/revoke'));
+    assert.equal(rv.length, 1);
+    assert.match(rv[0].key, /^[0-9a-f-]{36}$/);
+    step('отвязка: подтверждение именем, Idempotency-Key, возврат на главную с сообщением');
+    await page.goto(`${base}/app/?mock=1#/device/d-1`);
+    await ready('device');
+    assert.equal(await page.locator('#disconnect').count(), 0);
+    step('у отвязанного устройства кнопки отвязки нет');
     await page.goto(`${base}/app/?mock=1#/settings`);
     await ready('settings');
     assert.equal(await page.locator('#show-reasons').isChecked(), true);
@@ -157,9 +224,10 @@ async function main() {
     step('настройка показа причин');
 
     // 8. События интерфейса ушли: только имя, экран, код; без текстов
-    await page.waitForFunction(() => window.__mockLog.some((l) => l.route === '/ui-events'));
+    await page.waitForFunction(() => { const n = window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events).map((e) => e.name); return n.includes('install_qr_shown') && n.includes('device_revoked'); }, null, { timeout: 8000 });
     const ev = await page.evaluate(() => window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events));
     assert.ok(ev.some((e) => e.name === 'screen_opened' && e.screen === 'add_phone'));
+    assert.ok(ev.some((e) => e.name === 'install_qr_shown') && ev.some((e) => e.name === 'device_revoked'));
     assert.ok(ev.every((e) => Object.keys(e).every((k) => ['name', 'screen', 'code'].includes(k))));
     step('события интерфейса отправлены без лишних полей');
     await page.goto('about:blank');

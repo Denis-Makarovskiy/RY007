@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from .. import migrations
+from .. import health, migrations
 from ..config import Settings
 from ..ctx import Ctx
 from ..db import Database
@@ -33,6 +33,30 @@ class TelegramSender:
             return
         await self.bot.send_message(chat_id=chat_id, text=text, reply_markup=markup,
                                     link_preview_options=LinkPreviewOptions(is_disabled=True))
+
+
+MENU_BUTTON_TEXT = "Семья"
+
+
+async def set_menu_button(bot, ctx: Ctx, chat_id: int) -> bool:  # noqa: ANN001 — telegram.Bot
+    """Постоянная кнопка меню чата «Семья» открывает Mini App. Сбой не фатален: пишем в журнал и в здоровье функции."""
+    url = ctx.settings.miniapp_url
+    if not url:
+        return False
+    try:
+        from telegram import MenuButtonWebApp, WebAppInfo
+        await bot.set_chat_menu_button(chat_id=chat_id, menu_button=MenuButtonWebApp(text=MENU_BUTTON_TEXT, web_app=WebAppInfo(url=url)))
+    except Exception as e:  # noqa: BLE001
+        log.warning("set_chat_menu_button failed: %s", type(e).__name__)
+        health.record_failure(ctx.db, "bot", "menu_button_failed")
+        return False
+    health.record_success(ctx.db, "bot", "menu_button_set")
+    return True
+
+
+async def set_menu_buttons_for_parents(bot, ctx: Ctx, handler: BotHandler) -> None:  # noqa: ANN001
+    for chat_id in handler.parent_chat_ids():
+        await set_menu_button(bot, ctx, chat_id)
 
 
 async def _flush_loop(ctx: Ctx, sender: TelegramSender) -> None:
@@ -65,9 +89,12 @@ def build_application(settings: Settings):  # noqa: ANN201
         sender = TelegramSender(context.bot)
         for r in replies:
             await sender.send(r.chat_id, r.text, button=r.button, photo=r.photo)
+            if r.menu_button:
+                await set_menu_button(context.bot, ctx, r.chat_id)
 
     async def post_init(app) -> None:  # noqa: ANN001
         app.bot_data["flush_task"] = asyncio.create_task(_flush_loop(ctx, TelegramSender(app.bot)))
+        await set_menu_buttons_for_parents(app.bot, ctx, handler)
 
     app = Application.builder().token(settings.telegram_bot_token).post_init(post_init).build()
     app.add_handler(MessageHandler(filters.TEXT & filters.ChatType.PRIVATE, on_message))
