@@ -135,7 +135,7 @@ def set_frp_accounts(con: sqlite3.Connection, actor: Actor, *, ids: list[str], r
 
 
 def frp_google_link(con: sqlite3.Connection, actor: Actor, settings: Settings) -> dict:
-    """Ссылка «Войти через Google» (ADR-014): одноразовая, на 10 минут. Открывается во внешнем браузере."""
+    """Ссылка «Привязать аккаунт» (ADR-014): одноразовая, на 10 минут. Открывается во внешнем браузере."""
     from . import frp_google
     if not frp_google.enabled(settings):
         raise ApiError(503, "unavailable", "Вход через Google пока не настроен на сервере. Можно ввести ID вручную.")

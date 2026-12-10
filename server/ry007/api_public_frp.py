@@ -37,7 +37,7 @@ def _page(title: str, text: str, status: int = 200) -> HTMLResponse:
 
 
 def _invalid() -> HTMLResponse:
-    return _page("Ссылка не действует", "Она устарела или уже использована. Вернитесь в Telegram и нажмите «Войти через Google» ещё раз.", 400)
+    return _page("Ссылка не действует", "Она устарела или уже использована. Вернитесь в Telegram и нажмите «Привязать аккаунт» ещё раз.", 400)
 
 
 def _disabled() -> HTMLResponse:
@@ -108,5 +108,5 @@ def callback(request: Request, ctx: Context, state: str = "", code: str = "", er
     if result == "limit":
         return _page("Аккаунтов уже пять", f"Больше {frp.MAX_ACCOUNTS} аккаунтов указать нельзя. Уберите лишние в Mini App и повторите.", 409)
     if result == "exists":
-        return _page("Аккаунт уже в списке", "Этот аккаунт Google уже указан. Вернитесь в Telegram.")
-    return _page("Аккаунт добавлен", "Готово. Вернитесь в Telegram: телефон включит защиту от сброса при ближайшей связи.")
+        return _page("Аккаунт уже в списке", "Этот аккаунт Google уже привязан. Эту вкладку можно закрыть.")
+    return _page("Аккаунт привязан", "Готово, эту вкладку можно закрыть. Телефон включит защиту от сброса при ближайшей связи.")

@@ -104,7 +104,24 @@ function frpCard(ctx, prot, states, reload) {
   const showError = (m) => { err.hidden = false; err.textContent = m; };
   const parse = (text) => text.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 
-  // ADR-014: «Войти через Google» — сервер сам узнаёт ID аккаунта. Ссылка одноразовая, открывается во внешнем браузере.
+  // ADR-014: «Привязать аккаунт» — сервер сам узнаёт ID аккаунта Google. Ссылка одноразовая, открывается во внешнем браузере
+  // (Google не пускает вход во встроенный браузер Telegram). Возвращаться и что-то нажимать не нужно: экран сам ждёт привязки.
+  let watch = null;
+  const stopWatch = () => { if (watch) { clearInterval(watch.timer); document.removeEventListener('visibilitychange', watch.check); watch = null; } };
+  const startWatch = (before) => {
+    stopWatch();
+    const deadline = Date.now() + 10 * 60 * 1000;
+    const check = async () => {
+      if (!watch) return;
+      if (Date.now() > deadline || !document.getElementById('frp-card')) { stopWatch(); return; }
+      try {
+        const p = await api.protection();
+        if (watch && p.frp.count > before) { stopWatch(); ctx.flash('Аккаунт привязан. Телефон включит защиту при ближайшей связи.'); await reload(); }
+      } catch { /* сеть: проверим в следующий раз */ }
+    };
+    watch = { timer: setInterval(check, 3000), check };
+    document.addEventListener('visibilitychange', check);
+  };
   const google = async (btn) => {
     err.hidden = true; btn.disabled = true;
     try {
@@ -113,9 +130,9 @@ function frpCard(ctx, prot, states, reload) {
       const wa = webApp();
       if (wa && wa.openLink) wa.openLink(url); else window.open(url, '_blank', 'noopener');
       body.replaceChildren(
-        h('p', {}, 'Войдите в браузере в свой Google-аккаунт (не аккаунт подростка). Когда увидите «Аккаунт добавлен», вернитесь сюда и нажмите «Обновить».'),
-        h('button', { class: 'btn primary block', type: 'button', id: 'frp-google-reload', onclick: () => reload() }, 'Обновить'),
-        h('button', { class: 'btn block', type: 'button', id: 'frp-google-back', onclick: showMain }, 'Назад'));
+        h('p', { id: 'frp-google-wait' }, 'Выберите свой аккаунт в списке Google (не аккаунт подростка). Больше ничего делать не нужно: здесь всё обновится само.'),
+        h('button', { class: 'btn block', type: 'button', id: 'frp-google-back', onclick: () => { stopWatch(); showMain(); } }, 'Отмена'));
+      startWatch(frp.count);
     } catch (e) {
       track('error', 'settings', e.code);
       showError(errText(e)); btn.disabled = false;
@@ -125,7 +142,7 @@ function frpCard(ctx, prot, states, reload) {
     err.hidden = true;
     const row = h('div', {});
     if (frp.google_login) {
-      const g = h('button', { class: 'btn primary block', type: 'button', id: 'frp-google' }, frp.count ? 'Добавить аккаунт через Google' : 'Войти через Google');
+      const g = h('button', { class: 'btn primary block', type: 'button', id: 'frp-google' }, frp.count ? 'Привязать ещё аккаунт' : 'Привязать аккаунт');
       g.addEventListener('click', () => google(g));
       row.append(g, h('details', { id: 'frp-manual' }, h('summary', {}, 'Ввести ID вручную'),
         h('button', { class: 'btn block', type: 'button', id: 'frp-open', onclick: showForm }, frp.count ? 'Заменить список ID' : 'Задать ID')));
@@ -184,7 +201,7 @@ function frpCard(ctx, prot, states, reload) {
   card.append(
     h('strong', {}, 'Защита от сброса'),
     h('p', { class: 'small' }, frp.google_login
-      ? 'После сброса телефона через recovery он попросит войти в один из ваших Google-аккаунтов. Нажмите «Войти через Google» и войдите в свой аккаунт (не аккаунт подростка): больше ничего вводить не нужно.'
+      ? 'После сброса телефона через recovery он попросит войти в один из ваших Google-аккаунтов. Нажмите «Привязать аккаунт» и выберите свой аккаунт Google (не аккаунт подростка). Больше ничего вводить не нужно.'
       : 'После сброса телефона через recovery он попросит войти в один из выделенных Google-аккаунтов. Нужны числовые ID этих аккаунтов (не e-mail); аккаунт должен быть вашим, не подростка.'),
     frp.google_login ? '' : h('details', { id: 'frp-help' }, h('summary', {}, 'Как найти числовой ID'),
       h('p', { class: 'small' }, 'Откройте страницу People API и нажмите «Try this API». Укажите resourceName: people/me и personFields: names, войдите в нужный аккаунт. В ответе найдите resourceName вида people/123456789012345678901: число после «people/» и есть ID.'),
