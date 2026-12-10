@@ -344,7 +344,7 @@ async function main() {
     await pg.waitForSelector('#frp-google-reload');
     assert.deepEqual(await pg.evaluate(() => window.__opened), ['https://example.invalid/v1/public/frp/google/start?ticket=mock']);   // без Telegram — обычное окно
     await pg.click('#frp-google-reload');
-    await pg.waitForSelector('#frp-card');
+    await pg.waitForFunction(() => /gmail/.test((document.querySelector('[data-kv="frp-server"]') || {}).textContent || ''));
     assert.match(await kvOf(pg, 'frp-server'), /1 \(d\*\*\*@gmail\.com\)/);
     assert.ok((await pg.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/frp-google-link').length)) === 1);
     await pg.close();

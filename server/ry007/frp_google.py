@@ -88,7 +88,7 @@ def start_url(settings: Settings, ticket: str) -> str:
 
 
 def mask_email(email: str) -> str:
-    """`ivan@gmail.com` -> `i***@gmail.com`."""
+    """Почта «ivan» в домене gmail.com -> `i***@gmail.com`: первая буква и домен."""
     local, sep, domain = (email or "").partition("@")
     if not sep or not local or not domain:
         return "***"

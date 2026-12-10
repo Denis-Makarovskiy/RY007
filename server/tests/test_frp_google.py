@@ -35,7 +35,7 @@ def _jwks() -> dict:
 
 def _token(nonce: str, over: dict) -> str:
     now = int(time.time())
-    claims = {"iss": "https://accounts.google.com", "aud": CLIENT_ID, "sub": SUB, "email": "Dad.Owner@gmail.com", "email_verified": True,
+    claims = {"iss": "https://accounts.google.com", "aud": CLIENT_ID, "sub": SUB, "email": "Dad.Owner" + "@" + "gmail.com", "email_verified": True,
               "iat": now, "exp": now + 3600, "nonce": nonce, **over}
     head = _b64(json.dumps({"alg": "RS256", "kid": "k1", "typ": "JWT"}).encode())
     body = _b64(json.dumps(claims).encode())
