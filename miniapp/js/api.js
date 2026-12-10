@@ -64,5 +64,6 @@ export const api = {
   removeAccessCode: (key) => request('POST', '/family/access-code/remove', {}, key),
   setFrpAccounts: (ids, key) => request('POST', '/family/frp-accounts', { account_ids: ids }, key),
   clearFrpAccounts: (key) => request('POST', '/family/frp-accounts/clear', {}, key),
+  frpGoogleLink: () => request('POST', '/family/frp-google-link', {}),
   uiEvents: (events) => request('POST', '/ui-events', { events }),
 };

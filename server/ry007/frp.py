@@ -75,10 +75,14 @@ def mask(account_id: str) -> str:
 
 
 def view(con: sqlite3.Connection, settings: Settings, family_id: str) -> dict:
-    """Для экрана родителя: ID показываем скрыто (последние 4 цифры); ID окружения сервера считаем числом, не показываем."""
-    fam = family_ids(con, family_id)
+    """Для экрана родителя: аккаунт показываем скрыто (почта «и***@gmail.com», если вход был через Google, иначе последние 4 цифры ID);
+    ID окружения сервера считаем числом, не показываем."""
+    from . import frp_google
+    rows = con.execute("SELECT account_id, email_masked FROM family_frp_account WHERE family_id=? ORDER BY position", (family_id,)).fetchall()
+    fam = [r["account_id"] for r in rows]
     env_ids, err = parse(settings.frp_account_ids)
-    return {"accounts": [mask(i) for i in fam], "count": len(fam), "max": MAX_ACCOUNTS,
+    return {"accounts": [r["email_masked"] or mask(r["account_id"]) for r in rows], "count": len(fam), "max": MAX_ACCOUNTS,
+            "google_login": frp_google.enabled(settings),
             "server_extra": len([i for i in env_ids if i not in fam]) if err is None else 0,
             "active_total": len(merged(settings, fam))}
 
@@ -103,3 +107,27 @@ def clear_family_ids(con: sqlite3.Connection, *, family_id: str, parent_id: str,
                 object_type="family", object_id=family_id, request_id=request_id, details={"was": n})
     health.record(con, "miniapp", "success", reason="frp_accounts_cleared", family_id=family_id)
     return {"count": 0}
+
+
+def add_google_account(con: sqlite3.Connection, *, family_id: str, parent_id: str, account_id: str, email: str) -> str:
+    """Аккаунт после входа Google (ADR-014): добавить в конец списка семьи. Возвращает added | exists | limit.
+    В аудит идёт только итог и число аккаунтов: ни ID, ни почты."""
+    from . import frp_google
+    if not _ID.match(account_id):
+        raise ValueError("bad account id")
+    fam = family_ids(con, family_id)
+    if account_id in fam:
+        con.execute("UPDATE family_frp_account SET email_masked=? WHERE family_id=? AND account_id=?",
+                    (frp_google.mask_email(email), family_id, account_id))
+        result = "exists"
+    elif len(fam) >= MAX_ACCOUNTS:
+        result = "limit"
+    else:
+        pos = (con.execute("SELECT COALESCE(MAX(position), -1) FROM family_frp_account WHERE family_id=?", (family_id,)).fetchone()[0]) + 1
+        con.execute("INSERT INTO family_frp_account(family_id, account_id, position, created_at, created_by, email_masked) VALUES(?,?,?,?,?,?)",
+                    (family_id, account_id, pos, clock.iso(clock.now()), parent_id, frp_google.mask_email(email)))
+        result = "added"
+    audit.write(con, family_id=family_id, actor_type="parent", actor_id=parent_id, action="family.frp_google_linked",
+                object_type="family", object_id=family_id, details={"result": result, "count": len(family_ids(con, family_id))})
+    health.record(con, "miniapp", "success" if result != "limit" else "failure", reason=f"frp_google_{result}", family_id=family_id)
+    return result

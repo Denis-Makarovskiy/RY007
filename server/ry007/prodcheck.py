@@ -135,7 +135,18 @@ def _check_frp(r: Report, settings) -> None:  # noqa: ANN001
     elif ids:
         r.ok(f"RY007_FRP_ACCOUNT_IDS: {len(ids)} аккаунт(ов), формат верный (значения не печатаются)")
     else:
-        r.ok("RY007_FRP_ACCOUNT_IDS не задан: защита от сброса (FRP) телефонам не назначается")
+        r.ok("RY007_FRP_ACCOUNT_IDS не задан: общего списка защиты от сброса нет (семья задаёт свой в Mini App)")
+    # ADR-014: вход Google. Значения не печатаются.
+    from . import frp_google, provisioning
+    cid, sec = bool(settings.google_oauth_client_id), bool(settings.google_oauth_client_secret)
+    if cid != sec:
+        r.error("RY007_GOOGLE_OAUTH_CLIENT_ID и RY007_GOOGLE_OAUTH_CLIENT_SECRET задаются только вместе")
+    elif cid and not frp_google.enabled(settings):
+        r.error("вход Google задан, но нет https-адреса сервера (RY007_PUBLIC_URL или RY007_MINIAPP_URL)")
+    elif cid:
+        r.ok(f"вход Google для защиты от сброса включён; адрес возврата в Google Cloud: {provisioning.server_url(settings)}{frp_google.CALLBACK_PATH}")
+    else:
+        r.ok("вход Google не настроен: в Mini App только ввод ID вручную")
 
 
 def _check_red_flags(r: Report, settings) -> None:  # noqa: ANN001

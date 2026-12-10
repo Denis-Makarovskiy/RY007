@@ -9,7 +9,8 @@ window.__mockLog = log;
 const QR_OFF = params.get('mock_qr') === 'none';
 const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const APPLIED = params.get('mock_phone_applied') === '1';   // телефон d-1 уже применил код
-const mockProt = { codeSet: false, codeUpdated: null, frp: [] };
+const GOOGLE = params.get('mock_google') === '1';   // ADR-014: на сервере настроен вход Google
+const mockProt = { codeSet: false, codeUpdated: null, frp: [], emails: {} };
 function phoneAccess(deviceId) {
   const reported = deviceId === 'd-1' ? (APPLIED && mockProt.everSet ? 'set' : 'none') : null;   // остальные телефоны не сообщали
   let status = 'unknown';
@@ -74,7 +75,8 @@ async function handle(method, path, body, key) {
   }
   if (method === 'GET' && route === '/family/protection') {
     return { access_code: { set: mockProt.codeSet, updated_at: mockProt.codeUpdated },
-      frp: { accounts: mockProt.frp.map((i) => `…${i.slice(-4)}`), count: mockProt.frp.length, max: 5, server_extra: 0, active_total: mockProt.frp.length } };
+      frp: { accounts: mockProt.frp.map((i) => mockProt.emails[i] || `…${i.slice(-4)}`), count: mockProt.frp.length, max: 5, server_extra: 0,
+        active_total: mockProt.frp.length, google_login: GOOGLE } };
   }
   if (method === 'GET' && route === '/measures') return { measures: byDevice(s.measures.measures.filter((m) => m.status === 'active')), server_time: iso };
   if (method === 'GET' && route === '/signals') return { signals: byDevice(s.signals.signals).slice(0, +q.get('limit') || 50) };
@@ -124,6 +126,12 @@ async function handle(method, path, body, key) {
       if (!Array.isArray(body.account_ids) || !body.account_ids.length || body.account_ids.length > 5 || !body.account_ids.every((i) => /^[0-9]{5,30}$/.test(i))) throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
       mockProt.frp = [...new Set(body.account_ids)];
       out = { count: mockProt.frp.length };
+    } else if (route === '/family/frp-google-link') {
+      if (!GOOGLE) throw err(503, 'unavailable', 'Вход через Google пока не настроен на сервере. Можно ввести ID вручную.');
+      // мок: «родитель вошёл в браузере» сразу, аккаунт добавлен как после входа Google
+      const id = '300000000000000013';
+      if (!mockProt.frp.includes(id)) { mockProt.frp.push(id); mockProt.emails[id] = 'd***@gmail.com'; }
+      return { url: 'https://example.invalid/v1/public/frp/google/start?ticket=mock', expires_at: iso };
     } else if (route === '/family/frp-accounts/clear') {
       mockProt.frp = [];
       out = { count: 0 };
