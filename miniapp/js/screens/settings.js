@@ -246,6 +246,33 @@ function redFlagsCard(ctx, states, reload) {
     phoneList(states, (ph) => ({ text: redFlagsText(ph.red_flags), unknown: !ph.red_flags || ph.red_flags.status === 'unknown' || ph.red_flags.status === 'partial' }), 'red-flags'));
 }
 
+/** Геолокация: как часто телефоны шлют местоположение. 0 — выключено. Телефон узнает при ближайшей связи. */
+function locationCard(ctx) {
+  const err = h('p', { class: 'error', role: 'alert', hidden: true });
+  const sel = h('select', { id: 'location-interval' },
+    ...[[0, 'Выключено'], [15, 'Каждые 15 минут'], [30, 'Каждые 30 минут'], [60, 'Раз в час']].map(([v, t]) => h('option', { value: String(v) }, t)));
+  sel.value = String(ctx.me.family.location_interval_min || 0);
+  sel.addEventListener('change', async () => {
+    const want = Number(sel.value), was = ctx.me.family.location_interval_min || 0;
+    sel.disabled = true; err.hidden = true;
+    try {
+      const r = await api.setLocation(want, uuid());
+      ctx.me.family.location_interval_min = r.location_interval_min;
+      track('location_changed', 'settings');
+      ctx.flash(want ? 'Геолокация включена. Телефон начнёт присылать её после ближайшей связи.' : 'Геолокация выключена.');
+    } catch (e) {
+      sel.value = String(was);
+      track('error', 'settings', e.code);
+      err.hidden = false; err.textContent = errText(e);
+    }
+    sel.disabled = false;
+  });
+  return h('div', { class: 'card', id: 'location-card' },
+    h('strong', {}, 'Геолокация'),
+    h('p', { class: 'small' }, 'Как часто телефон присылает своё местоположение. Точки видны на экране телефона в разделе событий, со ссылкой на карту.'),
+    h('label', { class: 'field' }, h('span', { class: 'label' }, 'Присылать'), sel), err);
+}
+
 export async function render(root, ctx) {
   const err = h('p', { class: 'error', role: 'alert', hidden: true });
   const input = h('input', { type: 'checkbox', role: 'switch', id: 'show-reasons', class: 'switch' });
@@ -275,6 +302,7 @@ export async function render(root, ctx) {
     api.protection().then((p) => ({ p }), (e) => { track('error', 'settings', e.code); return { e }; }), phoneStates()]);
   const reloadRf = () => ctx.rerender();
   root.append(redFlagsCard(ctx, states, reloadRf));
+  root.append(locationCard(ctx));
   if (protResult.e) {
     root.append(h('div', { class: 'card', id: 'protection-error' }, h('p', { class: 'error', role: 'alert' }, errText(protResult.e)),
       h('p', { class: 'small' }, 'Код доступа и защита от сброса: неизвестно, не удалось получить настройки.')));

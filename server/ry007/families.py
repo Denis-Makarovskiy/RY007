@@ -5,7 +5,7 @@ import sqlite3
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import audit, clock
+from . import audit, clock, health
 from .errors import ApiError
 
 
@@ -45,13 +45,14 @@ def set_show_reasons(con: sqlite3.Connection, *, family_id: str, parent_id: str,
 
 
 def overview(con: sqlite3.Connection, family_id: str, parent_id: str) -> dict:
-    fam = con.execute("SELECT id, name, timezone, show_reasons_to_teen, red_flags_enabled FROM family WHERE id=?", (family_id,)).fetchone()
+    fam = con.execute("SELECT id, name, timezone, show_reasons_to_teen, red_flags_enabled, location_interval_min FROM family WHERE id=?", (family_id,)).fetchone()
     teens = con.execute("SELECT id, display_name FROM teen WHERE family_id=? ORDER BY created_at, id", (family_id,)).fetchall()
     return {
         "parent_id": parent_id,
         "family": {"id": fam["id"], "name": fam["name"], "timezone": fam["timezone"],
                    "show_reasons_to_teen": bool(fam["show_reasons_to_teen"]),
-                   "red_flags_enabled": bool(fam["red_flags_enabled"])},
+                   "red_flags_enabled": bool(fam["red_flags_enabled"]),
+                   "location_interval_min": int(fam["location_interval_min"])},
         "teens": [{"id": t["id"], "display_name": t["display_name"]} for t in teens],
     }
 
@@ -76,3 +77,22 @@ def add_teen(con: sqlite3.Connection, *, family_id: str, parent_id: str, display
     audit.write(con, family_id=family_id, actor_type="parent", actor_id=parent_id, action="teen.add",
                 object_type="teen", object_id=teen_id, request_id=request_id, details={})
     return {"id": teen_id, "display_name": name}
+
+
+LOCATION_INTERVALS = (0, 15, 30, 60)
+
+
+def location_interval(con: sqlite3.Connection, family_id: str) -> int:
+    r = con.execute("SELECT location_interval_min FROM family WHERE id=?", (family_id,)).fetchone()
+    return int(r["location_interval_min"]) if r else 0
+
+
+def set_location_interval(con: sqlite3.Connection, *, family_id: str, parent_id: str, minutes: int, request_id: str | None = None) -> dict:
+    """Как часто телефоны семьи шлют геолокацию (0 — выключено). Телефон узнает при ближайшей синхронизации политики."""
+    if minutes not in LOCATION_INTERVALS:
+        raise ValueError("bad interval")
+    con.execute("UPDATE family SET location_interval_min=? WHERE id=?", (minutes, family_id))
+    audit.write(con, family_id=family_id, actor_type="parent", actor_id=parent_id, action="family.location_interval_set",
+                object_type="family", object_id=family_id, request_id=request_id, details={"minutes": minutes})
+    health.record(con, "miniapp", "success", reason="location_interval_set", family_id=family_id)
+    return {"location_interval_min": minutes}

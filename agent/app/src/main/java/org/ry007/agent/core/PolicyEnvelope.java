@@ -43,6 +43,9 @@ public final class PolicyEnvelope {
 
     /** Раздел {@code device.red_flags} (ADR-013). Нет раздела или он негоден — {@link RedFlagsPolicy#OFF}: без явного указания сервера тексты не читаются. */
     public final RedFlagsPolicy redFlags;
+    /** Раздел {@code device.location_interval_min}: как часто слать геолокацию, минут (0 — выключено). -1 — сервер поле не прислал:
+     *  тогда действует прежнее значение (из QR привязки). Задаётся только в {@link #parse}. */
+    public int locationIntervalMin = -1;
 
     PolicyEnvelope(String deviceId, String version, long serverTimeMs, boolean showReasons, List<Measure> measures, int skipped,
                    List<String> serverUrls, String nextKeyId, String nextPublicKey, List<String> frpAccounts,
@@ -136,8 +139,19 @@ public final class PolicyEnvelope {
         JSONObject device = o.optJSONObject("device");
         boolean acPresent = device != null && device.has("access_code");
         AccessCode ac = acPresent ? AccessCode.parse(device.optJSONObject("access_code")) : null;
-        return new PolicyEnvelope(o.getString("device_id"), o.getString("version"), server, show, list, skipped, urls, nextId, nextPub,
-                frpAccounts(device), acPresent, ac, RedFlagsPolicy.parse(device == null ? null : device.optJSONObject("red_flags")));
+        PolicyEnvelope env = new PolicyEnvelope(o.getString("device_id"), o.getString("version"), server, show, list, skipped, urls, nextId,
+                nextPub, frpAccounts(device), acPresent, ac, RedFlagsPolicy.parse(device == null ? null : device.optJSONObject("red_flags")));
+        env.locationIntervalMin = locationInterval(device);
+        return env;
+    }
+
+    /** {@code device.location_interval_min}: целое 0..1440. Нет поля или негодное — -1 (не трогать прежнее значение). */
+    static int locationInterval(JSONObject device) {
+        if (device == null || !device.has("location_interval_min")) return -1;
+        Object v = device.opt("location_interval_min");
+        if (!(v instanceof Integer) && !(v instanceof Long)) return -1;
+        long n = ((Number) v).longValue();
+        return n >= 0 && n <= 1440 ? (int) n : -1;
     }
 
     /** {@code device.frp_accounts}: не больше 5 числовых ID (5-30 цифр). Любой негодный элемент или лишний размер — весь список пуст («нет» лучше негодного). */

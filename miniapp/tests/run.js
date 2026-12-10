@@ -184,6 +184,11 @@ async function main() {
     assert.match(await kvText(page, 'owner'), /да$/);
     assert.match(await kvText(page, 'vpn'), /Только меры.*нет точки входа/);
     assert.match(await kvText(page, 'contact'), /2 мин назад/);
+    // геолокация в событиях: ссылка на карту, точность
+    const loc = page.locator('a.loc-link').first();
+    assert.equal(await loc.getAttribute('href'), 'https://yandex.ru/maps/?pt=20.461200,44.812500&z=16&l=map');
+    assert.match(await loc.getAttribute('rel'), /noopener/);
+    assert.match(await page.locator('li', { has: loc }).innerText(), /точность ~18 м/);
     const setupText = await page.locator('#phone-state').innerText();
     assert.match(setupText, /Батарея ограничивает RY007/);
     assert.match(setupText, /Без ограничений/);
@@ -332,6 +337,14 @@ async function main() {
     await flashIs(pc, 'ID убраны');
     assert.match(await kvOf(pc, 'frp-server'), /не заданы/);
     step('ID убраны после подтверждения');
+    // геолокация: выбор интервала уходит на сервер
+    assert.equal(await pc.locator('#location-interval').inputValue(), '0');
+    await pc.selectOption('#location-interval', '15');
+    await flashIs(pc, 'Геолокация включена');
+    const locReq = await pc.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/location'));
+    assert.equal(locReq.length, 1);
+    assert.deepEqual(locReq[0].body, { interval_min: 15 });
+    step('геолокация: интервал 15 минут сохранён');
     // ADR-014: вход через Google вместо ввода ID
     const pg = await ctx.newPage();
     pg.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });

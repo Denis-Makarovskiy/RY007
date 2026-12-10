@@ -12,7 +12,7 @@ from .api_common import run_idempotent
 from .auth_parent import ParentPrincipal, require_parent
 from .ctx import Ctx, get_ctx
 from .errors import ApiError
-from .schemas import (AccessCodeIn, EnrollCodeIn, FrpAccountsIn, FamilySettingsIn, MeasureIn, RedFlagsSettingsIn, RevokeIn,
+from .schemas import (AccessCodeIn, EnrollCodeIn, FrpAccountsIn, FamilySettingsIn, LocationSettingsIn, MeasureIn, RedFlagsSettingsIn, RevokeIn,
                       UiEventsIn)
 
 router = APIRouter(prefix="/v1/parent", tags=["parent"])
@@ -43,6 +43,14 @@ def family_red_flags(body: RedFlagsSettingsIn, request: Request, ctx: Context, p
     """Включить или выключить распознавание красных флажков на телефонах семьи (ADR-013). По умолчанию включено."""
     return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
                           handler=lambda con, rid: (200, parent_service.set_red_flags(con, _actor(p), value=body.enabled, request_id=rid)))
+
+
+@router.post("/family/location")
+def family_location(body: LocationSettingsIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    """Как часто телефоны семьи шлют геолокацию (0 — выключено). Телефон узнает при ближайшей синхронизации политики."""
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
+                          handler=lambda con, rid: (200, parent_service.set_location_interval(con, _actor(p), minutes=body.interval_min,
+                                                                                            request_id=rid)))
 
 
 @router.get("/family/protection")

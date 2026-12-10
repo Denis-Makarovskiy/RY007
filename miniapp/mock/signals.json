@@ -13,6 +13,18 @@
    }
   },
   {
+   "id": "s-loc",
+   "device_id": "d-1",
+   "type": "location",
+   "phone_occurred_at": "2026-12-09T09:50:00Z",
+   "received_at": "2026-12-09T09:50:03Z",
+   "payload": {
+    "lat": 44.8125,
+    "lon": 20.4612,
+    "accuracy_m": 18.4
+   }
+  },
+  {
    "id": "s-2",
    "device_id": "d-1",
    "type": "app_usage",

@@ -5,7 +5,8 @@
   "name": "Семья Тестовых",
   "timezone": "Europe/Belgrade",
   "show_reasons_to_teen": true,
-  "red_flags_enabled": true
+  "red_flags_enabled": true,
+  "location_interval_min": 0
  },
  "teens": [
   {

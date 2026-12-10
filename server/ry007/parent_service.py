@@ -107,6 +107,12 @@ def set_show_reasons(con: sqlite3.Connection, actor: Actor, *, value: bool, requ
                                          request_id=request_id)
 
 
+def set_location_interval(con: sqlite3.Connection, actor: Actor, *, minutes: int, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return families.set_location_interval(con, family_id=actor.family_id, parent_id=actor.parent_id, minutes=minutes,
+                                              request_id=request_id)
+
+
 def set_red_flags(con: sqlite3.Connection, actor: Actor, *, value: bool, request_id: str | None) -> dict:
     """Включить или выключить распознавание красных флажков у семьи (ADR-013). Телефон узнает при ближайшей синхронизации политики."""
     with audit.channel(actor.channel):

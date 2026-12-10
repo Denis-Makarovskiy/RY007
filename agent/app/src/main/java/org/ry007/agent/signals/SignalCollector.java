@@ -213,7 +213,7 @@ public final class SignalCollector {
     }
 
     // --- геолокация -------------------------------------------------------------------------------------------------
-    /** Раз в location_interval_min минут (0 или нет ключа — выключено; интервал приходит из QR, позже из политики). */
+    /** Раз в location_interval_min минут (0 или нет ключа — выключено; интервал приходит из подписанной политики, device.location_interval_min; до неё — из QR). */
     void collectLocation(long now) {
         long interval = agent.state.getLong("location_interval_min", 0) * 60_000L;
         if (interval <= 0) return;

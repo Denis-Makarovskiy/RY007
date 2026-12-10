@@ -90,6 +90,7 @@ public final class PolicySync {
         OwnerBaselineReport.report(agent, OwnerBaseline.apply(agent));
         applyAccessCode(env);   // ADR-012: параметры кода доступа к приложению; раздела нет - код снят
         FrpPolicy.apply(agent, env.frpAccounts);   // ADR-010: защита от сброса; пустой список ничего не снимает
+        if (env.locationIntervalMin >= 0) agent.state.put("location_interval_min", Integer.toString(env.locationIntervalMin));   // геолокация из политики
         Outcome out = apply(env, v.envelopeJson);
         ServerMove.tryMove(agent, cr);   // плановый переезд: первый адрес подписанного списка не совпадает с текущим
         return out;

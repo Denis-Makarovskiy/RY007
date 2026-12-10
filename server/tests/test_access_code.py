@@ -171,7 +171,7 @@ def test_frp_and_code_share_device_section(env, device):
     _set(env)
     env.client.post("/v1/parent/family/frp-accounts", json={"account_ids": IDS}, headers=env.parent_headers())
     dv = env.fetch_policy(device["device_token"])["device"]
-    assert set(dv) == {"access_code", "frp_accounts", "red_flags"}
+    assert set(dv) == {"access_code", "frp_accounts", "red_flags", "location_interval_min"}
 
 
 # --- статус на телефоне -----------------------------------------------------------------------------------------------

@@ -51,6 +51,11 @@ class RedFlagsSettingsIn(Strict):
     enabled: bool
 
 
+class LocationSettingsIn(Strict):
+    """Как часто телефон шлёт геолокацию, минут; 0 — выключено."""
+    interval_min: Literal[0, 15, 30, 60]
+
+
 class FrpAccountsIn(Strict):
     """Числовые ID Google-аккаунтов защиты от сброса (ADR-010): до 5."""
     account_ids: list[Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{5,30}$")]] = Field(min_length=1, max_length=5)
@@ -61,7 +66,7 @@ class UiEventIn(Strict):
     name: Literal["screen_opened", "measure_created", "measure_revoked", "enroll_code_shown", "settings_changed",
                   "form_abandoned", "error", "install_qr_shown", "install_qr_unavailable", "device_revoked",
                   "access_code_set", "access_code_removed", "frp_accounts_set", "frp_accounts_cleared", "frp_google_opened",
-                  "red_flags_enabled", "red_flags_disabled"]
+                  "red_flags_enabled", "red_flags_disabled", "location_changed"]
     screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings"] | None = None
     code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
 

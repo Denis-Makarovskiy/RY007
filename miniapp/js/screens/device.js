@@ -4,12 +4,21 @@ import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITE
 import { statusBadge } from './home.js';
 import { track } from '../events.js';
 
+/** Точка геолокации: ссылка на карту (координаты — данные телефона, проверены сервером как числа). */
+function locationItem(p) {
+  const lat = Number(p.lat), lon = Number(p.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return 'Местоположение';
+  const acc = Number.isFinite(Number(p.accuracy_m)) ? `, точность ~${Math.round(Number(p.accuracy_m))} м` : '';
+  const url = `https://yandex.ru/maps/?pt=${lon.toFixed(6)},${lat.toFixed(6)}&z=16&l=map`;
+  return h('span', {}, 'Местоположение', acc, ': ', h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: 'loc-link' }, 'на карте'));
+}
+
 function signalText(s) {
   const p = s.payload;
   switch (s.type) {
     case 'app_usage': return `Приложение «${p.untrusted_app_label || p.untrusted_package}»: ${Math.max(1, Math.round(p.foreground_seconds / 60))} мин`;
     case 'app_installed': return `Установлено приложение «${p.untrusted_app_label || p.untrusted_package}»`;
-    case 'location': return 'Получено местоположение';
+    case 'location': return locationItem(p);
     case 'device_state': return `Заряд ${p.battery_percent}%${p.charging ? ', на зарядке' : ''}, сеть: ${{ wifi: 'Wi-Fi', mobile: 'мобильная', none: 'нет', unknown: 'неизвестно' }[p.network] || 'неизвестно'}`;
     case 'tamper_attempt': return `Попытка обхода: ${{ vpn_disabled: 'выключен VPN', factory_reset: 'сброс настроек', developer_mode: 'режим разработчика', time_changed: 'смена времени', admin_removal: 'снятие защиты', other: 'другое' }[p.kind] || 'другое'}`;
     case 'red_flag': return 'Красный флажок';

@@ -115,6 +115,10 @@ async function handle(method, path, body, key) {
       if (typeof body.enabled !== 'boolean') throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
       s.me.family.red_flags_enabled = body.enabled;
       out = { red_flags_enabled: body.enabled };
+    } else if (route === '/family/location') {
+      if (![0, 15, 30, 60].includes(body.interval_min)) throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
+      s.me.family.location_interval_min = body.interval_min;
+      out = { location_interval_min: body.interval_min };
     } else if (route === '/family/access-code') {
       if (!/^[0-9]{4,8}$/.test(body.code || '')) throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
       mockProt.codeSet = true; mockProt.everSet = true; mockProt.codeUpdated = iso;
