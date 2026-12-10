@@ -26,7 +26,10 @@ import org.ry007.vpn.core.VpnConfigVerifier;
  */
 public final class Ry007VpnService extends VpnService {
     private static final int NOTIF_ID = 7;
-    private static final String PROBE_URL_PATH = "/generate_204";   // RY007-ASSUMPTION: адрес пробы задаётся конфигурацией; пока проба выключена без probe_url
+    // Проба связи через выход proxy (xcore.Dial без входа идёт в первый выход, то есть в proxy). Нейтральный адрес с ответом 204:
+    // SNI точки входа для этого не годится, это чужой сайт-маскировка Reality с сертификатом на другое имя (проба падала всегда).
+    // RY007-ASSUMPTION: адрес постоянный; если понадобится менять, отдавать его в подписанной конфигурации.
+    static final String PROBE_URL = "https://www.gstatic.com/generate_204";
     private static final int PROBE_FAILS_TO_OPEN = 3;
     private static final long PROBE_EVERY_MS = 30_000L;
 
@@ -196,7 +199,7 @@ public final class Ry007VpnService extends VpnService {
         lastProbe = now;
         boolean ok;
         try {
-            ok = core.probe("https://" + applied.endpoints.get(0).sni + PROBE_URL_PATH, 8) > 0;   // через точку входа: достижимость сервера
+            ok = core.probe(PROBE_URL, 8) > 0;   // через точку входа: достижимость сервера и выход в интернет с его стороны
         } catch (Exception e) {
             ok = false;
         }
