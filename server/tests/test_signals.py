@@ -151,13 +151,17 @@ def test_state_unknown_when_never_contacted(env, device):
 
 def test_state_ok_then_stale_becomes_unknown(env, device):
     ds = {"type": "device_state", "occurred_at": T0, "battery_percent": 77, "charging": True, "network": "wifi"}
-    _post(env, device, [ds])
-    s = _state(env, device["device_id"])
+    # время заморожено: иначе между записью контакта и clock.now() ниже проходит доля секунды и граница «ровно limit»
+    # переходит через целую секунду (тест падал изредка)
+    t = clock.now().replace(microsecond=0)
+    with clock.frozen(t):
+        _post(env, device, [ds])
+        s = _state(env, device["device_id"])
     assert s["status"] == "ok" and s["device_state"]["status"] == "ok" and s["device_state"]["battery_percent"] == 77
     limit = env.settings.unknown_after_seconds
-    with clock.frozen(clock.now() + timedelta(seconds=limit)):
+    with clock.frozen(t + timedelta(seconds=limit)):
         assert _state(env, device["device_id"])["status"] == "ok"
-    with clock.frozen(clock.now() + timedelta(seconds=limit + 1)):
+    with clock.frozen(t + timedelta(seconds=limit + 1)):
         s = _state(env, device["device_id"])
         assert s["status"] == "unknown" and s["reason"] == "stale" and s["last_contact_age_seconds"] == limit + 1
         assert s["device_state"]["status"] == "unknown" and "battery_percent" not in s["device_state"]

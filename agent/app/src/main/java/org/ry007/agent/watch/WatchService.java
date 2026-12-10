@@ -95,9 +95,20 @@ public class WatchService extends Service {
         super.onCreate();
         agent = Agent.get(this);
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Работа агента", NotificationManager.IMPORTANCE_MIN));
-        Notification n = new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-                .setContentTitle("RY007 работает").setOngoing(true).build();
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Работа агента", NotificationManager.IMPORTANCE_MIN);
+        ch.setShowBadge(false);
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.enableLights(false);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+        nm.createNotificationChannel(ch);
+        Notification.Builder nb = new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                .setContentTitle("RY007 работает").setShowWhen(false).setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE).setVisibility(Notification.VISIBILITY_SECRET).setLocalOnly(true);
+        // С Android 14 пользователь может смахнуть уведомление службы; сама служба при этом работает (ADR-005). Ниже 14 смахнуть
+        // нельзя и без ongoing не нужно: оставляем ongoing, чтобы уведомление не пропадало случайно.
+        if (Build.VERSION.SDK_INT < 34) nb.setOngoing(true);
+        Notification n = nb.build();
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
             else startForeground(NOTIF_ID, n);

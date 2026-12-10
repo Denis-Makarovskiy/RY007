@@ -214,7 +214,9 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # ADR-013: красные флажки на телефоне. rf_scan_stats: count текстов просмотрено за час (причина notif | a11y);
                      # rf_flag_capped: сработал суточный потолок (причина-тема); остальные - сбои с причиной
                      "rf_scan_stats", "rf_flag_capped", "rf_support_shown", "rf_dict_bad", "rf_contacts_unreadable",
-                     "rf_support_failed", "rf_listener_down", "rf_a11y_down")
+                     "rf_support_failed", "rf_listener_down", "rf_a11y_down",
+                     # ADR-005 п. 12: агент реально выдал себе право (причина: имя права); после выкатки - раз на право
+                     "permission_grant_applied")
 
 
 class AgentEvent(_Event):

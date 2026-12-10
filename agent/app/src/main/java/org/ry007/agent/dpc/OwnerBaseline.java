@@ -9,6 +9,7 @@ import android.os.UserManager;
 
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
+import org.ry007.agent.core.GrantDecision;
 import org.ry007.agent.core.VpnApp;
 
 import java.util.ArrayList;
@@ -79,11 +80,11 @@ public final class OwnerBaseline {
             AgentLog.e("auto time / user control", e);
             missing.add("user_control_missing");
         }
-        grant(dpm, admin, c, Manifest.permission.ACCESS_FINE_LOCATION);
-        grant(dpm, admin, c, Manifest.permission.ACCESS_COARSE_LOCATION);
-        grant(dpm, admin, c, Manifest.permission.ACCESS_BACKGROUND_LOCATION);   // RY007-ASSUMPTION: на Android 12+ владелец может не получить датчики; проверить
-        grant(dpm, admin, c, Manifest.permission.READ_CONTACTS);   // ADR-013: «незнакомый контакт»; без права этих сигналов нет, а не «все незнакомые»
-        if (Build.VERSION.SDK_INT >= 33) grant(dpm, admin, c, Manifest.permission.POST_NOTIFICATIONS);
+        grant(agent, dpm, admin, c, Manifest.permission.ACCESS_FINE_LOCATION);
+        grant(agent, dpm, admin, c, Manifest.permission.ACCESS_COARSE_LOCATION);
+        grant(agent, dpm, admin, c, Manifest.permission.ACCESS_BACKGROUND_LOCATION);   // RY007-ASSUMPTION: на Android 12+ владелец может не получить датчики; проверить
+        grant(agent, dpm, admin, c, Manifest.permission.READ_CONTACTS);   // ADR-013: «незнакомый контакт»; без права этих сигналов нет, а не «все незнакомые»
+        if (Build.VERSION.SDK_INT >= 33) grant(agent, dpm, admin, c, Manifest.permission.POST_NOTIFICATIONS);
         return new Report(true, missing);
     }
 
@@ -132,9 +133,18 @@ public final class OwnerBaseline {
         return key.replace("no_", "").replaceAll("[^a-z0-9_]", "_");
     }
 
-    private static void grant(DevicePolicyManager dpm, ComponentName admin, Context c, String permission) {
+    /**
+     * Выдаёт разрешение только когда оно ещё не выдано: каждый вызов setPermissionGrantState заставляет Android заново показать
+     * подростку уведомление «организация разрешает доступ» (со звуком), а apply идёт каждые 15 минут. Петля обратной связи:
+     * событие {@code permission_grant_applied} шлётся только при реальном вызове; если оно идёт непрерывно, выдача не держится.
+     */
+    private static void grant(Agent agent, DevicePolicyManager dpm, ComponentName admin, Context c, String permission) {
         try {
-            dpm.setPermissionGrantState(admin, c.getPackageName(), permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+            String pkg = c.getPackageName();
+            boolean held = c.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            if (!GrantDecision.needed(dpm.getPermissionGrantState(admin, pkg, permission), held)) return;
+            dpm.setPermissionGrantState(admin, pkg, permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+            agent.eventThrottled("permission_grant_applied", permission.substring(permission.lastIndexOf('.') + 1).toLowerCase(), 60_000);
         } catch (RuntimeException e) {
             AgentLog.w("grant refused: " + permission);
         }

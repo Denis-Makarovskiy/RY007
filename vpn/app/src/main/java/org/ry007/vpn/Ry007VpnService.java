@@ -96,9 +96,19 @@ public final class Ry007VpnService extends VpnService {
 
     private void foreground() {
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("vpn", "VPN", NotificationManager.IMPORTANCE_MIN));
-        Notification n = new Notification.Builder(this, "vpn").setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                .setContentTitle("RY007").setOngoing(true).build();
+        NotificationChannel ch = new NotificationChannel("vpn", "Защищённая связь", NotificationManager.IMPORTANCE_MIN);
+        ch.setShowBadge(false);
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.enableLights(false);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+        nm.createNotificationChannel(ch);
+        Notification.Builder nb = new Notification.Builder(this, "vpn").setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                .setContentTitle("RY007: защищённая связь").setShowWhen(false).setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE).setVisibility(Notification.VISIBILITY_SECRET).setLocalOnly(true);
+        // С Android 14 уведомление можно смахнуть, служба продолжает работать; ниже 14 оставляем ongoing.
+        if (Build.VERSION.SDK_INT < 34) nb.setOngoing(true);
+        Notification n = nb.build();
         if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
         else startForeground(NOTIF_ID, n);
     }

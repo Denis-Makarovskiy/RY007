@@ -69,7 +69,9 @@ _AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unk
                # ADR-012: подросток ввёл код (access_code_ok, не чаще раза в час) / упёрся в паузу после неверных вводов (lockout)
                "access_code_ok", "access_code_lockout",
                # ADR-013: сколько текстов просмотрено (использование), потолок флажков, показан экран поддержки
-               "rf_scan_stats", "rf_flag_capped", "rf_support_shown"}
+               "rf_scan_stats", "rf_flag_capped", "rf_support_shown",
+               # ADR-005 п. 12: выдача права агенту; поток каждые 15 минут значит, что выдача не держится
+               "permission_grant_applied"}
 _AGENT_REASON_KEPT = {"vpn_route", "vpn_config_applied", "vpn_install_ok", "agent_update_ok", "server_moved"}   # успех, у которого причина — часть смысла: name:reason
 # vpn_state: переход состояния приложения VPN; эти причины — «работает» (туннель, только меры, сервер лёг но меры идут), остальные — сбой
 VPN_STATE_OK = {"up", "controls_only", "open"}

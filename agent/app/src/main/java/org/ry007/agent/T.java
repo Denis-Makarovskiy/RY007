@@ -58,7 +58,7 @@ public final class T {
     // Код доступа к приложению (ADR-012)
     public static final String CODE_TITLE = "Введите код доступа";
     public static final String CODE_HINT_ENTER = "Код (4-8 цифр)";
-    public static final String CODE_WHY = "Приложение RY007 открывается по коду. Код задаёт родитель.";
+    public static final String CODE_WHY = "Введите код";
     public static final String CODE_OPEN = "Открыть";
     public static final String CODE_CANCEL = "Отмена";
     public static final String CODE_WRONG = "Код неверный.";
