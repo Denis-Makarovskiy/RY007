@@ -351,3 +351,12 @@ def test_apk_install_events_for_health(env, device):
         s = health.summary(con)["features"]["agent"]
     assert s["failure_reasons"] == {"vpn_install_failed:cert_mismatch": 1, "agent_update_failed:digest_mismatch": 1}
     assert s["success_reasons"] == {"vpn_install_ok:v7": 1, "agent_update_ok:v9": 1}
+
+
+def test_device_card_agent_version_follows_device_state(env, device):
+    """Версия агента в карточке устройства обновляется по отчёту телефона, а не только при привязке."""
+    ds = {"type": "device_state", "occurred_at": T0, "battery_percent": 50, "charging": False, "network": "wifi",
+          "agent_version": "9.9.9"}
+    _post(env, device, [ds])
+    with env.ctx.db.read() as con:
+        assert con.execute("SELECT agent_version FROM device WHERE id=?", (device["device_id"],)).fetchone()[0] == "9.9.9"
