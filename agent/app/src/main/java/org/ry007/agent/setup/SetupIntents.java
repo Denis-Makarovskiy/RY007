@@ -38,7 +38,11 @@ public final class SetupIntents {
                 if (!opened) tryStart(a, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self));
                 break;
             case SetupChecklist.NOTIFICATION_ACCESS:   // ADR-013
-                if (!tryStart(a, new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) tryStart(a, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self));
+                // сразу переключатель RY007 (Android 11+), а не общий список: владелец не находил RY007 в списке (10.12.2026)
+                boolean direct = android.os.Build.VERSION.SDK_INT >= 30 && tryStart(a,
+                        new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                new ComponentName(a, org.ry007.agent.redflags.RedFlagNotificationService.class).flattenToString()));
+                if (!direct && !tryStart(a, new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) tryStart(a, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self));
                 break;
             case SetupChecklist.ACCESSIBILITY:
                 if (!tryStart(a, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))) tryStart(a, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self));
