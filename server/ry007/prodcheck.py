@@ -138,6 +138,29 @@ def _check_frp(r: Report, settings) -> None:  # noqa: ANN001
         r.ok("RY007_FRP_ACCOUNT_IDS не задан: защита от сброса (FRP) телефонам не назначается")
 
 
+def _check_red_flags(r: Report, settings) -> None:  # noqa: ANN001
+    """ADR-013: красные флажки. Телефон доверия для экрана поддержки (суицид, самоповреждение) и список мессенджеров."""
+    import re
+    phone = (settings.helpline_phone or "").strip()
+    if not phone:
+        r.warn("RY007_HELPLINE_PHONE не задан: экран поддержки подростку покажет только экстренную службу 112, без телефона доверия. "
+               "Номер для страны семьи задаёт владелец (ADR-013, RY007-ASSUMPTION)")
+    elif not re.match(r"^[0-9+() -]{2,20}$", phone):
+        r.error("RY007_HELPLINE_PHONE: допустимы цифры, +, пробел, дефис, скобки, 2-20 знаков")
+    else:
+        r.ok("RY007_HELPLINE_PHONE задан: показывается на экране поддержки (номер не печатается)")
+    raw = [p.strip() for p in (settings.red_flags_packages or "").split(",") if p.strip()]
+    if raw:
+        from . import redflags
+        good = [p for p in raw if p in redflags.effective_packages(settings)]
+        if len(good) != len(raw):
+            r.warn(f"RY007_RED_FLAGS_PACKAGES: {len(raw) - len(good)} из {len(raw)} имён негодны и будут пропущены (нужны пакеты Android вида org.name.app)")
+        else:
+            r.ok(f"RY007_RED_FLAGS_PACKAGES: {len(raw)} пакет(ов) вместо списка по умолчанию")
+    else:
+        r.ok("RY007_RED_FLAGS_PACKAGES не задан: список мессенджеров по умолчанию")
+
+
 def _check_trust(r: Report, settings) -> None:  # noqa: ANN001
     """ADR-009: адреса сервера и ключ-преемник. Значения не печатаются."""
     from . import signing, trust
@@ -340,6 +363,8 @@ def run(env_file: Path | None, strict: bool, expected_owner: str) -> int:
     _check_trust(r, settings)
     print("== защита от сброса (FRP)")
     _check_frp(r, settings)
+    print("== красные флажки")
+    _check_red_flags(r, settings)
     print("== база данных")
     _check_database(r, settings)
     print("== приложение")

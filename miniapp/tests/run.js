@@ -68,8 +68,16 @@ async function main() {
     assert.equal(await page.locator('.card.measure').count(), 2);
     assert.match(await page.locator('[data-measure="m-b"]').innerText(), /Поставил ИИ/);
     assert.match(await page.locator('[data-measure="m-a"]').innerText(), /Поставил родитель/);
-    assert.equal(await page.locator('.card.flag').count(), 2);
+    assert.equal(await page.locator('.card.flag').count(), 4);
     step('устройство: меры, кто поставил, флажки');
+    // ADR-013: новые темы, «кто или где» для незнакомого контакта, состояние распознавания на телефоне
+    assert.match(await page.locator('[data-flag="r-4"]').innerText(), /Шантаж или угрозы/);
+    assert.match(await page.locator('[data-flag="r-3"]').innerText(), /не из контактов/);
+    assert.match(await page.locator('[data-flag="r-3"]').innerText(), /Кто или где/);
+    assert.equal(await page.locator('[data-flag="r-1"]').innerText().then((t) => /Кто или где/.test(t)), false);
+    assert.equal(await page.locator('[data-flag="r-3"] .quote b').count(), 0);   // имя с телефона: текст, не разметка
+    assert.match(await page.locator('[data-kv="red_flags"]').innerText(), /не полностью.*служба специальных возможностей/);
+    step('красные флажки: новые темы, «кто или где», состояние на телефоне (работает не полностью)');
     // XSS: фрагмент — текст
     const xss = page.locator('[data-flag="r-1"] .quote');
     assert.match(await xss.innerText(), /<img src=x onerror=alert\(1\)>/);
@@ -222,6 +230,21 @@ async function main() {
     const st = await page.evaluate(() => window.__mockLog.find((l) => l.route === '/family/settings').body);
     assert.deepEqual(st, { show_reasons_to_teen: false });
     step('настройка показа причин');
+
+    // 7а. Красные флажки: включатель семьи (ADR-013)
+    assert.equal(await page.locator('#red-flags').isChecked(), true);
+    assert.match((await page.locator('[data-phones="red-flags"] [data-phone="d-2"]').innerText()).replace(/\s+/g, ' '), /неизвестно/);   // телефон без данных
+    await page.locator('#red-flags').click();
+    await page.waitForFunction(() => window.__mockLog.some((l) => l.route === '/family/red-flags'));
+    const rfReq = await page.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/red-flags'));
+    assert.equal(rfReq.length, 1);
+    assert.deepEqual(rfReq[0].body, { enabled: false });
+    assert.match(rfReq[0].key, /^[0-9a-f-]{36}$/);
+    await page.waitForFunction(() => /выключено в настройках семьи/.test(document.querySelector('[data-phones="red-flags"]').textContent));
+    await page.locator('#red-flags').click();
+    await page.waitForFunction(() => window.__mockLog.filter((l) => l.route === '/family/red-flags').length === 2);
+    assert.equal(await page.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/red-flags')[1].body.enabled), true);
+    step('красные флажки: переключатель семьи, Idempotency-Key, состояние телефонов (off и «неизвестно»)');
 
     // 7б. Код доступа к приложению и защита от сброса (ADR-012, ADR-010)
     const kvOf = async (pg, id) => (await pg.locator(`[data-kv="${id}"]`).innerText()).replace(/\s+/g, ' ');

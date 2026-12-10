@@ -17,6 +17,14 @@
      "autostart"
     ],
     "reported_at": "2026-12-09T08:00:00Z"
+   },
+   "red_flags": {
+    "status": "partial",
+    "missing": [
+     "accessibility"
+    ],
+    "dict_version": 1,
+    "last_text_at": "2026-12-09T08:30:00Z"
    }
   }
  },

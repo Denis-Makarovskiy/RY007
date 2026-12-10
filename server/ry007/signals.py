@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 
-from . import access_code, clock, health
+from . import access_code, clock, health, redflags
 from .notify import outbox
 from .schemas import AgentEvent, AppealEvent, RedFlagEvent, SignalEvent, TamperEvent
 
@@ -16,7 +16,16 @@ LIST_LIMIT_MAX = 200
 def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: list[SignalEvent]) -> dict:
     received = clock.iso(clock.now())
     flags = 0
+    rf_on: bool | None = None
     for ev in events:
+        if isinstance(ev, RedFlagEvent):
+            # Семья выключила распознавание, а телефон ещё не получил политику: флажок не сохраняем и родителей не уведомляем
+            # (решение родителя действует сразу; потеря редкая и ограничена временем до следующей синхронизации). Считаем в здоровье.
+            if rf_on is None:
+                rf_on = redflags.enabled(con, family_id)
+            if not rf_on:
+                health.record(con, "red_flags", "success", reason="dropped_disabled", family_id=family_id, device_id=device_id)
+                continue
         sid = str(uuid.uuid4())
         phone_time = clock.iso(ev.occurred_at)
         payload = ev.model_dump(mode="json", exclude={"type", "occurred_at"})
@@ -28,10 +37,11 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
             flag_id = str(uuid.uuid4())
             con.execute(
                 "INSERT INTO red_flag(id, signal_id, family_id, device_id, topic, severity, untrusted_app, "
-                "phone_occurred_at, received_at, untrusted_fragment) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "phone_occurred_at, received_at, untrusted_fragment, conversation_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (flag_id, sid, family_id, device_id, ev.topic, ev.severity, ev.untrusted_app, phone_time,
-                 received, fragment))
+                 received, fragment, ev.conversation_ref))
             flags += 1
+            health.record(con, "red_flags", "success", reason=f"flag:{ev.topic}", family_id=family_id, device_id=device_id)   # использование
             # в очередь уведомлений, в той же транзакции; от Telegram приём не зависит
             outbox.enqueue_red_flag(con, family_id=family_id, device_id=device_id, red_flag_id=flag_id, topic=ev.topic)
         elif isinstance(ev, AppealEvent):
@@ -57,7 +67,9 @@ _AGENT_OK = {"access_code_applied", "policy_applied", "signals_sent", "safe_mode
 # vpn_name_unknown и vpn_uid_unknown (доля соединений, которым не нашли имя или владельца: меры обходятся или не видны)
 _AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unknown",
                # ADR-012: подросток ввёл код (access_code_ok, не чаще раза в час) / упёрся в паузу после неверных вводов (lockout)
-               "access_code_ok", "access_code_lockout"}
+               "access_code_ok", "access_code_lockout",
+               # ADR-013: сколько текстов просмотрено (использование), потолок флажков, показан экран поддержки
+               "rf_scan_stats", "rf_flag_capped", "rf_support_shown"}
 _AGENT_REASON_KEPT = {"vpn_route", "vpn_config_applied", "vpn_install_ok", "agent_update_ok", "server_moved"}   # успех, у которого причина — часть смысла: name:reason
 # vpn_state: переход состояния приложения VPN; эти причины — «работает» (туннель, только меры, сервер лёг но меры идут), остальные — сбой
 VPN_STATE_OK = {"up", "controls_only", "open"}
@@ -73,6 +85,10 @@ def _record_agent_event(con: sqlite3.Connection, family_id: str, device_id: str,
                                     occurred_at=phone_time)
     elif ev.name == "access_code_bad_params":
         health.record(con, "access_code", "failure", reason="bad_params", family_id=family_id, device_id=device_id)
+    if ev.name.startswith("rf_"):   # красные флажки: видны в «Здоровье функций» отдельной функцией
+        ok = ev.name in ("rf_scan_stats", "rf_flag_capped", "rf_support_shown")
+        reason = f"{ev.name}:{ev.reason}" if ev.reason else ev.name
+        health.record(con, "red_flags", "success" if ok else "failure", reason=reason, family_id=family_id, device_id=device_id, count=ev.count)
     if ev.name == "vpn_state":
         ok = ev.reason in VPN_STATE_OK
         health.record(con, "agent", "success" if ok else "failure", reason=f"vpn_state:{ev.reason}" if ev.reason else "vpn_state",
@@ -137,7 +153,7 @@ def list_red_flags(con: sqlite3.Connection, family_id: str, *, device_id: str | 
     rows = con.execute(sql + " ORDER BY received_at DESC, rowid DESC LIMIT ?", args + [min(max(limit, 1), LIST_LIMIT_MAX)]).fetchall()
     return [{"id": r["id"], "device_id": r["device_id"], "topic": r["topic"], "severity": r["severity"],
              "untrusted_app": r["untrusted_app"], "untrusted_fragment": r["untrusted_fragment"],
-             "phone_occurred_at": r["phone_occurred_at"], "received_at": r["received_at"]} for r in rows]
+             "conversation_ref": r["conversation_ref"], "phone_occurred_at": r["phone_occurred_at"], "received_at": r["received_at"]} for r in rows]
 
 
 def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknown_after_seconds: int) -> dict | None:
@@ -183,5 +199,7 @@ def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknow
         "setup": _setup_state(con, device_id),
         "frp": fresh.get("frp"),   # ADR-010: on | off | unsupported | failed | unknown; нет данных - None («неизвестно»)
         "access_code": _access_code_state(con, family_id, fresh),
+        # ADR-013: состояние распознавания флажков; нет свежих данных или старый агент - unknown, а не on
+        "red_flags": redflags.device_status(redflags.enabled(con, family_id), fresh),
     }
     return out

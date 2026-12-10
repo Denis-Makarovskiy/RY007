@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RY007</string>
+    <string name="red_flags_a11y_description">Читает текст в окнах мессенджеров из списка родителя, чтобы телефон заметил опасные темы. Пароли не читает. Переписка остаётся на телефоне.</string>
 </resources>

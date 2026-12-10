@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
@@ -95,6 +95,8 @@ def summary(con: sqlite3.Connection, since: datetime | None = None, unknown_afte
     out["miniapp"] = _miniapp_usage(out["features"]["miniapp"])
     out["vpn"] = _vpn_summary(con)
     out["frp"] = frp_summary(con)
+    from . import redflags
+    out["red_flags"] = {**out["features"]["red_flags"], **redflags.fleet(con)}   # ADR-013
     out["mcp_tokens_active"] = con.execute("SELECT COUNT(*) FROM mcp_token WHERE revoked_at IS NULL").fetchone()[0]
     return out
 
@@ -266,6 +268,12 @@ def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]
         result.append("frp_not_active")
     if access_code_pending_long(con):
         result.append("access_code_not_applied")
+    from . import redflags   # ADR-013: слепые телефоны при включённом распознавании
+    blind, silent = redflags.blind_devices(con)
+    if blind:
+        result.append("red_flags_blind")        # включено, а ни доступа к уведомлениям, ни службы специальных возможностей нет
+    if silent:
+        result.append("red_flags_no_text")      # включено и выдано, но ни одного текста за NO_TEXT_DAYS суток: «неизвестно», не «всё хорошо»
     totals = summary(con)["features"]
     for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high"),
                         ("agent", "agent_error_rate_high")):

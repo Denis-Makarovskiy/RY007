@@ -1,6 +1,28 @@
 {
  "red_flags": [
   {
+   "id": "r-4",
+   "device_id": "d-1",
+   "topic": "blackmail",
+   "severity": 3,
+   "untrusted_app": "org.telegram.messenger",
+   "untrusted_fragment": "если не переведешь, я разошлю твои фото",
+   "conversation_ref": "fedcba9876543210",
+   "phone_occurred_at": "2026-12-09T08:10:00Z",
+   "received_at": "2026-12-09T08:10:02Z"
+  },
+  {
+   "id": "r-3",
+   "device_id": "d-1",
+   "topic": "unknown_contact",
+   "severity": 1,
+   "untrusted_app": "org.telegram.messenger",
+   "untrusted_fragment": "Аноним <b>Икс</b>",
+   "conversation_ref": "0123456789abcdef",
+   "phone_occurred_at": "2026-12-09T08:00:00Z",
+   "received_at": "2026-12-09T08:00:02Z"
+  },
+  {
    "id": "r-1",
    "device_id": "d-1",
    "topic": "bullying",

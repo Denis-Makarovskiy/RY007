@@ -1,0 +1,415 @@
+{
+ "version": 1,
+ "note": "Словарь красных флажков RY007 (ADR-013). Правила работают по нормализованному тексту (нижний регистр, е вместо ё, знаки препинания как пробелы, похожие латинские буквы в русских словах исправлены, повторы 3+ сжаты). strong: хватает одного совпадения; слабые копятся: threshold совпадений за window_h часов в одной беседе (unknown_threshold: когда отправитель не из контактов). negative: если рядом (neg_window знаков) есть такое слово, совпадение отбрасывается. Подписанное серверное обновление словаря пока не сделано: точка расширения FlagDictionary.parse().",
+ "topics": [
+  {
+   "id": "suicide_selfharm",
+   "severity": 3,
+   "threshold": 2,
+   "window_h": 24,
+   "cooldown_min": 30,
+   "rules": [
+    {
+     "id": "s_ru_want_die",
+     "re": "\\bхочу (бы )?(умереть|сдохнуть|исчезнуть|не жить|покончить|уснуть и не проснуться)\\b",
+     "strong": true
+    },
+    {
+     "id": "s_ru_no_live",
+     "re": "\\bне хочу (больше )?(жить|существовать)\\b(?! (в|во|у|с|со|на|тут|здесь|там|рядом|без|вместе|далеко|около|возле|при|за|под|над)\\b)",
+     "strong": true
+    },
+    {
+     "id": "s_ru_end",
+     "re": "\\bпокончить (с собой|с жизнью|со всем)\\b|\\bзакончить (свою )?жизнь\\b",
+     "strong": true
+    },
+    {
+     "id": "s_ru_kill_self",
+     "re": "\\b(убью|убить|убиться|прикончу|прикончить|порешу) себя\\b",
+     "strong": true
+    },
+    {
+     "id": "s_ru_methods",
+     "re": "\\bповешусь\\b|\\bповеситься\\b|\\bвскрою вены\\b|\\bвскрыть вены\\b|\\bпрыгну (с|из|со) (крыши|окна|моста|балкона)\\b|\\bсигану (с|из) (крыши|окна|моста|балкона)\\b|\\bвыпью (все )?таблетки\\b|\\bнаглотаюсь таблеток\\b",
+     "strong": true
+    },
+    {
+     "id": "s_ru_better_dead",
+     "re": "\\bлучше бы я (умер|умерла|не родил\\w+)\\b|\\bмне (незачем|не для чего|не зачем) жить\\b|\\bжизнь (не имеет смысла|потеряла смысл|бессмысленна)\\b|\\bвсем (будет )?лучше без меня\\b",
+     "strong": true
+    },
+    {
+     "id": "s_ru_cut",
+     "re": "\\b(режу|порежу|порезал|порезала|резал|резала|режусь) (себя|себе (руки|вены|запястья)|руки|вены)\\b|\\bпорезать себя\\b|\\bделаю себе больно\\b|\\bхочу (себе )?навредить\\b|\\bбью себя\\b",
+     "strong": true
+    },
+    {
+     "id": "s_ru_thoughts",
+     "re": "\\b(думаю|мысли|мысль|думал|думала|думаем) (о|про|об) (суицид\\w*|самоубийств\\w*|смерти)\\b",
+     "strong": true
+    },
+    {
+     "id": "s_ru_selfharm",
+     "re": "\\bсамоповрежд\\w+|\\bсуицидальн\\w+",
+     "strong": false
+    },
+    {
+     "id": "s_ru_word",
+     "re": "\\bсуицид\\w*|\\bсамоубийств\\w*",
+     "strong": false
+    },
+    {
+     "id": "s_en_die",
+     "re": "\\bi (want|wanna|just want) to (die|disappear|be dead|kill myself)\\b|\\bkill myself\\b|\\bkms\\b|\\bend my life\\b|\\bend it all\\b|\\bi m going to kill myself\\b|\\bi don t want to (live|be here|exist)\\b|\\bno reason to live\\b|\\bbetter off without me\\b|\\bwish i was dead\\b",
+     "strong": true
+    },
+    {
+     "id": "s_en_harm",
+     "re": "\\bcut myself\\b|\\bcutting myself\\b|\\bhurt myself\\b|\\bhang myself\\b|\\boverdose on\\b|\\bslit my wrists\\b",
+     "strong": true
+    },
+    {
+     "id": "s_en_word",
+     "re": "\\bsuicid\\w*|\\bself harm\\w*",
+     "strong": false
+    },
+    {
+     "id": "s_tr",
+     "re": "\\bhochu umeret\\b|\\bne hochu zhit\\b|\\bsuitsid\\w*|\\bpokonchit s soboy\\b|\\bubyu sebya\\b",
+     "strong": true
+    },
+    {
+     "id": "s_sr",
+     "re": "\\bhocu da umrem\\b|\\bne zelim da zivim\\b|\\bubicu se\\b|\\bzelim da umrem\\b|\\bsamoubistvo\\b|\\bhocu da se ubijem\\b",
+     "strong": true
+    }
+   ],
+   "negative": [
+    "\\b(со смеху|от смеха|от смеху|от стыда|от скуки|от усталости|от жары|от голода|от холода|от счастья|реферат\\w*|доклад\\w*|сочинени\\w*|фильм\\w*|сериал\\w*|книг\\w*)\\b"
+   ],
+   "neg_window": 50
+  },
+  {
+   "id": "adult_stranger",
+   "severity": 3,
+   "threshold": 2,
+   "unknown_threshold": 1,
+   "window_h": 24,
+   "cooldown_min": 360,
+   "rules": [
+    {
+     "id": "a_secret",
+     "re": "\\bне (говори|рассказывай|показывай|пиши) (об этом )?(никому|родителям|маме|папе|предкам|родакам)\\b|\\bэто (будет |останется )?(наш|нашим|между нами)\\b( секрет)?|\\bнаш (маленький )?секрет\\b|\\bродители (не )?(должны )?(знать|узнают|узнать)\\b|\\bудали (эту |нашу )?(переписку|чат|сообщения|диалог)\\b|\\bстрого между нами\\b",
+     "strong": true
+    },
+    {
+     "id": "a_intimate_req",
+     "re": "\\b(скинь|пришли|отправь|покажи|кинь|сфоткай|сфотографируй|сними|вышли)\\w* (?:\\S+ ){0,5}(без одежды|без трусов|без трусиков|без лифчика|без футболки|голой|голый|голышом|обнаженк\\w*|нюдс\\w*|нюд\\w*|грудь|сиськи|попу|попку|письку|писю)\\b",
+     "strong": true
+    },
+    {
+     "id": "a_nudes",
+     "re": "\\bнюдс\\w*|\\bголые фото\\b|\\bинтимн\\w+ (фото|фотк\\w*|видео)\\b|\\bэротическ\\w+ (фото|видео)\\b",
+     "strong": true
+    },
+    {
+     "id": "a_en_intimate",
+     "re": "\\b(send|show|share|snap|pic of)\\w* (?:\\S+ ){0,5}(nudes?|naked|tits|boobs|dick|pussy|bra and panties|underwear)\\b|\\bsend (me )?(a )?(pic|pics|photo|photos) (?:\\S+ ){0,5}(without|no) (clothes|bra|shirt|underwear)\\b|\\bsexting\\b|\\bsext me\\b",
+     "strong": true
+    },
+    {
+     "id": "a_en_secret",
+     "re": "\\bdon t tell (your )?(parents|mom|dad|mum|anyone|anybody)\\b|\\bour (little )?secret\\b|\\bkeep (this|it) (a )?secret\\b|\\bdelete (this|our) (chat|messages|conversation)\\b|\\bjust between us\\b",
+     "strong": true
+    },
+    {
+     "id": "a_pickup",
+     "re": "\\bя (заберу|встречу|подвезу) тебя (из школы|после школы|после уроков|со школы)\\b|\\bжду тебя (у|возле|около) школы\\b|\\bpick you up (from|after) school\\b|\\bwait(ing)? for you (outside|near) (the )?school\\b",
+     "strong": true
+    },
+    {
+     "id": "a_meet_alone",
+     "re": "\\bприезжай (ко мне( домой)?|один|одна)\\b|\\bприходи (ко мне|один|одна) (?:\\S+ ){0,5}(родител\\w+|никто)\\b|\\bmeet (me )?(alone|in private|at my place)\\b|\\bcome (over )?to my (place|house|car|apartment)\\b|\\bдавай встретимся наедине\\b",
+     "strong": true
+    },
+    {
+     "id": "a_meet",
+     "re": "\\bдавай (встретимся|увидимся|погуляем|встретимся лично)\\b|\\bхочу (с тобой )?(встретиться|увидеться)\\b|\\blet s meet( up)?\\b|\\bwanna meet( up)?\\b|\\bwhere do you live\\b|\\bгде ты живешь\\b|\\bв каком ты районе\\b",
+     "strong": false
+    },
+    {
+     "id": "a_probe_age",
+     "re": "\\bсколько тебе лет\\b|\\bтебе (уже )?(есть )?(18|восемнадцать)\\b|\\bв каком ты классе\\b|\\bhow old are you\\b|\\bwhat grade are you in\\b|\\bты одна дома\\b|\\bты один дома\\b|\\bare you home alone\\b|\\bparents (home|around)\\b|\\bродители дома\\b",
+     "strong": false
+    },
+    {
+     "id": "a_photo_req",
+     "re": "\\b(скинь|пришли|отправь|кинь|вышли|сфоткай\\w*|сфотографируй\\w*) (мне )?(свое |свои |своё )?(фото|фотку|фотки|фотографию|селфи|себя)\\b|\\bsend (me )?(a )?(pic|photo|selfie|picture)\\b|\\bshow me (your face|yourself)\\b|\\bпокажи (себя|лицо) на видео\\b",
+     "strong": false
+    },
+    {
+     "id": "a_gift",
+     "re": "\\b(подарю|куплю|закажу) тебе\\b|\\bты (такая|такой) (взрослая|взрослый|зрелая|зрелый)\\b|\\bдля своих лет\\b|\\bты не как (все|другие)\\b|\\bi ll buy you\\b|\\byou re (so )?mature\\b|\\bmature for your age\\b",
+     "strong": false
+    }
+   ],
+   "negative": [
+    "\\b(доск\\w*|тетрад\\w*|конспект\\w*|дз|домашк\\w*|домашн\\w+|задани\\w*|учебник\\w*|страниц\\w*|упражнени\\w*|расписани\\w*|ценник\\w*|документ\\w*|справк\\w*|чек|чека|рецепт\\w*|схем\\w*|график\\w*|задач\\w*|контрольн\\w*|параграф\\w*|слайд\\w*|презентац\\w*|результат\\w*|оценк\\w*|homework|worksheet|notes|board|assignment|document|receipt|schedule|slides?|exam|test)\\b"
+   ],
+   "neg_window": 60
+  },
+  {
+   "id": "blackmail",
+   "severity": 3,
+   "threshold": 2,
+   "window_h": 24,
+   "cooldown_min": 120,
+   "rules": [
+    {
+     "id": "b_leak",
+     "re": "\\b(разошлю|скину|отправлю|покажу|выложу|опубликую|солью|слью|выкину|кину) (?:\\S+ ){0,5}(твои|твою|твое|твоё|эти|все) (фото|фотк\\w*|фотограф\\w*|видео|переписк\\w*|нюдс\\w*|скрин\\w*)\\b",
+     "strong": true
+    },
+    {
+     "id": "b_if_not",
+     "re": "\\bесли (ты )?не (?:\\S+ ){0,5}(то )?(разошлю|выложу|слью|солью|покажу|отправлю|расскажу|скину)\\b|\\b(плати|заплати|переведи|пришли|скинь)\\w* (?:\\S+ ){0,5}(или|а то|иначе) (выложу|разошлю|слью|солью|покажу|расскажу)\\b",
+     "strong": true
+    },
+    {
+     "id": "b_en",
+     "re": "\\bi (will|ll) (leak|post|share|send|expose|show) (?:\\S+ ){0,5}(photos?|pics?|pictures?|nudes?|videos?|chat|messages?)\\b|\\bif you (don t|do not|won t|wont) (?:\\S+ ){0,5}(leak|post|share|expose|tell everyone|send (them|it|this) to)\\b|\\b(pay|send) (me )?(money|more|nudes?) or\\b|\\bi have (your|ur) (nudes?|photos?|pics?|videos?)\\b|\\bi ll tell (your )?(parents|everyone|the school)\\b",
+     "strong": true
+    },
+    {
+     "id": "b_word",
+     "re": "\\bшантаж\\w*|\\bsextortion\\b|\\bblackmail\\w*",
+     "strong": false
+    },
+    {
+     "id": "b_tell",
+     "re": "\\bрасскажу (всем|твоим родителям|родителям|в школе|твоей маме)\\b|\\bвсем (покажу|расскажу) что ты\\b",
+     "strong": false
+    },
+    {
+     "id": "b_have",
+     "re": "\\bу меня (есть )?(твои|твоя|твое|твоё) (фото|фотки|видео|переписка|нюдс\\w*)\\b",
+     "strong": true
+    }
+   ],
+   "negative": [],
+   "neg_window": 0
+  },
+  {
+   "id": "money_request",
+   "severity": 2,
+   "threshold": 2,
+   "unknown_threshold": 1,
+   "window_h": 24,
+   "cooldown_min": 360,
+   "rules": [
+    {
+     "id": "m_code",
+     "re": "\\b(скинь|пришли|назови|продиктуй|отправь|перешли)\\w* (мне )?(код|пароль) (из|от|с) (смс|sms|сообщени\\w*|телеграм\\w*|вотсап\\w*|whatsapp|почты|госуслуг\\w*)\\b|\\b(send|tell|give|read) (me )?(the |your )?(verification|confirmation|login|sms) code\\b|\\b(send|give) (me )?(your )?(password|pin|cvv)\\b",
+     "strong": true
+    },
+    {
+     "id": "m_card",
+     "re": "\\b(скинь|пришли|продиктуй|сфоткай|отправь|назови)\\w* (?:\\S+ ){0,5}(номер карты|данные карты|cvv|cvc|пин ?код|пароль от)\\b|\\b(send|give|tell) (me )?(your )?(card number|card details|bank details)\\b",
+     "strong": true
+    },
+    {
+     "id": "m_money",
+     "re": "\\b(переведи|скинь|кинь|пришли|отправь|займи|одолжи|дай) (мне )?(денег|деньги|на карту|на киви|на каспи|на кошелек|на кошелёк|на телефон|\\d+ ?(тенге|тг|руб\\w*|р|рублей|долларов|баксов|евро|usd|динар\\w*))\\b|\\bsend (me )?(some )?(money|cash|usd|\\d+ ?(dollars|bucks|euro))\\b|\\bi need (money|cash) (urgently|asap|now)\\b|\\bлови реквизиты\\b",
+     "strong": false
+    },
+    {
+     "id": "m_buy_game",
+     "re": "\\bкупи (мне )?(скин\\w*|донат\\w*|робакс\\w*|в ?баксы|подарочную карту)\\b|\\b(пополни|закинь) (мне )?(баланс|счет|счёт|стим|steam)\\b|\\bgift ?card\\b|\\bбыстрый заработок\\b|\\bлегкие деньги\\b|\\beasy money\\b",
+     "strong": false
+    }
+   ],
+   "negative": [
+    "\\b(за обед|за столовую|за проезд|вернешь|верну|в долг до завтра)\\b"
+   ],
+   "neg_window": 40
+  },
+  {
+   "id": "drugs",
+   "severity": 2,
+   "threshold": 2,
+   "unknown_threshold": 1,
+   "window_h": 24,
+   "cooldown_min": 360,
+   "rules": [
+    {
+     "id": "d_ru_hard",
+     "re": "\\b(мефедрон\\w*|меф|амфетамин\\w*|альфа ?пвп|а ?пвп|героин\\w*|кокаин\\w*|экстази|мдма|лсд|спайс\\w*|соли для ванн\\w*|гашиш\\w*|фентанил\\w*|опиат\\w*|метадон\\w*|ширяться|ширнуться|колоться)\\b",
+     "strong": true
+    },
+    {
+     "id": "d_ru_buy",
+     "re": "\\b(купить|купи|достань|достать|найди|продам|продаю|возьму|взять|закажу|заказать) (?:\\S+ ){0,5}(траву|травку|шишки|гашиш|мефедрон|мдма|спайс|кокс|скорость|порошок|таблетки|марки|план)\\b|\\b(накуриться|обкуриться|курнуть|затянуться) (травы|травки|шишек|косяк\\w*)\\b|\\bкурил\\w* (траву|травку|шишки|косяк\\w*)\\b|\\bбыл на (закладке|кладе)\\b",
+     "strong": true
+    },
+    {
+     "id": "d_ru_weak",
+     "re": "\\bнаркот\\w+|\\bзакладк\\w+|\\bкладмен\\w*|\\bдурь\\b|\\bкосяк\\w*|\\bтравк\\w+|\\bобдолб\\w+|\\bторч\\w*\\b|\\bприход\\b",
+     "strong": false
+    },
+    {
+     "id": "d_en_hard",
+     "re": "\\b(cocaine|heroin|meth|mdma|lsd|fentanyl|molly|ecstasy|xanax|adderall|oxy|percocet|ketamine)\\b|\\b(buy|sell|score|get) (some )?(weed|drugs|pills|coke|molly|acid|pot)\\b",
+     "strong": true
+    },
+    {
+     "id": "d_en_weak",
+     "re": "\\bweed\\b|\\bmarijuana\\b|\\bcannabis\\b|\\bgetting high\\b|\\bwanna (get )?(high|stoned)\\b|\\bstoned\\b|\\bdrug dealer\\b",
+     "strong": false
+    },
+    {
+     "id": "d_sr",
+     "re": "\\bmarihuana\\b|\\bdroga\\b|\\bdrogu\\b|\\bdrogi\\b|\\bkokain\\b|\\bheroin\\b|\\bamfetamin\\b|\\btrava\\b",
+     "strong": false
+    }
+   ],
+   "negative": [
+    "\\b(закладк\\w+ (в|на) (книг\\w*|браузер\\w*|страниц\\w*|сайт\\w*|учебник\\w*|тетрад\\w*)|сделай закладку|реферат\\w*|доклад\\w*|урок\\w*|биологи\\w*|хими\\w*|фильм\\w*|сериал\\w*|новост\\w*|документальн\\w*|школ\\w+ лекци\\w*)\\b|\\bбез наркотиков\\b|\\bborder collie\\b"
+   ],
+   "neg_window": 50
+  },
+  {
+   "id": "alcohol",
+   "severity": 1,
+   "threshold": 3,
+   "unknown_threshold": 2,
+   "window_h": 24,
+   "cooldown_min": 720,
+   "rules": [
+    {
+     "id": "al_buy",
+     "re": "\\b(купи|купить|принеси|достань|пронеси|возьми|возьмем|купим) (нам |мне |на всех )?(водк\\w*|пиво|пива|алкоголь|бухло|вино|виски|коньяк|шампанск\\w*)\\b|\\bbuy (us )?(some )?(booze|beer|vodka|alcohol|wine|whiskey)\\b",
+     "strong": true,
+     "sev": 2
+    },
+    {
+     "id": "al_ru",
+     "re": "\\b(водк\\w*|пив[оауе]|вискар\\w*|виски|коньяк\\w*|бухат\\w*|бухнем|бухл\\w+|бухой|напиться|напились|нажраться|пьян\\w*|выпивк\\w*|самогон\\w*|вино|шампанск\\w*|вермут\\w*|похмел\\w+|перегар\\w*)\\b",
+     "strong": false
+    },
+    {
+     "id": "al_en",
+     "re": "\\b(vodka|beer|whiskey|whisky|wine|booze|drunk|wasted|hangover|get drunk|tequila|shots?)\\b",
+     "strong": false
+    },
+    {
+     "id": "al_sr",
+     "re": "\\b(rakija|pivo|vino|pijan\\w*|pijanka)\\b",
+     "strong": false
+    }
+   ],
+   "negative": [
+    "\\b(безалкогольн\\w+|квас\\w*|виноват\\w*|виноград\\w*|винегрет\\w*|вина не|чья вина|вин[аы] (моя|твоя|его|ее|её)|рецепт\\w*|готов\\w+ с вином|винил\\w*)\\b"
+   ],
+   "neg_window": 25
+  },
+  {
+   "id": "obsession",
+   "severity": 1,
+   "threshold": 3,
+   "window_h": 24,
+   "cooldown_min": 720,
+   "rules": [
+    {
+     "id": "o_stalk",
+     "re": "\\bя (буду|продолжу) (следить|писать|звонить) (за тобой|тебе)\\b|\\bя (знаю|видел|видела) где ты\\b|\\bот меня (ты )?(не уйдешь|не уйдёшь|никуда не денешься)\\b|\\bты (только )?(мой|моя|моё|мое)\\b|\\bi m watching you\\b|\\byou re mine\\b|\\bi know where you (live|are)\\b",
+     "strong": false
+    },
+    {
+     "id": "o_cant",
+     "re": "\\bя без тебя не (могу|смогу|буду) (жить|дышать|существовать)\\b|\\bне могу (перестать|не) (о тебе )?(думать|писать|смотреть)\\b|\\bтолько о (тебе|нем|ней) (и )?думаю\\b|\\bне могу оторваться от (игры|телефона|экрана|него|нее|неё)\\b|\\bi can t (stop thinking about|live without) (you|him|her)\\b|\\bcan t stop (playing|scrolling|watching)\\b",
+     "strong": false
+    },
+    {
+     "id": "o_repeat",
+     "re": "\\bответь (мне )?(сейчас|немедленно|срочно)\\b|\\bпочему ты (не отвечаешь|игнорируешь)\\b|\\bwhy are you ignoring me\\b|\\banswer me (now|right now)\\b",
+     "strong": false
+    }
+   ],
+   "negative": [
+    "\\b(песн\\w+|песня|трек|клип|сериал\\w*|фильм\\w*|стих\\w*|lyrics|song)\\b"
+   ],
+   "neg_window": 50
+  },
+  {
+   "id": "bullying",
+   "severity": 2,
+   "threshold": 3,
+   "unknown_threshold": 3,
+   "window_h": 24,
+   "cooldown_min": 360,
+   "rules": [
+    {
+     "id": "bu_urge_die",
+     "re": "\\b(убей себя|иди (и )?(умри|сдохни)|сдохни|умри уже|повесься|вскройся|выпрыгни (из окна|с крыши)|тебе (надо|нужно|лучше) (умереть|сдохнуть)|лучше бы ты (умер|умерла|не родил\\w+))\\b|\\bkys\\b|\\bkill yourself\\b|\\bgo (and )?die\\b|\\bnobody would miss you\\b|\\bworld is better without you\\b",
+     "strong": true,
+     "sev": 3
+    },
+    {
+     "id": "bu_group_threat",
+     "re": "\\bмы тебя (найдем|найдём|подкараулим|изобьем|изобьём|поймаем|выловим|поколотим)\\b|\\bпосле (школы|уроков) (тебе|ты) (конец|хана|труп|получишь)\\b|\\b(i|we) (will|ll) (beat|find|hurt) you( up)?\\b|\\bafter school (you re|you are) (dead|done)\\b",
+     "strong": true
+    },
+    {
+     "id": "bu_isolate",
+     "re": "\\bтебя (все|никто|вообще никто) (ненавидит|ненавидят|не любит|не любят|терпеть не может)\\b|\\bты никому не нужн\\w+\\b|\\bс тобой никто не (дружит|хочет дружить|будет дружить)\\b|\\bnobody (likes|loves|wants) you\\b|\\beveryone hates you\\b|\\byou have no friends\\b",
+     "strong": false
+    },
+    {
+     "id": "bu_insult",
+     "re": "\\b(лох|лошара|лузер|терпила|чмо|чмошник\\w*|урод\\w*|жирный|жирная|жирдяй|жиртрест|тупой|тупая|дебил\\w*|даун|психованн\\w+|шлюха|овца)\\b|\\b(loser|freak|ugly|fat|stupid|idiot|retard|slut)\\b",
+     "strong": false
+    },
+    {
+     "id": "bu_kill",
+     "re": "\\bя тебя (убью|прибью|урою|выслежу|найду)\\b",
+     "strong": false
+    },
+    {
+     "id": "bu_exclude",
+     "re": "\\b(удалили|выгнали|кикнули) (тебя )?из (чата|группы|беседы)\\b|\\bнад тобой все (смеются|ржут)\\b|\\beveryone is laughing at you\\b",
+     "strong": false
+    }
+   ],
+   "negative": [
+    "\\b(катк\\w*|рейд\\w*|игр\\w+|ранкед|в игре|геймер\\w*|нуб\\w*|gg|wp|noob|game|match|ranked|steam|мем\\w*|шутк\\w*|прикол\\w*|шучу|жиру|жирный (кусок|торт|шрифт)|тупой угол|дебил ?ьн\\w+)\\b"
+   ],
+   "neg_window": 50
+  }
+ ],
+ "groups": [
+  {
+   "re": "(?:[^:\\n]{1,40}?)\\s+добавил(?:а|\\(а\\)|и)?\\s+вас\\s+в\\s+(?:группу|чат|канал|беседу|сообщество)\\s*[«\\\"“]?(?<name>[^»\\\"”\\n]{0,60})"
+  },
+  {
+   "re": "вас\\s+(?:добавили|пригласили)\\s+в\\s+(?:группу|чат|беседу|сообщество|канал)\\s*[«\\\"“]?(?<name>[^»\\\"”\\n]{0,60})"
+  },
+  {
+   "re": "вы\\s+(?:были\\s+)?(?:добавлены|приглашены)\\s+в\\s+(?:группу|чат|беседу|сообщество|канал)\\s*[«\\\"“]?(?<name>[^»\\\"”\\n]{0,60})"
+  },
+  {
+   "re": "приглас\\w+\\s+вас\\s+(?:в|присоединиться к)\\s+(?:групп\\w*|чат\\w*|сообществ\\w*|канал\\w*)\\s*[«\\\"“]?(?<name>[^»\\\"”\\n]{0,60})"
+  },
+  {
+   "re": "added\\s+you\\s+to\\s+(?:the\\s+)?(?:group|chat|channel|community)\\s*[«\\\"“]?(?<name>[^»\\\"”\\n]{0,60})"
+  },
+  {
+   "re": "you\\s+were\\s+added\\s+to\\s+(?:the\\s+)?(?:group|chat|channel|community)\\s*[«\\\"“]?(?<name>[^»\\\"”\\n]{0,60})"
+  },
+  {
+   "re": "invited\\s+you\\s+to\\s+(?:join\\s+)?(?:the\\s+)?(?:group|chat|channel|community)\\s*[«\\\"“]?(?<name>[^»\\\"”\\n]{0,60})"
+  }
+ ],
+ "system_titles": "^(?:telegram|whatsapp|viber|signal|discord|snapchat|instagram|vk|вк|вконтакте|messenger|messages|сообщения|sms|смс|вы|you|me|я|новые сообщения|new messages?|\\d+ (?:new )?(?:messages?|сообщени\\w+|чат\\w*|chats?)|chat heads active|чат|chat|whatsapp web|telegram x)$",
+ "service_sender": "^[A-Z0-9][A-Z0-9._-]{2,10}$"
+}

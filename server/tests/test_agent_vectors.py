@@ -49,6 +49,20 @@ def test_access_code_vectors_for_agent():
     rec = json.loads(signing.b64u_decode(cases["with_access_code"]["envelope"]))["device"]["access_code"]
     assert access_code.verify_record(v["access_code_plain"], rec) and not access_code.verify_record("000000", rec)
     both = json.loads(signing.b64u_decode(cases["with_access_code_and_frp"]["envelope"]))["device"]
-    assert set(both) == {"access_code", "frp_accounts"}
+    assert set(both) == {"access_code", "frp_accounts", "red_flags"}
     assert json.loads(signing.b64u_decode(cases["bad_access_code_params"]["envelope"]))["device"]["access_code"]["iter"] == 10
-    assert "device" not in json.loads(signing.b64u_decode(cases["valid"]["envelope"]))
+    assert set(json.loads(signing.b64u_decode(cases["valid"]["envelope"]))["device"]) == {"red_flags"}   # ADR-013
+
+
+def test_red_flags_vectors_for_agent():
+    """ADR-013: векторы раздела device.red_flags подписаны; в «valid» он включён и без телефона доверия, в «red_flags_off» выключен."""
+    v = json.loads(VECTORS.read_text(encoding="utf-8"))
+    cases = v["cases"]
+    for name in ("with_red_flags", "red_flags_off"):
+        assert signing.verify(v["public_key"], cases[name]["envelope"], cases[name]["signature"]), name
+    on = json.loads(signing.b64u_decode(cases["with_red_flags"]["envelope"]))["device"]["red_flags"]
+    assert on["enabled"] is True and on["packages"] == ["org.example.chat", "com.example.messenger"]
+    assert on["helpline"] == {"label": "Тестовая линия доверия", "phone": "000-00-00"}
+    plain = json.loads(signing.b64u_decode(cases["valid"]["envelope"]))["device"]["red_flags"]
+    assert plain["enabled"] is True and "helpline" not in plain and "com.whatsapp" in plain["packages"]
+    assert json.loads(signing.b64u_decode(cases["red_flags_off"]["envelope"]))["device"]["red_flags"]["enabled"] is False

@@ -5,8 +5,9 @@
 `MAX_ATTEMPTS` попыток — `dead` (видно в health.flags). Дважды одно уведомление не уходит, пока процесс не упал между
 отправкой и пометкой «отправлено»: так упавшая отправка повторится (RY007-ASSUMPTION: лучше дубль, чем потеря).
 
-Правила: красный флажок suicide_selfharm — срочно и сразу; остальные красные флажки копятся (`held`) и уходят одной
-сводкой, когда самому старому исполнилось `digest_window_seconds`; tamper_attempt — сразу, обычным сообщением."""
+Правила: каждый красный флажок уходит родителям сразу (решение владельца 10.12.2026, ADR-013; прежнее копление в сводку ADR-003
+больше не применяется, код сводки остаётся только для строк `held`, созданных раньше); флажок высокой серьёзности помечен «СРОЧНО».
+tamper_attempt — сразу, обычным сообщением."""
 from __future__ import annotations
 
 import json
@@ -52,13 +53,13 @@ def _parents(con: sqlite3.Connection, family_id: str) -> list[str]:
 
 
 def enqueue_red_flag(con: sqlite3.Connection, *, family_id: str, device_id: str, red_flag_id: str, topic: str) -> int:
-    """Всем родителям семьи: suicide_selfharm — срочно, остальное — в копилку. Возвращает число созданных строк."""
+    """Всем родителям семьи, сразу (kind `red_flag_urgent` значит «без копления», а не «высокая серьёзность»; пометку «СРОЧНО»
+    ставит текст по серьёзности). Возвращает число созданных строк."""
     now = clock.iso(clock.now())
-    urgent = topic == "suicide_selfharm"
     n = 0
     for pid in _parents(con, family_id):
-        n += _insert(con, family_id=family_id, parent_id=pid, kind="red_flag_urgent" if urgent else "red_flag_item",
-                     status="pending" if urgent else "held", dedup_key=f"red_flag:{red_flag_id}",
+        n += _insert(con, family_id=family_id, parent_id=pid, kind="red_flag_urgent", status="pending",
+                     dedup_key=f"red_flag:{red_flag_id}",
                      payload={"red_flag_id": red_flag_id, "device_id": device_id}, now=now)
     return n
 
@@ -128,7 +129,7 @@ def render(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
     if kind == "red_flag_urgent":
         found = _flag(con, payload["red_flag_id"])
         if found is None:
-            return chat_id, "СРОЧНО. Получен красный флажок по теме суицида или самоповреждения, подробности недоступны. Посмотрите /flags."
+            return chat_id, "Получен красный флажок, подробности недоступны. Посмотрите /flags."
         teen, label, flag, tz = found
         return chat_id, texts.urgent_red_flag(teen, label, flag, texts.tz_of(tz))
     if kind == "tamper":

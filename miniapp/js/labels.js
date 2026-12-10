@@ -26,8 +26,12 @@ export function paramsText(kind, p) {
 
 export const TOPICS = {
   suicide_selfharm: 'Суицид или самоповреждение', drugs: 'Наркотики', alcohol: 'Алкоголь', obsession: 'Одержимость',
-  bullying: 'Травля', adult_stranger: 'Взрослый незнакомец', other: 'Другое',
+  bullying: 'Травля', adult_stranger: 'Взрослый незнакомец или давление (фото, встреча, секрет)', blackmail: 'Шантаж или угрозы',
+  money_request: 'Просьбы о деньгах или кодах', unknown_contact: 'Пишет человек не из контактов',
+  new_group: 'Подростка добавили в новую группу или чат', other: 'Другое',
 };
+// У этих тем «фрагмент» это имя собеседника или группы, а не текст переписки (ADR-013).
+export const CONTACT_TOPICS = ['unknown_contact', 'new_group'];
 export const SEVERITY = { 1: 'низкая', 2: 'средняя', 3: 'высокая' };
 
 export const STATUS = {
@@ -63,6 +67,10 @@ export const SETUP_ITEMS = {
   autostart: { title: 'Автозапуск не подтверждён', fix: 'Включите автозапуск RY007 в настройках телефона (на Xiaomi и похожих: Безопасность, Автозапуск).' },
   notif: { title: 'Уведомления выключены', fix: 'Настройки телефона, Приложения, RY007, Уведомления: включить.' },
   loc: { title: 'Нет доступа к местоположению', fix: 'Настройки телефона, Приложения, RY007, Разрешения, Местоположение: разрешить.' },
+  // красные флажки (ADR-013)
+  nacc: { title: 'Нет доступа к уведомлениям (красные флажки)', fix: 'На телефоне откройте RY007: пункт «Доступ к уведомлениям» и включите его. Если пункт неактивен: Настройки, Приложения, RY007, меню с тремя точками, «Разрешить ограниченные настройки».' },
+  a11y: { title: 'Не включена служба специальных возможностей RY007 (красные флажки)', fix: 'На телефоне откройте RY007: пункт «Служба специальных возможностей RY007» и включите её. Если пункт неактивен: «Разрешить ограниченные настройки» в сведениях о приложении.' },
+  cont: { title: 'Нет доступа к контактам (без него не видно «пишет незнакомый человек»)', fix: 'Обычно выдаётся автоматически. Если нет: Настройки телефона, Приложения, RY007, Разрешения, Контакты: разрешить.' },
 };
 export const VPN_STATES = {
   up: 'Работает через туннель',
@@ -107,3 +115,19 @@ export const FRP_STATUS = {
 };
 export const frpStatusText = (v) => FRP_STATUS[v] || 'неизвестно';
 export const PEOPLE_API_URL = 'https://developers.google.com/people/api/rest/v1/people/get';
+
+// --- красные флажки (ADR-013) ---
+export const RED_FLAGS_STATUS = {
+  on: { text: 'работает: уведомления и экран мессенджеров', cls: 'ok' },
+  partial: { text: 'работает не полностью', cls: 'unknown' },
+  off: { text: 'выключено в настройках семьи', cls: '' },
+  unknown: { text: 'неизвестно', cls: 'unknown' },
+};
+export const RED_FLAGS_MISSING = { notification_access: 'нет доступа к уведомлениям', accessibility: 'не включена служба специальных возможностей', contacts: 'нет доступа к контактам' };
+export function redFlagsText(rf) {
+  if (!rf || !RED_FLAGS_STATUS[rf.status]) return 'неизвестно';
+  const base = RED_FLAGS_STATUS[rf.status].text;
+  if (rf.status !== 'partial') return base;
+  const miss = (rf.missing || []).map((m) => RED_FLAGS_MISSING[m] || m).join(', ');
+  return miss ? `${base}: ${miss}` : base;
+}

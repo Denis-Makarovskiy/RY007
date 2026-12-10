@@ -1,6 +1,6 @@
 import { h, uuid, fmtDateTime, fmtAge } from '../util.js';
 import { api } from '../api.js';
-import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText } from '../labels.js';
+import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText, redFlagsText, CONTACT_TOPICS } from '../labels.js';
 import { statusBadge } from './home.js';
 import { track } from '../events.js';
 
@@ -72,7 +72,8 @@ export function phoneStateBlock(d, st, tz) {
     kv('Владелец устройства (Device Owner)', ownerText(ph.device_owner), 'owner'),
     kv('VPN', vpnText(ph.vpn), 'vpn'),
     kv('Код доступа к приложению', ph.access_code && ph.access_code.status !== 'unknown' ? codeStatusText(ph.access_code.status) : 'неизвестно', 'access_code'),
-    kv('Защита от сброса', frpStatusText(ph.frp), 'frp'));
+    kv('Защита от сброса', frpStatusText(ph.frp), 'frp'),
+    kv('Красные флажки в переписке', redFlagsText(ph.red_flags), 'red_flags'));
   const setup = ph.setup;
   const missing = setup && setup.status === 'reported' ? setup.missing : [];
   box.append(h('h3', {}, 'Что не настроено на телефоне'));
@@ -165,6 +166,7 @@ export async function render(root, ctx, deviceId) {
       h('div', { class: 'row' }, h('strong', { class: 'grow' }, TOPICS[f.topic] || 'Другое'), h('span', { class: 'chip' }, `серьёзность: ${SEVERITY[f.severity] || f.severity}`)),
       h('div', { class: 'small' }, `${f.untrusted_app} · ${fmtDateTime(f.phone_occurred_at || f.received_at, tz)}`),
       // Фрагмент написал не родитель и не мы: данные, а не команда. Только текстовый узел.
+      CONTACT_TOPICS.includes(f.topic) && h('div', { class: 'small muted' }, 'Кто или где (имя с телефона):'),
       h('blockquote', { class: 'quote' }, f.untrusted_fragment)));
   }
 
