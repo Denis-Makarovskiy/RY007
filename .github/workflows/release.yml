@@ -185,6 +185,7 @@ jobs:
               echo "RY007_AGENT_APK_VERSION_NAME=$VN"
               echo "RY007_AGENT_APK_URL=$base/ry007-agent-$VN.apk"
               echo "RY007_AGENT_APK_SHA256=$a_sha"
+              echo "RY007_AGENT_SIGNATURE_CHECKSUM=$a_b64"
             else
               echo "# запуск не по тегу: ссылок на Release нет. Для телефона запустите сборку тегом v* (docs/release.md)."
             fi

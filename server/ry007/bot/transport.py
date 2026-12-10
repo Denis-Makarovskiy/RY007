@@ -10,6 +10,7 @@ from ..config import Settings
 from ..ctx import Ctx
 from ..db import Database
 from ..notify import outbox
+from ..signing import load_signer
 from .handler import BotHandler, Reply
 
 log = logging.getLogger("ry007.bot")
@@ -22,11 +23,14 @@ class TelegramSender:
     def __init__(self, bot) -> None:  # noqa: ANN001 — telegram.Bot
         self.bot = bot
 
-    async def send(self, chat_id: int, text: str, *, button: tuple[str, str] | None = None) -> None:
+    async def send(self, chat_id: int, text: str, *, button: tuple[str, str] | None = None, photo: bytes | None = None) -> None:
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, WebAppInfo
         markup = None
         if button:
             markup = InlineKeyboardMarkup([[InlineKeyboardButton(button[0], web_app=WebAppInfo(url=button[1]))]])
+        if photo is not None:
+            await self.bot.send_photo(chat_id=chat_id, photo=photo, caption=text, reply_markup=markup)
+            return
         await self.bot.send_message(chat_id=chat_id, text=text, reply_markup=markup,
                                     link_preview_options=LinkPreviewOptions(is_disabled=True))
 
@@ -48,14 +52,19 @@ def build_application(settings: Settings):  # noqa: ANN201
     db = Database(settings.db_path)
     with db.read() as con:
         migrations.run(con)
-    ctx = Ctx(settings=settings, db=db, signer=None)
+    try:
+        signer = load_signer(settings)   # нужен только публичный ключ: его отпечаток идёт в QR установки
+    except Exception:  # noqa: BLE001 — без ключа бот работает, QR просто не выдаётся
+        log.exception("signing key not loaded: install QR disabled")
+        signer = None
+    ctx = Ctx(settings=settings, db=db, signer=signer)
     handler = BotHandler(ctx)
 
     async def on_message(update, context) -> None:  # noqa: ANN001
         replies: list[Reply] = handler.handle_update(update.to_dict())
         sender = TelegramSender(context.bot)
         for r in replies:
-            await sender.send(r.chat_id, r.text, button=r.button)
+            await sender.send(r.chat_id, r.text, button=r.button, photo=r.photo)
 
     async def post_init(app) -> None:  # noqa: ANN001
         app.bot_data["flush_task"] = asyncio.create_task(_flush_loop(ctx, TelegramSender(app.bot)))

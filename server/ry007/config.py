@@ -22,8 +22,8 @@ class Settings:
     dev_endpoints: bool = False
     # RY007-ASSUMPTION: максимальный срок меры по умолчанию 30 дней (ТЗ: «максимум настраиваемый»).
     measure_max_days: int = 30
-    # RY007-ASSUMPTION: код привязки живёт 15 минут.
-    enroll_code_ttl_seconds: int = 900
+    # RY007-ASSUMPTION: код привязки живёт 60 минут: между QR и вводом кода телефон сбрасывается и ставит агента.
+    enroll_code_ttl_seconds: int = 3600
     # RY007-ASSUMPTION: initData принимается на каждом запросе (без сессий), не старше 24 часов.
     init_data_max_age_seconds: int = 86400
     # RY007-ASSUMPTION: данные старше 30 минут считаются устаревшими, состояние — «unknown».
@@ -32,6 +32,10 @@ class Settings:
     enroll_attempts_per_minute: int = 10
     # Ссылка на Mini App для кнопки бота. Нет — кнопки нет.
     miniapp_url: str = ""
+    # Адрес сервера для QR установки (https://host). Пусто — берётся из miniapp_url без /app/.
+    public_url: str = ""
+    # agent_signature_checksum из release-info.txt (SHA-256 сертификата агента, base64url). Пусто — бот QR не выдаёт.
+    agent_signature_checksum: str = ""
     # RY007-ASSUMPTION: часовой пояс новой семьи по умолчанию UTC (бот его не спрашивает; родитель сменит в Mini App).
     default_timezone: str = "UTC"
     # Если список не пуст, /start доступен только этим Telegram ID (закрытый пилот). Пусто — открыто всем.
@@ -69,10 +73,12 @@ class Settings:
             signing_key_id=os.getenv("RY007_SIGNING_KEY_ID", "").strip(),
             dev_endpoints=os.getenv("RY007_DEV_ENDPOINTS", "0").strip() in ("1", "true", "yes"),
             measure_max_days=_int("RY007_MEASURE_MAX_DAYS", 30),
-            enroll_code_ttl_seconds=_int("RY007_ENROLL_CODE_TTL_SECONDS", 900),
+            enroll_code_ttl_seconds=_int("RY007_ENROLL_CODE_TTL_SECONDS", 3600),
             init_data_max_age_seconds=_int("RY007_INIT_DATA_MAX_AGE_SECONDS", 86400),
             unknown_after_seconds=_int("RY007_UNKNOWN_AFTER_SECONDS", 1800),
             miniapp_url=os.getenv("RY007_MINIAPP_URL", "").strip(),
+            public_url=os.getenv("RY007_PUBLIC_URL", "").strip(),
+            agent_signature_checksum=os.getenv("RY007_AGENT_SIGNATURE_CHECKSUM", "").strip(),
             default_timezone=os.getenv("RY007_DEFAULT_TIMEZONE", "UTC").strip() or "UTC",
             bot_allowed_telegram_ids=tuple(int(x) for x in os.getenv("RY007_BOT_ALLOWED_TELEGRAM_IDS", "").replace(" ", "").split(",") if x),
             digest_window_seconds=_int("RY007_DIGEST_WINDOW_SECONDS", 1800),
