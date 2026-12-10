@@ -64,10 +64,11 @@ cmd_verify() {
   [ -n "$apksigner" ] || { err "apksigner не найден в ANDROID_HOME/build-tools."; return 1; }
   out="$("$apksigner" verify --print-certs "$apk")" || { err "apksigner: $apk не проходит проверку подписи."; return 1; }
   local got count
-  # Формат строки зависит от версии apksigner: «Signer #1 certificate SHA-256 digest: …» или, для подписи по
-  # диапазонам SDK (v3.1), «Signer (minSdkVersion=…, maxSdkVersion=…) certificate SHA-256 digest: …». Берём все такие строки,
+  # Формат строки зависит от версии apksigner: «Signer #1 certificate SHA-256 digest: …», для подписи по
+  # диапазонам SDK (v3.1) «Signer (minSdkVersion=…, maxSdkVersion=…) certificate SHA-256 digest: …», а build-tools 37
+  # пишет по схеме подписи: «V2 Signer: certificate SHA-256 digest: …». Берём все такие строки,
   # одинаковые сертификаты считаем одним: разрешён ровно один сертификат.
-  got="$(printf '%s\n' "$out" | sed -nE 's/^Signer[^:]* certificate SHA-256 digest: *([0-9a-fA-F]{64}) *$/\1/p' | tr 'A-F' 'a-f' | sort -u)"
+  got="$(printf '%s\n' "$out" | sed -nE 's/^(V[0-9.]+ )?Signer[^:]*:? certificate SHA-256 digest: *([0-9a-fA-F]{64}) *$/\2/p' | tr 'A-F' 'a-f' | sort -u)"
   count="$(printf '%s\n' "$got" | grep -c . || true)"
   if [ "$count" != 1 ] || [ "$got" != "$want" ]; then
     err "$apk подписан не тем сертификатом (ожидался $want, получено: ${got:-ничего})."

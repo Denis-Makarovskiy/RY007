@@ -34,6 +34,17 @@ run 1 "два разных сертификата" "$A"
 reset; mk 35.0.0 "Signer #1 certificate SHA-256 digest: $A"; mk 37.0.0-rc1 "мусор"
 run 0 "preview build-tools пропускается" "$A"
 
+reset; mk 37.0.0 "V2 Signer: certificate DN: CN=RY007 Agent, O=RY007
+V2 Signer: certificate SHA-256 digest: $A
+V2 Signer: certificate SHA-1 digest: 0000
+V3 Signer: certificate SHA-256 digest: $A"
+run 0 "build-tools 37: строки по схемам подписи V2/V3" "$A"
+run 1 "build-tools 37: чужой сертификат" "$B"
+
+reset; mk 37.0.0 "V2 Signer: certificate SHA-256 digest: $A
+V3 Signer: certificate SHA-256 digest: $B"
+run 1 "build-tools 37: разные сертификаты в V2 и V3" "$A"
+
 reset; mk 34.0.0 "Verifies"
 run 1 "нет строк сертификата" "$A"
 exit $fail
