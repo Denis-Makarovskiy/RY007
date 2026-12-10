@@ -192,7 +192,8 @@ class DeviceStateEvent(_Event):
 class TamperEvent(_Event):
     type: Literal["tamper_attempt"]
     kind: Literal["vpn_disabled", "factory_reset", "developer_mode", "time_changed", "admin_removal", "other",
-                  "signature_invalid", "usage_access_revoked", "safe_mode"]
+                  "signature_invalid", "usage_access_revoked", "safe_mode",
+                  "notification_access_revoked", "accessibility_revoked", "battery_restricted"]
     untrusted_detail: Text(200) = ""
 
 
@@ -238,7 +239,9 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # ADR-005 п. 12: агент реально выдал себе право (причина: имя права); после выкатки - раз на право
                      "permission_grant_applied",
                      # ADR-015: период геолокации принят из политики (причина: минуты); службы геолокации включены владельцем устройства
-                     "location_policy_applied", "location_services_enabled", "location_policy_invalid")
+                     "location_policy_applied", "location_services_enabled", "location_policy_invalid",
+                     # ADR-015: точка получена (причина: fused | network | gps | last) - какой источник работает indoors
+                     "location_fix")
 
 
 class AgentEvent(_Event):

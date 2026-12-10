@@ -12,7 +12,7 @@ function signalText(s) {
     case 'app_installed': return `Установлено приложение «${p.untrusted_app_label || p.untrusted_package}»`;
     case 'location': return 'Получено местоположение';
     case 'device_state': return `Заряд ${p.battery_percent}%${p.charging ? ', на зарядке' : ''}, сеть: ${{ wifi: 'Wi-Fi', mobile: 'мобильная', none: 'нет', unknown: 'неизвестно' }[p.network] || 'неизвестно'}`;
-    case 'tamper_attempt': return `Попытка обхода: ${{ vpn_disabled: 'выключен VPN', factory_reset: 'сброс настроек', developer_mode: 'режим разработчика', time_changed: 'смена времени', admin_removal: 'снятие защиты', other: 'другое' }[p.kind] || 'другое'}`;
+    case 'tamper_attempt': return `Попытка обхода: ${{ vpn_disabled: 'выключен VPN', factory_reset: 'сброс настроек', developer_mode: 'режим разработчика', time_changed: 'смена времени', admin_removal: 'снятие защиты', usage_access_revoked: 'выключен доступ к статистике', notification_access_revoked: 'выключен доступ к уведомлениям', accessibility_revoked: 'выключены спец. возможности', battery_restricted: 'включено ограничение батареи', other: 'другое' }[p.kind] || 'другое'}`;
     case 'red_flag': return 'Красный флажок';
     default: return s.type;
   }

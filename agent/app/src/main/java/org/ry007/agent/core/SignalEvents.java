@@ -155,7 +155,7 @@ public final class SignalEvents {
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
-    /** kind: vpn_disabled | factory_reset | developer_mode | time_changed | admin_removal | other | signature_invalid | usage_access_revoked | safe_mode */
+    /** kind: vpn_disabled | factory_reset | developer_mode | time_changed | admin_removal | other | signature_invalid | usage_access_revoked | safe_mode | notification_access_revoked | accessibility_revoked | battery_restricted */
     public static JSONObject tamper(long atMs, String kind, String detail) {
         try {
             return base("tamper_attempt", atMs).put("kind", kind).put("untrusted_detail", cut(detail, 200));

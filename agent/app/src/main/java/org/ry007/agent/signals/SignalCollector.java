@@ -26,6 +26,7 @@ import org.ry007.agent.core.AccessGuard;
 import org.ry007.agent.core.FrpDecision;
 import org.ry007.agent.core.InstallDiff;
 import org.ry007.agent.core.KeyRotation;
+import org.ry007.agent.core.LocationFallback;
 import org.ry007.agent.core.LocationPolicy;
 import org.ry007.agent.core.SignalEvents;
 import org.ry007.agent.core.TextFile;
@@ -246,24 +247,37 @@ public final class SignalCollector {
         }
         LocationManager lm = (LocationManager) c.getSystemService(Context.LOCATION_SERVICE);
         if (lm == null) return;
-        final Location[] got = new Location[1];
-        String provider = lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ? LocationManager.GPS_PROVIDER
-                : lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ? LocationManager.NETWORK_PROVIDER : null;
-        if (provider == null) {
+        boolean fused = Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER)
+                && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER);
+        List<LocationFallback.Attempt> plan = LocationFallback.plan(fused, lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER),
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER));
+        if (plan.isEmpty()) {
             agent.eventThrottled("enforcement_degraded", "location_off", 24 * 3_600_000L);
             return;
         }
+        Location l = null;
+        String source = null;
         try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                final CountDownLatch done = new CountDownLatch(1);
-                lm.getCurrentLocation(provider, null, Runnable::run, loc -> {
-                    got[0] = loc;
-                    done.countDown();
-                });
-                //noinspection ResultOfMethodCallIgnored
-                done.await(30, TimeUnit.SECONDS);
-            } else {
-                got[0] = lm.getLastKnownLocation(provider);   // RY007-ASSUMPTION: на Android 10 берём последнюю известную точку
+            if (Build.VERSION.SDK_INT >= 30) {   // по очереди: fused, сеть, GPS; первая же точка останавливает перебор
+                for (LocationFallback.Attempt a : plan) {
+                    final Location[] got = new Location[1];
+                    final CountDownLatch done = new CountDownLatch(1);
+                    lm.getCurrentLocation(providerName(a.provider), null, Runnable::run, loc -> {
+                        got[0] = loc;
+                        done.countDown();
+                    });
+                    //noinspection ResultOfMethodCallIgnored
+                    done.await(a.timeoutSeconds, TimeUnit.SECONDS);
+                    if (got[0] != null) {
+                        l = got[0];
+                        source = a.provider;
+                        break;
+                    }
+                }
+            }
+            if (l == null) {   // свежей точки нет: последняя известная, если она не старше max(период, 15) минут
+                l = lastKnown(lm, plan, LocationPolicy.stored(agent.state));
+                if (l != null) source = LocationFallback.LAST;
             }
         } catch (SecurityException e) {
             agent.eventThrottled("enforcement_degraded", "location_permission_missing", 24 * 3_600_000L);
@@ -272,14 +286,32 @@ public final class SignalCollector {
             Thread.currentThread().interrupt();
             return;
         }
-        Location l = got[0];
         if (l == null) {   // сигнал не поймали: метку не ставим, следующий проход попробует снова
             agent.eventThrottled("enforcement_degraded", "location_no_fix", 6 * 3_600_000L);
             return;
         }
+        agent.eventThrottled("location_fix", source, 6 * 3_600_000L);   // петля обратной связи: какой источник работает
         agent.queue.enqueue(SignalEvents.location(agent.eventTime(), l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : -1));
         agent.state.putLong(LocationPolicy.K_SENT_ELAPSED, SystemClock.elapsedRealtime());
         agent.state.putLong(LocationPolicy.K_SENT_SERVER, agent.serverNow());
+    }
+
+    /** Имя провайдера Android по метке из {@link LocationFallback}. FUSED_PROVIDER есть с API 31; план его без API 31 не содержит. */
+    private static String providerName(String label) {
+        if (LocationFallback.FUSED.equals(label)) return LocationManager.FUSED_PROVIDER;
+        if (LocationFallback.NETWORK.equals(label)) return LocationManager.NETWORK_PROVIDER;
+        return LocationManager.GPS_PROVIDER;
+    }
+
+    /** Самая свежая из последних известных точек по источникам плана; годится, только если не старше предела ({@link LocationFallback#acceptLast}). */
+    private static Location lastKnown(LocationManager lm, List<LocationFallback.Attempt> plan, int intervalMin) {
+        Location best = null;
+        for (LocationFallback.Attempt a : plan) {
+            Location x = lm.getLastKnownLocation(providerName(a.provider));
+            if (x != null && (best == null || x.getElapsedRealtimeNanos() > best.getElapsedRealtimeNanos())) best = x;
+        }
+        if (best == null) return null;
+        return LocationFallback.acceptLast(SystemClock.elapsedRealtimeNanos(), best.getElapsedRealtimeNanos(), intervalMin) ? best : null;
     }
 
     // --- счётчики работы (петля обратной связи) ---------------------------------------------------------------------
