@@ -128,6 +128,10 @@ class DeviceStateEvent(_Event):
     safe_mode: bool | None = None
     # S1F: состояние VPN. Старый агент и агент без прохода связи с VPN блок не шлют: тогда «неизвестно».
     vpn: VpnStateBlock | None = None
+    # ADR-009: какой ключ подписи закреплён, знает ли агент ключ-преемника и каким адресом сервера пользуется. Старый агент: «неизвестно».
+    pinned_key_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]{1,64}$")] | None = None
+    successor_key_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]{1,64}$")] | None = None
+    server_url: Annotated[str, StringConstraints(pattern=r"^https?://[A-Za-z0-9.-]{1,200}(:[0-9]{1,5})?$")] | None = None
 
 
 class TamperEvent(_Event):
@@ -161,7 +165,9 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_name_unknown", "vpn_uid_unknown",
                      "vpn_internal_errors",
                      # S3-RELEASE: установка и обновление APK приложения VPN и самого агента (причина: код сбоя или vNN)
-                     "vpn_install_ok", "vpn_install_failed", "agent_update_ok", "agent_update_failed")
+                     "vpn_install_ok", "vpn_install_failed", "agent_update_ok", "agent_update_failed",
+                     # ADR-009: смена ключа подписи и адреса сервера по подписанной политике
+                     "key_rotated", "server_moved", "server_move_failed")
 
 
 class AgentEvent(_Event):

@@ -55,8 +55,10 @@ public final class ControlService extends Service {
         ConfigVault.Stored old = vault.load();
         long lastMs = 0;
         if (old != null) {
-            // ключ и устройство закрепляются один раз (TOFU через агента, как в ADR-005); смена — только переустановкой
-            if (!old.keyId.equals(keyId) || !old.publicKey.equals(publicKey) || !old.deviceId.equals(deviceId)) return ApplyResult.PIN_MISMATCH;
+            // устройство закрепляется один раз. Ключ подписи агент может сменить по подписанной политике (ADR-009): тогда конфигурация
+            // должна проверяться новым ключом ниже; прежний ключ нужен только чтобы прочесть прежнюю конфигурацию (серверное время).
+            // RY007-ASSUMPTION: смену ключа несёт агент (проверенный по UID и сертификату), а не сама конфигурация.
+            if (!old.deviceId.equals(deviceId)) return ApplyResult.PIN_MISMATCH;
             VpnConfigVerifier.Result prev = VpnConfigVerifier.verify(old.responseJson, old.publicKey, old.keyId, old.deviceId, 0);
             if (prev.ok()) lastMs = prev.config.serverTimeMs;
         }

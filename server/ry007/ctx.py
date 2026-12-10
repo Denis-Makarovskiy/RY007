@@ -42,6 +42,7 @@ class Ctx:
     settings: Settings
     db: Database
     signer: Signer | None
+    next_signer: Signer | None = None   # ключ-преемник (ADR-009): объявляется в политике, подписывать им нельзя
     enroll_limiter: RateLimiter = field(init=False)
     mcp_limiter: RateLimiter = field(init=False)
     ui_limiter: RateLimiter = field(init=False)

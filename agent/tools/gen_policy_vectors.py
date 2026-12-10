@@ -5,6 +5,7 @@
 попадает только публичный ключ, приватного в репозитории нет. Меры и идентификаторы выдуманные."""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import secrets
@@ -35,6 +36,9 @@ def _pem(label: str) -> bytes:
 
 def main() -> None:
     pem = _pem("ry007 agent test vectors: signing key")
+    next_pem = _pem("ry007 agent test vectors: successor key")
+    next_id = "ry007-next-test"
+    urls = "https://a.test.invalid,https://B.test.invalid:8443/,https://a.test.invalid"
     other = signing.signer_from_pem(_pem("ry007 agent test vectors: other key"), "other-key")
     with tempfile.TemporaryDirectory() as tmp, clock.frozen(NOW):
         settings = Settings(env="test", db_path=Path(tmp) / "v.sqlite3", telegram_bot_token=f"1234567:{secrets.token_hex(17)}",
@@ -65,6 +69,18 @@ def main() -> None:
             client.post("/v1/parent/family/settings", json={"show_reasons_to_teen": False},
                         headers=env.parent_headers()).raise_for_status()
             no_reasons = client.get("/v1/device/policy", headers=auth).json()
+            # ADR-009: политика с разделом доверия (адреса и ключ-преемник), подписана действующим ключом
+            tmp_next = Path(tmp) / "next.pem"
+            tmp_next.write_bytes(next_pem)
+            trust_settings = dataclasses.replace(settings, server_urls=urls, signing_key_next_file=str(tmp_next),
+                                                 signing_key_next_id=next_id)
+            with TestClient(create_app(trust_settings)) as c2:
+                with_trust = c2.get("/v1/device/policy", headers=auth).json()
+            # политика, подписанная самим преемником (после того как оператор поменял файлы местами), тот же телефон
+            succ_settings = dataclasses.replace(settings, signing_key_pem=next_pem.decode(), signing_key_id=next_id)
+            with TestClient(create_app(succ_settings)) as c3:
+                by_successor = c3.get("/v1/device/policy", headers=auth).json()
+            assert with_trust["key_id"] == valid["key_id"] and by_successor["key_id"] == next_id
             pub = env.signer.public_info()
             env_bytes = signing.b64u_decode(valid["envelope"])
             tampered = json.loads(env_bytes)
@@ -74,8 +90,12 @@ def main() -> None:
                 "note": "Сгенерировано agent/tools/gen_policy_vectors.py настоящим кодом сервера. Данные выдуманные.",
                 "public_key": pub["public_key"], "key_id": pub["key_id"], "server_time": valid["server_time"],
                 "other_public_key": other.public_info()["public_key"],
+                "successor_key_id": next_id,
+                "successor_public_key": signing.signer_from_pem(next_pem, next_id).public_info()["public_key"],
                 "cases": {
                     "valid": valid,
+                    "with_trust": with_trust,
+                    "signed_by_successor": by_successor,
                     "no_reasons": no_reasons,
                     "tampered_envelope": {**valid, "envelope": signing.b64u_encode(tampered_env)},
                     "signature_without_prefix": {**valid, "signature": signing.b64u_encode(env.signer.sk.sign(env_bytes))},

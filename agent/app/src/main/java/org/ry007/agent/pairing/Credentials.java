@@ -9,8 +9,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 /**
- * Привязка: адрес сервера, device_id, токен устройства, закреплённый публичный ключ подписи (TOFU: получен при привязке и
- * дальше не меняется без переустановки; RY007-ASSUMPTION). Хранится зашифрованно (Android Keystore) в noBackupFilesDir.
+ * Привязка: адрес сервера, device_id, токен устройства, закреплённый публичный ключ подписи (TOFU: получен при привязке; дальше
+ * меняется только по подписанной политике: ключ — на ключ-преемника, адрес — на адрес из подписанного списка, ADR-009).
+ * Хранится зашифрованно (Android Keystore) в noBackupFilesDir.
  */
 public final class Credentials {
     public final String serverUrl;
@@ -25,6 +26,16 @@ public final class Credentials {
         this.token = token;
         this.keyId = keyId;
         this.publicKeyB64u = publicKeyB64u;
+    }
+
+    /** Тот же телефон на другом адресе сервера (ADR-009). */
+    public Credentials withServer(String url) {
+        return new Credentials(url, deviceId, token, keyId, publicKeyB64u);
+    }
+
+    /** Тот же телефон с новым закреплённым ключом подписи (ADR-009). */
+    public Credentials withKey(String newKeyId, String newPublicKeyB64u) {
+        return new Credentials(serverUrl, deviceId, token, newKeyId, newPublicKeyB64u);
     }
 
     public enum LoadState { OK, NONE, UNREADABLE }

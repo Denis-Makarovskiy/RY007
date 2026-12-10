@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from starlette.routing import Route
 
-from . import api_dev, api_device, api_miniapp, api_parent, errors, migrations, signing
+from . import api_dev, api_device, api_miniapp, api_parent, errors, migrations, signing, trust
 from .mcp import server as mcp_server
 from .config import Settings
 from .ctx import Ctx
@@ -20,7 +20,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(settings.db_path)
     with db.read() as con:
         migrations.run(con)
-    ctx = Ctx(settings=settings, db=db, signer=signing.load_signer(settings))
+    ctx = Ctx(settings=settings, db=db, signer=signing.load_signer(settings),
+              next_signer=trust.load_next_signer(settings))
     gateway, mcp = mcp_server.build_mount(ctx)
 
     @asynccontextmanager
