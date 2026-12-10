@@ -178,6 +178,95 @@ for i in 1 2 3 4 5 6; do
 done
 check "хранится не больше 3 копий" "[ \"\$(ls $T/w/backup | wc -l | tr -d ' ')\" = 3 ]"
 
+# ---------------------------------------------------------------- два VLESS-входа: проверка по каждому входу
+# Вспомогательное: убрать нашу метку из входа N (0 или 1) или подменить её UUID во всех входах/в одном.
+drop_from_inbound() { jq --argjson n "$2" --arg l "$3" '.inbounds[$n].settings.clients |= map(select(.email != $l))' "$1" > "$1.x" && mv "$1.x" "$1" && chmod 640 "$1"; }
+set_uuid() { jq --arg l "$2" --arg u "$3" '.inbounds |= map(if .settings.clients then .settings.clients |= map(if .email==$l then .id=$u else . end) else . end)' "$1" > "$1.x" && mv "$1.x" "$1" && chmod 640 "$1"; }
+n_in() { jq "[.inbounds[$2].settings.clients[]|select(.email==\"$3\")]|length" "$1"; }
+
+echo "== клиент пропал только со второго входа"
+setup
+printf '%s %s\n%s %s\n' "$L1" "$OURS1" "$L2" "$OURS2" | run apply >/dev/null 2>&1
+drop_from_inbound "$T/w/config.json" 1 "$L1"
+cp "$T/w/config.json" "$T/part.json"
+out="$(run verify 2>&1)"; rc=$?
+check "verify не зелёный (клиент есть в первом входе, но нет во втором)" "[ $rc != 0 ] && grep -q 'во входе in-kz-2 нет' <<<\"\$out\" && grep -q '$L1' <<<\"\$out\""
+out="$(run --dry-run sync 2>&1)"; rc=$?
+check "dry-run sync показывает добавление и ничего не пишет" "[ $rc = 0 ] && grep -q 'dry-run' <<<\"\$out\" && grep -q 'in-kz-2=1' <<<\"\$out\" && cmp -s $T/part.json $T/w/config.json"
+r0="$(reloads)"
+out="$(run sync 2>&1)"; rc=$?
+check "sync вернул клиента во второй вход" "[ $rc = 0 ] && [ \"\$(n_in $T/w/config.json 1 $L1)\" = 1 ] && [ \"\$(n_in $T/w/config.json 0 $L1)\" = 1 ] && [ \"\$(reloads)\" = $((r0+1)) ]"
+check "первый вход и чужие клиенты не изменились, второй изменён только добавлением" "[ \"\$(jq -c '.inbounds[0]' $T/part.json)\" = \"\$(jq -c '.inbounds[0]' $T/w/config.json)\" ] && [ \"\$(foreign_of $T/part.json)\" = \"\$(foreign_of $T/w/config.json)\" ]"
+check "verify зелёный" "run verify >/dev/null 2>&1"
+out="$(run sync 2>&1)"
+check "повторный sync ничего не делает" "grep -q 'на месте' <<<\"\$out\""
+
+echo "== неверный UUID в обоих входах: verify падает, sync и apply отказывают"
+setup
+printf '%s %s\n' "$L1" "$OURS1" | run add >/dev/null 2>&1
+set_uuid "$T/w/config.json" "$L1" "$OURS2"
+cp "$T/w/config.json" "$T/wrong.json"; r0="$(reloads)"; reg0="$(cat $T/w/state/clients.json)"
+out="$(run verify 2>&1)"; rc=$?
+check "verify: другой UUID во всех входах — не согласовано, UUID не напечатан" "[ $rc != 0 ] && grep -q 'другим UUID' <<<\"\$out\" && grep -q 'in-kz-1' <<<\"\$out\" && grep -q 'in-kz-2' <<<\"\$out\" && ! grep -q -e '$OURS1' -e '$OURS2' <<<\"\$out\""
+out="$(run sync 2>&1)"; rc=$?
+check "sync отказывает, файл и реестр не тронуты, перезапуска нет" "[ $rc != 0 ] && grep -q 'другим UUID' <<<\"\$out\" && cmp -s $T/wrong.json $T/w/config.json && [ \"\$(reloads)\" = $r0 ] && [ \"\$(cat $T/w/state/clients.json)\" = \"\$reg0\" ] && ! grep -q -e '$OURS1' -e '$OURS2' <<<\"\$out\""
+out="$(run --dry-run sync 2>&1)"; rc=$?
+check "dry-run sync тоже отказывает" "[ $rc != 0 ] && grep -q 'другим UUID' <<<\"\$out\""
+out="$(echo "$L1 $OURS1" | run apply 2>&1)"; rc=$?
+check "apply с потоком, где UUID не равен тому, что в конфигурации, — отказ без записи" "[ $rc != 0 ] && cmp -s $T/wrong.json $T/w/config.json && [ \"\$(reloads)\" = $r0 ]"
+
+echo "== неверный UUID только во втором входе"
+setup
+printf '%s %s\n' "$L1" "$OURS1" | run add >/dev/null 2>&1
+jq --arg l "$L1" --arg u "$OURS2" '.inbounds[1].settings.clients |= map(if .email==$l then .id=$u else . end)' "$T/w/config.json" > "$T/w/c2" && mv "$T/w/c2" "$T/w/config.json"; chmod 640 "$T/w/config.json"
+out="$(run verify 2>&1)"; rc=$?
+check "verify видит расхождение именно во втором входе" "[ $rc != 0 ] && grep -q 'in-kz-2' <<<\"\$out\" && ! grep -q 'in-kz-1' <<<\"\$out\""
+out="$(run sync 2>&1)"; rc=$?
+check "sync отказывает" "[ $rc != 0 ] && grep -q 'другим UUID' <<<\"\$out\""
+
+echo "== apply: метка в реестре с другим UUID, чем в потоке"
+setup
+printf '%s %s\n' "$L1" "$OURS1" | run add >/dev/null 2>&1
+drop_from_inbound "$T/w/config.json" 0 "$L1"; drop_from_inbound "$T/w/config.json" 1 "$L1"   # конфигурацию стёрли, реестр помнит
+cp "$T/w/config.json" "$T/wiped.json"; r0="$(reloads)"; reg0="$(cat $T/w/state/clients.json)"
+out="$(echo "$L1 $OURS2" | run apply 2>&1)"; rc=$?
+check "apply отказывает: реестр и конфигурация не разойдутся" "[ $rc != 0 ] && grep -q 'другим UUID' <<<\"\$out\" && cmp -s $T/wiped.json $T/w/config.json && [ \"\$(cat $T/w/state/clients.json)\" = \"\$reg0\" ] && [ \"\$(reloads)\" = $r0 ] && ! grep -q '$OURS2' <<<\"\$out\""
+out="$(echo "$L1 $OURS2" | run apply --prune 2>&1)"; rc=$?
+check "apply --prune отказывает до любых записей" "[ $rc != 0 ] && cmp -s $T/wiped.json $T/w/config.json && [ \"\$(reloads)\" = $r0 ]"
+
+echo "== реестр не записался после записи конфигурации"
+setup; cp "$T/w/config.json" "$T/orig.json"
+mkdir -p "$T/w/state/clients.json.new"      # запись реестра упадёт
+out="$(echo "$L1 $OURS1" | run add 2>&1)"; rc=$?
+check "конфигурация возвращена из копии, ошибка внятная, UUID нет" "[ $rc != 0 ] && cmp -s $T/orig.json $T/w/config.json && grep -q 'реестр' <<<\"\$out\" && grep -q 'возвращена' <<<\"\$out\" && ! grep -q '$OURS1' <<<\"\$out\" && [ \"\$(reloads)\" = 2 ]"
+
+# ---------------------------------------------------------------- UUID не в аргументах команд
+echo "== ни один UUID не попадает в аргументы процессов"
+setup
+mkdir -p "$T/shim"; : > "$T/argv.log"
+for c in jq cp mv cmp tr sha256sum flock chmod chown mktemp cat grep wc ls xargs rm date sort sed awk head tail stat mkdir dirname; do
+  real="$(command -v "$c" 2>/dev/null || true)"
+  [ -n "$real" ] && [ -x "$real" ] || continue
+  printf '#!/bin/bash\nprintf "%%s" "%s" >> "%s"; for a in "$@"; do printf " [%%s]" "$a" >> "%s"; done; echo >> "%s"\nexec "%s" "$@"\n' "$c" "$T/argv.log" "$T/argv.log" "$T/argv.log" "$real" > "$T/shim/$c"
+  chmod +x "$T/shim/$c"
+done
+# xray-заглушка с журналом аргументов
+printf '#!/usr/bin/env bash\necho "xray $*" >> "%s"\nexec "%s" "$@"\n' "$T/argv.log" "$T/xray" > "$T/xray-logged"; chmod +x "$T/xray-logged"
+export RY007_XRAY_BIN="$T/xray-logged"
+srun() { PATH="$T/shim:$PATH" bash "$SCRIPT" "$@"; }
+check "канарейка: shim действительно логирует аргументы" "PATH=$T/shim:\$PATH jq -n --arg x CANARY-$OURS1 '1' >/dev/null && grep -q 'CANARY-$OURS1' $T/argv.log"
+: > "$T/argv.log"
+printf '%s %s\n%s %s\n' "$L1" "$OURS1" "$L2" "$OURS2" | srun apply >/dev/null 2>&1
+echo "$L1 $OURS1" | srun --dry-run add >/dev/null 2>&1
+printf '%s %s\n' "$L2" "$OURS2" | srun apply --prune >/dev/null 2>&1
+printf '%s %s\n' "$L1" "$OURS1" | srun add >/dev/null 2>&1
+drop_from_inbound "$T/w/config.json" 1 "$L2"
+srun sync >/dev/null 2>&1; srun verify >/dev/null 2>&1; srun list >/dev/null 2>&1; srun remove "$L2" >/dev/null 2>&1
+echo "$L1 $FOREIGN1" | srun add >/dev/null 2>&1
+check "лог аргументов не пуст (сценарии действительно шли)" "[ \$(wc -l < $T/argv.log) -gt 40 ]"
+check "в аргументах нет ни наших, ни чужих UUID" "! grep -q -i -e '$OURS1' -e '$OURS2' -e '$FOREIGN1' -e '$FOREIGN2' -e '$FOREIGN3' $T/argv.log"
+export RY007_XRAY_BIN="$T/xray"
+
 echo
 echo "итого: успешно $pass, провалено $failn"
 [ "$failn" = 0 ]

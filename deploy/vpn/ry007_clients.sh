@@ -16,8 +16,12 @@
 #     клиента возвращает файл побайтно прежним (тест).
 #  2. Перед записью: резервная копия, xray run -test на новом файле. Не прошёл — прежний файл не тронут.
 #  3. После перезапуска Xray должен быть active; иначе возврат копии и повторный перезапуск.
-#  4. UUID читаются только из stdin (не из аргументов и не с терминала), в аргументы jq и на экран не попадают, в сообщениях их нет.
+#  4. UUID читаются только из stdin (не из аргументов и не с терминала), в аргументы ЛЮБЫХ команд (jq, cp, mv...) и на экран не
+#     попадают, в сообщениях их нет: данные с UUID передаются в jq через --slurpfile <(...) или stdin (тест с логом аргументов).
 #  5. --dry-run ничего не пишет и не перезапускает, печатает план.
+#  7. Согласованность проверяется ПО КАЖДОМУ VLESS-входу отдельно (на общем сервере их два: список клиентов один и тот же):
+#     каждый клиент реестра должен быть в каждом входе с тем же UUID. Нет в одном входе — sync добавляет только туда.
+#     Метка с другим UUID в любом входе (или в реестре) — отказ без записи, команда завершается с ошибкой.
 #  6. Свой реестр (state-dir/clients.json, 0600) — источник правды для sync: чужой скрипт может заменить весь список клиентов
 #     в конфигурации, sync возвращает наших.
 set -euo pipefail
@@ -35,6 +39,7 @@ LOCK_FILE="${RY007_VPN_LOCK:-/run/lock/ry007-vpn-clients.lock}"
 KEEP_BACKUPS="${RY007_VPN_KEEP_BACKUPS:-20}"
 DRY=0
 LAST_BACKUP=""
+CONFIG_CHANGED=0
 BASE_SUM=""
 
 die() { echo "ОШИБКА: $*" >&2; exit 1; }
@@ -81,6 +86,23 @@ own_labels() { jq -r --arg p "$PREFIX" '[ '"$JQ_VLESS"' | .settings.clients[] | 
 foreign_count() { jq --arg p "$PREFIX" '[ '"$JQ_VLESS"' | .settings.clients[] | select(((.email // "")|startswith($p))|not) ] | length' "$1"; }
 inbound_count() { jq '[ '"$JQ_VLESS"' ] | length' "$1"; }
 
+# jq с JSON-массивом $1 как $reg[0]. Данные идут через --slurpfile <(...): в argv попадает только /dev/fd/N, а не UUID.
+jq_reg() { local reg="$1"; shift; jq --slurpfile reg <(printf '%s\n' "$reg") "$@"; }
+
+# Расхождения реестра ($1, JSON [{label,user_id}]) с каждым VLESS-входом конфигурации $2.
+# Строки «missing<TAB>вход<TAB>метка» и «mismatch<TAB>вход<TAB>метка». UUID не печатается.
+inbound_diff() {
+  jq_reg "$1" -r '
+    $reg[0] as $r
+    | [ (.inbounds // []) | to_entries[] | select(.value.protocol=="vless" and ((.value.settings.clients|type)=="array")) ] as $ins
+    | $ins[] | (.value.tag // ("#" + (.key|tostring))) as $t | .value.settings.clients as $cl
+    | $r[] | . as $a
+    | ( [ $cl[] | select(.email == $a.label) ] ) as $m
+    | if ($m|length)==0 then "missing\t\($t)\t\($a.label)"
+      elif ($m | any(.[]; ((.id // "")|ascii_downcase) != $a.user_id)) then "mismatch\t\($t)\t\($a.label)"
+      else empty end' "$2"
+}
+
 lock() {
   if [ "$DRY" = 1 ]; then return 0; fi
   mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
@@ -95,13 +117,14 @@ load_registry() { # JSON реестра; нет файла — []
 }
 
 save_registry() { # stdin -> реестр (0600), с копией прежнего
+  # Возврат 1 с сообщением (не die): вызывающий после записи конфигурации должен успеть вернуть согласованность.
   if [ "$DRY" = 1 ]; then cat >/dev/null; return 0; fi
-  (umask 077; mkdir -p "$STATE_DIR"; cat > "$REGISTRY.new")
-  jq -e 'type=="array" and all(.[]; (.label|test("^ry007-[0-9a-f]{12}$")) and (.user_id|type=="string"))' "$REGISTRY.new" >/dev/null \
-    || { rm -f "$REGISTRY.new"; die "внутренняя ошибка реестра"; }
-  chmod 600 "$REGISTRY.new"
-  if [ -f "$REGISTRY" ]; then cp -p "$REGISTRY" "$REGISTRY.prev"; fi
-  mv -f "$REGISTRY.new" "$REGISTRY"
+  (umask 077; mkdir -p "$STATE_DIR" && cat > "$REGISTRY.new") || { warn "не могу записать реестр $REGISTRY.new"; return 1; }
+  jq -e 'type=="array" and all(.[]; (.label|test("^ry007-[0-9a-f]{12}$")) and (.user_id|type=="string"))' "$REGISTRY.new" >/dev/null 2>&1 \
+    || { rm -f "$REGISTRY.new"; warn "внутренняя ошибка реестра"; return 1; }
+  chmod 600 "$REGISTRY.new" || return 1
+  if [ -f "$REGISTRY" ]; then cp -p "$REGISTRY" "$REGISTRY.prev" || return 1; fi
+  mv -f "$REGISTRY.new" "$REGISTRY" || { warn "не могу заменить реестр $REGISTRY"; return 1; }
 }
 
 do_backup() { # копия текущей конфигурации; хранится KEEP_BACKUPS наших копий
@@ -124,11 +147,12 @@ reload_xray() {
 is_active() {
   if [ -n "$ACTIVE_CMD" ]; then bash -c "$ACTIVE_CMD" >/dev/null 2>&1; else systemctl is-active --quiet "$XRAY_UNIT"; fi
 }
-wait_active() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do if is_active; then return 0; fi; sleep "${RY007_WAIT_STEP:-1}"; done; return 1; }
+wait_active() { local _; for _ in 1 2 3 4 5 6 7 8 9 10; do if is_active; then return 0; fi; sleep "${RY007_WAIT_STEP:-1}"; done; return 1; }
 
 # Записать новую конфигурацию из файла $1 вместо $CONFIG: проверки, копия, перезапуск, откат.
 commit_config() {
   local new="$1" before after
+  LAST_BACKUP=""; CONFIG_CHANGED=0
   before="$(foreign_snapshot "$CONFIG")"; after="$(foreign_snapshot "$new")"
   if [ "$before" != "$after" ]; then rm -f "$new"; die "проверка: чужие записи изменились бы; ничего не записано (ошибка скрипта, сообщите)"; fi
   if ! xray_test "$new"; then rm -f "$new"; die "xray run -test отверг новую конфигурацию; прежняя не тронута"; fi
@@ -139,6 +163,7 @@ commit_config() {
   # общего замка с чужим скриптом нет: сверяем с тем, на чём считали
   if [ -n "$BASE_SUM" ] && [ "$(sha256sum < "$CONFIG")" != "$BASE_SUM" ]; then rm -f "$new"; die "конфигурацию изменил кто-то другой во время работы; повторите команду"; fi
   mv -f "$new" "$CONFIG"
+  CONFIG_CHANGED=1
   if ! reload_xray || ! wait_active; then
     warn "Xray не поднялся с новой конфигурацией, возвращаю копию"
     cp -p "$LAST_BACKUP" "$CONFIG"
@@ -150,11 +175,11 @@ commit_config() {
 
 new_tmp() { (umask 077; mktemp "$(dirname "$CONFIG")/.ry007-clients.XXXXXX" 2>/dev/null || mktemp); }
 
-# jq-фильтр: добавить клиентов из переменной окружения RY007_ADD (JSON [{label,user_id}]) в каждый VLESS-вход, где метки ещё нет.
-# Переменная окружения, а не --arg: аргументы видны в /proc/*/cmdline.
+# jq-фильтр (запускать через jq_reg): добавить клиентов $reg[0] (JSON [{label,user_id}]) в каждый VLESS-вход, где метки ещё нет.
+# Данные не в --arg/--argjson: аргументы видны в /proc/*/cmdline.
 add_filter() {
   cat <<'JQ'
-(env.RY007_ADD | fromjson) as $add
+$reg[0] as $add
 | (.inbounds) |= map(
     if (.protocol=="vless" and ((.settings.clients|type)=="array")) then
       .settings.clients as $cur
@@ -193,34 +218,56 @@ read_pairs() {
 
 check_no_uuid_clash() { # $1 — JSON новых; тот же UUID у чужого клиента — отказ
   local clash
-  clash="$(RY007_ADD="$1" jq -r --arg p "$PREFIX" '
-    (env.RY007_ADD | fromjson) as $add
+  clash="$(jq_reg "$1" -r --arg p "$PREFIX" '
+    $reg[0] as $add
     | [ '"$JQ_VLESS"' | .settings.clients[] | select(((.email // "")|startswith($p))|not) | (.id|ascii_downcase) ] as $foreign
     | [ $add[] | select(.user_id as $u | $foreign | index($u)) | .label ] | .[]' "$CONFIG")"
   if [ -n "$clash" ]; then die "UUID клиента $clash совпал с чужим клиентом; ничего не изменено"; fi
 }
 
+# Отказ без записи, если метка из $1 (JSON [{label,user_id}]) уже есть с ДРУГИМ UUID в реестре или в любом VLESS-входе.
+# Иначе конфигурация и реестр разошлись бы (или клиент в одном входе работал бы не с тем UUID). UUID не печатается.
+check_additions() {
+  local pairs="$1" bad="" kind t l
+  while IFS= read -r l; do if [ -n "$l" ]; then bad+=" $l(реестр)"; fi; done < <(
+    jq_reg "$pairs" -r '. as $r | $reg[0][] | select(. as $a | $r | any(.[]; .label==$a.label and .user_id != $a.user_id)) | .label' <<<"$(load_registry)")
+  while IFS=$'\t' read -r kind t l; do
+    if [ "$kind" = mismatch ]; then bad+=" $l(вход $t)"; fi
+  done < <(inbound_diff "$pairs" "$CONFIG")
+  if [ -n "$bad" ]; then die "уже есть с другим UUID:$bad; ничего не записано; для замены сначала remove (или разберите расхождение вручную)"; fi
+}
+
+# Конфигурация уже записана, а реестр записать не удалось: вернуть прежнюю конфигурацию (в том же замке) или сказать, как.
+restore_after_registry_failure() {
+  if [ "$CONFIG_CHANGED" = 1 ] && [ -n "$LAST_BACKUP" ]; then
+    warn "реестр не записан после изменения конфигурации; возвращаю копию"
+    if cp -p "$LAST_BACKUP" "$CONFIG" && reload_xray && wait_active; then
+      die "реестр $REGISTRY не записан; прежняя конфигурация возвращена из копии; исправьте причину и повторите команду"
+    fi
+    die "реестр $REGISTRY не записан И вернуть конфигурацию не удалось. Вручную (root): cp -p $LAST_BACKUP $CONFIG && systemctl restart $XRAY_UNIT; затем ry007-clients verify"
+  fi
+  die "реестр $REGISTRY не записан; конфигурация не менялась; исправьте причину и повторите команду"
+}
+
 apply_additions() { # $1 — JSON [{label,user_id}] -> конфигурация, затем реестр
-  local pairs="$1" new reg n_new mism
+  local pairs="$1" new reg n_new d
   if [ "$(inbound_count "$CONFIG")" -eq 0 ]; then die "в конфигурации нет VLESS-входов с клиентами"; fi
   check_no_uuid_clash "$pairs"
-  mism="$(RY007_ADD="$pairs" jq -r '
-    (env.RY007_ADD | fromjson) as $add
-    | [ '"$JQ_VLESS"' | .settings.clients[] ] as $cl
-    | [ $add[] | . as $a | select($cl | any(.[]; .email==$a.label and (.id|ascii_downcase) != $a.user_id)) | .label ] | unique | .[]' "$CONFIG")"
-  if [ -n "$mism" ]; then die "клиент $mism уже есть с другим UUID; для замены сначала remove"; fi
+  check_additions "$pairs"
   BASE_SUM="$(sha256sum < "$CONFIG")"
+  d="$(inbound_diff "$pairs" "$CONFIG")"
+  n_new=0; if [ -n "$d" ]; then n_new="$(grep -c '^missing' <<<"$d" || true)"; fi
   new="$(new_tmp)"
-  RY007_ADD="$pairs" jq "$(add_filter)" "$CONFIG" > "$new" || { rm -f "$new"; die "jq не смог собрать конфигурацию"; }
-  n_new=$(( $(own_labels "$new" | wc -l) - $(own_labels "$CONFIG" | wc -l) ))
-  reg="$(jq -c --argjson add "$pairs" '. as $r | $r + [ $add[] | select(.label as $l | ($r|any(.[]; .label==$l))|not) ]' <<<"$(load_registry)")"
+  jq_reg "$pairs" "$(add_filter)" "$CONFIG" > "$new" || { rm -f "$new"; die "jq не смог собрать конфигурацию"; }
+  reg="$(jq_reg "$pairs" -c '. as $r | $r + [ $reg[0][] | select(.label as $l | ($r|any(.[]; .label==$l))|not) ]' <<<"$(load_registry)")"
   if [ "$DRY" = 1 ]; then
-    plan "добавить клиентов RY007: $n_new (метки: $(jq -r '[.[].label]|join(", ")' <<<"$pairs"))"
+    plan "добавить записей клиентов RY007 (вход × метка): $n_new (метки: $(jq -r '[.[].label]|join(", ")' <<<"$pairs"))"
+    if [ -n "$d" ]; then plan "по входам: $(awk -F'\t' '$1=="missing"{c[$2]++} END{for(k in c) printf "%s=%d ", k, c[k]}' <<<"$d")"; fi
     plan "чужих клиентов, которые не меняются: $(foreign_count "$CONFIG"); проверка xray run -test; копия; перезапуск $XRAY_UNIT"
     rm -f "$new"; return 0
   fi
   commit_config "$new"
-  save_registry <<<"$reg"
+  save_registry <<<"$reg" || restore_after_registry_failure
 }
 
 remove_label() {
@@ -235,9 +282,9 @@ remove_label() {
   if [ "$DRY" = 1 ]; then plan "убрать клиента $label (чужие не меняются), xray run -test, копия, перезапуск $XRAY_UNIT"; rm -f "$new"; return 0; fi
   # из реестра убираем первым: при сбое лучше лишний клиент в конфигурации (его покажет verify), чем воскрешение отозванного
   reg_before="$(load_registry)"
-  load_registry | jq -c --arg l "$label" 'map(select(.label != $l))' | save_registry
+  load_registry | jq -c --arg l "$label" 'map(select(.label != $l))' | save_registry || { rm -f "$new"; die "реестр не записан; конфигурация не менялась"; }
   if ! ( commit_config "$new" ); then
-    printf '%s\n' "$reg_before" | save_registry
+    printf '%s\n' "$reg_before" | save_registry || warn "реестр не удалось вернуть; запустите verify"
     exit 1
   fi
   echo "убран $label"
@@ -251,9 +298,10 @@ cmd_apply() {
   lock
   pairs="$(read_pairs 0)"
   if [ "$(jq '[.[].label] | length != (unique|length)' <<<"$pairs")" = true ]; then die "в потоке повторяется метка"; fi
+  check_additions "$pairs"   # отказ до любых записей, в том числе до prune
   if [ "$prune" = 1 ]; then
     # убрать наши метки из реестра, которых нет в потоке (пустой поток отвергнут в read_pairs)
-    gone="$(jq -r --argjson cur "$pairs" '($cur|map(.label)) as $keep | .[] | select(.label as $l | ($keep|index($l))|not) | .label' <<<"$(load_registry)")"
+    gone="$(jq_reg "$pairs" -r '($reg[0]|map(.label)) as $keep | .[] | select(.label as $l | ($keep|index($l))|not) | .label' <<<"$(load_registry)")"
     for l in $gone; do remove_label "$l"; done
   fi
   apply_additions "$pairs"
@@ -265,31 +313,33 @@ cmd_remove() {
 }
 
 cmd_sync() {
-  local reg missing
+  local reg d kind t l
   lock
   reg="$(load_registry)"
   if [ "$(jq length <<<"$reg")" -eq 0 ]; then echo "реестр пуст, синхронизировать нечего"; return 0; fi
-  missing="$(RY007_ADD="$reg" jq -r '
-    (env.RY007_ADD | fromjson) as $add
-    | [ '"$JQ_VLESS"' | .settings.clients[] | .email ] as $have
-    | [ $add[] | select(.label as $l | ($have|index($l))|not) | .label ] | unique | .[]' "$CONFIG")"
-  if [ -z "$missing" ]; then echo "все клиенты RY007 из реестра на месте"; return 0; fi
-  warn "в конфигурации не хватает клиентов RY007 (вероятно, список заменил другой скрипт): $(tr '\n' ' ' <<<"$missing")"
+  check_additions "$reg"   # метка с другим UUID в любом входе — отказ, ничего не пишем
+  d="$(inbound_diff "$reg" "$CONFIG")"
+  if [ -z "$d" ]; then echo "все клиенты RY007 из реестра на месте во всех VLESS-входах"; return 0; fi
+  while IFS=$'\t' read -r kind t l; do warn "во входе $t не хватает клиента $l (вероятно, список заменил другой скрипт)"; done <<<"$d"
   apply_additions "$reg"
 }
 
 cmd_verify() {
-  local rc=0 l
+  local rc=0 l kind t reg
+  reg="$(load_registry)"
+  while IFS=$'\t' read -r kind t l; do
+    case "$kind" in
+      missing) echo "в реестре есть $l, а во входе $t нет (запустите sync)"; rc=1;;
+      mismatch) echo "во входе $t клиент $l с другим UUID, чем в реестре (sync откажет; разберите вручную)"; rc=1;;
+    esac
+  done < <(inbound_diff "$reg" "$CONFIG")
   while IFS= read -r l; do
     if [ -z "$l" ]; then continue; fi
-    if ! load_registry | jq -e --arg l "$l" 'any(.[]; .label==$l)' >/dev/null; then echo "в конфигурации есть $l, а в реестре нет"; rc=1; fi
+    if ! jq -e --arg l "$l" 'any(.[]; .label==$l)' <<<"$reg" >/dev/null; then echo "в конфигурации есть $l, а в реестре нет"; rc=1; fi
   done < <(own_labels "$CONFIG")
-  while IFS= read -r l; do
-    if ! own_labels "$CONFIG" | grep -qx "$l"; then echo "в реестре есть $l, а в конфигурации нет (запустите sync)"; rc=1; fi
-  done < <(load_registry | jq -r '.[].label')
   if [ "$(inbound_count "$CONFIG")" -eq 0 ]; then echo "нет VLESS-входов"; rc=1; fi
   if ! xray_test "$CONFIG"; then echo "xray run -test отверг текущую конфигурацию"; rc=1; fi
-  if [ "$rc" = 0 ]; then echo "verify: согласовано (чужих клиентов: $(foreign_count "$CONFIG"))"; fi
+  if [ "$rc" = 0 ]; then echo "verify: согласовано (VLESS-входов: $(inbound_count "$CONFIG"), клиентов RY007 в реестре: $(jq length <<<"$reg"), чужих клиентов: $(foreign_count "$CONFIG"))"; fi
   return "$rc"
 }
 
