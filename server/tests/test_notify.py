@@ -101,6 +101,19 @@ def test_tamper_notified_once_immediately(env, device):
     assert len(s.sent) == 1
 
 
+import pytest
+
+
+@pytest.mark.parametrize("kind,word", [("notification_access_revoked", "уведомлениям"), ("accessibility_revoked", "специальных возможностей"),
+                                       ("battery_restricted", "ограничение батареи")])
+def test_new_tamper_kinds_notify_parent(env, device, kind, word):
+    post(env, device, [{"type": "tamper_attempt", "occurred_at": clock.iso(clock.now()), "kind": kind}])
+    assert [k for k, _ in rows(env)] == ["tamper"]
+    s = FakeSender()
+    flush(env, s)
+    assert len(s.sent) == 1 and word in s.sent[0][1]
+
+
 def test_non_flag_signals_make_no_notifications(env, device):
     post(env, device, [{"type": "app_installed", "occurred_at": clock.iso(clock.now()), "untrusted_package": "com.example.x"}])
     assert rows(env) == []

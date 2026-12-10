@@ -65,6 +65,8 @@ public final class OwnerBaseline {
         restrictions.add(UserManager.DISALLOW_ADD_USER);
         restrictions.add(UserManager.DISALLOW_ADD_MANAGED_PROFILE);
         restrictions.add(UserManager.DISALLOW_CONFIG_DATE_TIME);
+        restrictions.add(UserManager.DISALLOW_NETWORK_RESET);   // сброс сети снёс бы VPN и настройки Wi-Fi
+        if (Build.VERSION.SDK_INT >= 29) restrictions.add(UserManager.DISALLOW_CONFIG_PRIVATE_DNS);   // свой DNS обходил бы меры
         // Отладка по USB и режим разработчика: по умолчанию запрещены; для разработки отключаются (DebugAccess).
         String debug = UserManager.DISALLOW_DEBUGGING_FEATURES;
         boolean lock = DebugAccess.lockdown(agent);

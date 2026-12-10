@@ -46,6 +46,7 @@ public final class Boot {
         try {
             checkClockJump(agent);
             checkUsageAccess(agent);
+            checkBattery(agent);
             checkRedFlags(agent);
             new Enforcer(agent).tick();
             long last = agent.state.getLong("last_sync_wall_ms", 0);
@@ -87,13 +88,33 @@ public final class Boot {
             }
         }
         boolean wasNacc = "1".equals(agent.state.get("rf_nacc_was")), wasA11y = "1".equals(agent.state.get("rf_a11y_was"));
-        if (wasNacc && !nacc) agent.event("rf_listener_down", "access_revoked", 1);
-        if (wasA11y && !a11y) agent.event("rf_a11y_down", "access_revoked", 1);
+        if (wasNacc && !nacc) {
+            agent.event("rf_listener_down", "access_revoked", 1);
+            agent.tamper("notification_access_revoked", "");   // владелец устройства не может закрепить этот доступ: сообщаем родителю
+        }
+        if (wasA11y && !a11y) {
+            agent.event("rf_a11y_down", "access_revoked", 1);
+            agent.tamper("accessibility_revoked", "");
+        }
         if (nacc != wasNacc) agent.state.put("rf_nacc_was", nacc ? "1" : "0");
         if (a11y != wasA11y) agent.state.put("rf_a11y_was", a11y ? "1" : "0");
         RedFlagAccessibilityService.refresh();   // список мессенджеров мог измениться в политике
         String missing = SetupChecklist.missingCode(SetupChecklist.build(SetupFacts.read(agent), agent.vendor));
         if (!missing.isEmpty()) agent.eventThrottled("setup_incomplete", missing, 24 * 3_600_000L);
+    }
+
+    /**
+     * Ограничение батареи (Xiaomi/HyperOS и Android): владелец устройства закрепить исключение не может. Было без ограничения, стало
+     * с ограничением: родителю tamper battery_restricted. Только после привязки.
+     */
+    private static void checkBattery(Agent agent) {
+        if (agent.credentials() == null || agent.revoked()) return;
+        android.os.PowerManager pm = (android.os.PowerManager) agent.context.getSystemService(Context.POWER_SERVICE);
+        if (pm == null) return;
+        boolean ok = pm.isIgnoringBatteryOptimizations(agent.context.getPackageName());
+        boolean was = "1".equals(agent.state.get("battery_was_unrestricted"));
+        if (was && !ok) agent.tamper("battery_restricted", "");
+        if (ok != was) agent.state.put("battery_was_unrestricted", ok ? "1" : "0");
     }
 
     private static void checkUsageAccess(Agent agent) {
