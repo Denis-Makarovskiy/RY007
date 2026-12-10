@@ -6,7 +6,7 @@
 Искать числовой ID аккаунта через People API слишком сложно.
 
 **Решение.**
-1. В Mini App («Настройки», «Защита от сброса») кнопка «Войти через Google». Сервер выдаёт одноразовую ссылку (`POST /v1/parent/family/frp-google-link`,
+1. В Mini App («Настройки», «Защита от сброса») кнопка «Привязать аккаунт». После выбора аккаунта в списке Google экран Mini App сам замечает привязку (опрос каждые 3 с, до 10 минут) — возвращаться и нажимать ничего не нужно. Сервер выдаёт одноразовую ссылку (`POST /v1/parent/family/frp-google-link`,
    билет на 10 минут, не больше 10 в час на родителя), Mini App открывает её во внешнем браузере (`Telegram.WebApp.openLink`).
 2. `GET /v1/public/frp/google/start` → вход Google (OpenID Connect, код авторизации, PKCE S256, `openid email`, `prompt=select_account`).
    `GET /v1/public/frp/google/callback` меняет код на `id_token`, проверяет подпись RS256 по JWKS Google, `iss`, `aud`, `exp`, `iat`, `nonce`,

@@ -339,16 +339,17 @@ async function main() {
     await pg.goto(`${base}/app/?mock=1&fresh=4&mock_google=1#/settings`);
     await pg.waitForSelector('#frp-card');
     assert.equal(await pg.locator('#frp-help').count(), 0);   // инструкции про People API нет
-    assert.match(await pg.locator('#frp-google').innerText(), /Войти через Google/);
+    assert.match(await pg.locator('#frp-google').innerText(), /Привязать аккаунт/);
     await pg.click('#frp-google');
-    await pg.waitForSelector('#frp-google-reload');
+    await pg.waitForSelector('#frp-google-wait');
     assert.deepEqual(await pg.evaluate(() => window.__opened), ['https://example.invalid/v1/public/frp/google/start?ticket=mock']);   // без Telegram — обычное окно
-    await pg.click('#frp-google-reload');
+    // ничего не нажимаем: экран сам замечает привязку
+    await flashIs(pg, 'Аккаунт привязан');
     await pg.waitForFunction(() => /gmail/.test((document.querySelector('[data-kv="frp-server"]') || {}).textContent || ''));
     assert.match(await kvOf(pg, 'frp-server'), /1 \(d\*\*\*@gmail\.com\)/);
     assert.ok((await pg.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/frp-google-link').length)) === 1);
     await pg.close();
-    step('защита от сброса: вход через Google без ввода ID');
+    step('защита от сброса: «Привязать аккаунт», дальше всё само');
     await pc.close(); await pa.close();
     // на экране устройства те же статусы
     const pd = await ctx.newPage();

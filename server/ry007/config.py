@@ -27,7 +27,7 @@ class Settings:
     # ID выделенных Google-аккаунтов для защиты от сброса (ADR-010): числа через запятую. Личные данные: только окружение, repr скрыт.
     frp_account_ids: str = field(default="", repr=False)
     # Вход Google для защиты от сброса (ADR-014): клиент OAuth «Веб-приложение» в Google Cloud. Секрет только в окружении, repr скрыт.
-    # Оба пусты — кнопки «Войти через Google» нет, остаётся ввод ID вручную. Адрес возврата: <RY007_PUBLIC_URL>/v1/public/frp/google/callback.
+    # Оба пусты — кнопки «Привязать аккаунт» нет, остаётся ввод ID вручную. Адрес возврата: <RY007_PUBLIC_URL>/v1/public/frp/google/callback.
     google_oauth_client_id: str = ""
     google_oauth_client_secret: str = field(default="", repr=False)
     dev_endpoints: bool = False

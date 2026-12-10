@@ -95,7 +95,7 @@ def test_full_flow_adds_account_and_signed_policy(g) -> None:  # noqa: ANN001
     assert _protection(env)["google_login"] is True
     q = _start(env, state, _link(env))
     r = env.client.get("/v1/public/frp/google/callback", params={"state": q["state"][0], "code": "abc"})
-    assert r.status_code == 200 and "Аккаунт добавлен" in r.text
+    assert r.status_code == 200 and "Аккаунт привязан" in r.text
     # PKCE: verifier, отправленный в Google, соответствует challenge из адреса входа
     assert frp_google.challenge_of(state["posts"][0]["code_verifier"]) == q["code_challenge"][0]
     p = _protection(env)
@@ -131,7 +131,7 @@ def test_other_browser_cannot_finish(g) -> None:  # noqa: ANN001
     assert r.status_code == 400 and not state["posts"]
     # и не сжёг билет: родной браузер завершает
     r = env.client.get("/v1/public/frp/google/callback", params={"state": q["state"][0], "code": "abc"})
-    assert "Аккаунт добавлен" in r.text
+    assert "Аккаунт привязан" in r.text
 
 
 @pytest.mark.parametrize("over, reason", [
