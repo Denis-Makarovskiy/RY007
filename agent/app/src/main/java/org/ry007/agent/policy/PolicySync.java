@@ -5,6 +5,7 @@ import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.AccessGuard;
 import org.ry007.agent.core.EnforcementPlan;
 import org.ry007.agent.core.KeyRotation;
+import org.ry007.agent.core.LocationPolicy;
 import org.ry007.agent.core.PolicyEnvelope;
 import org.ry007.agent.core.PolicyVerifier;
 import org.ry007.agent.core.SafeModeGuard;
@@ -87,12 +88,28 @@ public final class PolicySync {
         agent.state.putLong("last_policy_server_ms", env.serverTimeMs);
         agent.state.putLong("last_policy_at_ms", env.serverTimeMs);
         agent.state.put("last_policy_version", env.version);
+        applyLocation(env);   // ADR-015: период геолокации; до OwnerBaseline, чтобы службы и запрет настроек шли за новым периодом
         OwnerBaselineReport.report(agent, OwnerBaseline.apply(agent));
         applyAccessCode(env);   // ADR-012: параметры кода доступа к приложению; раздела нет - код снят
         FrpPolicy.apply(agent, env.frpAccounts);   // ADR-010: защита от сброса; пустой список ничего не снимает
         Outcome out = apply(env, v.envelopeJson);
         ServerMove.tryMove(agent, cr);   // плановый переезд: первый адрес подписанного списка не совпадает с текущим
         return out;
+    }
+
+    /** Период геолокации из проверенной политики. Нет раздела или он негоден: прежнее значение остаётся (QR только начальное). */
+    private void applyLocation(PolicyEnvelope env) {
+        try {
+            if (env.locationIntervalMin == LocationPolicy.INVALID) {
+                agent.eventThrottled("location_policy_invalid", "section_missing_or_bad", 24 * 3_600_000L);
+                return;
+            }
+            if (LocationPolicy.apply(agent.state, env.locationIntervalMin)) {
+                agent.event("location_policy_applied", String.valueOf(env.locationIntervalMin), 1);
+            }
+        } catch (RuntimeException e) {
+            AgentLog.e("location policy apply failed", e);
+        }
     }
 
     /** Код доступа из проверенной политики (на каждом проходе: версия политики от кода не зависит). Кода и хеша в событиях нет. */

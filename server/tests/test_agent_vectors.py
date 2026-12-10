@@ -49,9 +49,9 @@ def test_access_code_vectors_for_agent():
     rec = json.loads(signing.b64u_decode(cases["with_access_code"]["envelope"]))["device"]["access_code"]
     assert access_code.verify_record(v["access_code_plain"], rec) and not access_code.verify_record("000000", rec)
     both = json.loads(signing.b64u_decode(cases["with_access_code_and_frp"]["envelope"]))["device"]
-    assert set(both) == {"access_code", "frp_accounts", "red_flags"}
+    assert set(both) == {"access_code", "frp_accounts", "location", "red_flags"}
     assert json.loads(signing.b64u_decode(cases["bad_access_code_params"]["envelope"]))["device"]["access_code"]["iter"] == 10
-    assert set(json.loads(signing.b64u_decode(cases["valid"]["envelope"]))["device"]) == {"red_flags"}   # ADR-013
+    assert set(json.loads(signing.b64u_decode(cases["valid"]["envelope"]))["device"]) == {"location", "red_flags"}   # ADR-013, ADR-015
 
 
 def test_red_flags_vectors_for_agent():

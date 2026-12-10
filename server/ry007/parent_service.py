@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
-from . import access_code, audit, clock, devices, families, frp, health, measures, redflags, signals
+from . import access_code, audit, clock, devices, families, frp, health, location, measures, redflags, signals
 from . import api_common, idempotency
 from .config import Settings
 from .ctx import Ctx
@@ -111,6 +111,12 @@ def set_red_flags(con: sqlite3.Connection, actor: Actor, *, value: bool, request
     """Включить или выключить распознавание красных флажков у семьи (ADR-013). Телефон узнает при ближайшей синхронизации политики."""
     with audit.channel(actor.channel):
         return redflags.set_enabled(con, family_id=actor.family_id, parent_id=actor.parent_id, value=value, request_id=request_id)
+
+
+def set_location_interval(con: sqlite3.Connection, actor: Actor, *, value: int, request_id: str | None) -> dict:
+    """Период геолокации у семьи (ADR-015): 0 — выключено, иначе 5..1440 минут. Телефон узнает при ближайшей синхронизации политики."""
+    with audit.channel(actor.channel):
+        return location.set_interval(con, family_id=actor.family_id, parent_id=actor.parent_id, value=value, request_id=request_id)
 
 
 def protection(con: sqlite3.Connection, actor: Actor, settings: Settings) -> dict:

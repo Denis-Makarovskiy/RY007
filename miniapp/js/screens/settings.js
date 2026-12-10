@@ -1,8 +1,8 @@
-import { h, uuid, fmtDateTime } from '../util.js';
+import { h, uuid, fmtDateTime, fmtAge } from '../util.js';
 import { api } from '../api.js';
-import { errText, codeStatusText, CODE_STATUS, frpStatusText, redFlagsText, PEOPLE_API_URL } from '../labels.js';
+import { errText, codeStatusText, CODE_STATUS, frpStatusText, redFlagsText, PEOPLE_API_URL, LOCATION_INTERVALS, locationIntervalLabel, locationText } from '../labels.js';
 import { track } from '../events.js';
-import { webApp } from '../telegram.js';
+import { openExternal } from '../telegram.js';
 
 /** Состояние каждого телефона: имя, что сообщает телефон. Нет данных или сбой запроса — «неизвестно», не «хорошо». */
 async function phoneStates() {
@@ -127,8 +127,7 @@ function frpCard(ctx, prot, states, reload) {
     try {
       const { url } = await api.frpGoogleLink();
       track('frp_google_opened', 'settings');
-      const wa = webApp();
-      if (wa && wa.openLink) wa.openLink(url); else window.open(url, '_blank', 'noopener');
+      openExternal(url);
       body.replaceChildren(
         h('p', { id: 'frp-google-wait' }, 'Выберите свой аккаунт в списке Google (не аккаунт подростка). Больше ничего делать не нужно: здесь всё обновится само.'),
         h('button', { class: 'btn block', type: 'button', id: 'frp-google-back', onclick: () => { stopWatch(); showMain(); } }, 'Отмена'));
@@ -246,6 +245,39 @@ function redFlagsCard(ctx, states, reload) {
     phoneList(states, (ph) => ({ text: redFlagsText(ph.red_flags), unknown: !ph.red_flags || ph.red_flags.status === 'unknown' || ph.red_flags.status === 'partial' }), 'red-flags'));
 }
 
+/** Местоположение (ADR-015): период, 0 — выключено; состояние на каждом телефоне. Неизвестное остаётся «неизвестно». */
+function locationCard(ctx, states, reload) {
+  const err = h('p', { class: 'error', role: 'alert', hidden: true });
+  const cur = ctx.me.family.location_interval_min == null ? 30 : ctx.me.family.location_interval_min;
+  const opts = LOCATION_INTERVALS.map((o) => o.v);
+  if (!opts.includes(cur)) opts.push(cur);   // значение, заданное не здесь (например, через Claude): показываем как есть
+  const select = h('select', { id: 'location-interval', class: 'select' },
+    ...opts.map((v) => h('option', { value: String(v), selected: v === cur }, locationIntervalLabel(v))));
+  select.addEventListener('change', async () => {
+    const want = Number(select.value);
+    select.disabled = true; err.hidden = true;
+    try {
+      const r = await api.setLocation(want, uuid());
+      ctx.me.family.location_interval_min = r.location_interval_min;
+      track('location_interval_set', 'settings', `m${want}`);
+      ctx.flash(want ? 'Период геолокации сохранён. Телефон узнает при ближайшей связи.' : 'Геолокация выключена. Телефон узнает при ближайшей связи.');
+      await reload();
+    } catch (e) {
+      select.value = String(cur);
+      track('error', 'settings', e.code);
+      err.hidden = false; err.textContent = errText(e);
+      select.disabled = false;
+    }
+  });
+  return h('div', { class: 'card', id: 'location-card' },
+    h('strong', {}, 'Местоположение'),
+    h('p', { class: 'small' }, 'Как часто телефон присылает, где он находится. По умолчанию каждые 30 минут. Подросток согласился с этим при первом запуске. Службы геолокации на телефоне при этом включены, и выключить их самому нельзя.'),
+    h('label', { class: 'field', for: 'location-interval' }, h('span', { class: 'label' }, 'Как часто'), select), err,
+    h('h3', {}, 'На телефонах'),
+    phoneList(states, (ph) => ({ text: locationText(ph.location, fmtAge), unknown: !ph.location || ph.location.status === 'unknown' || ph.location.status === 'stale' }), 'location'),
+    h('p', { class: 'small' }, 'Телефон проверяет период при связи с сервером (раз в 15 минут и чаще), поэтому реже чем раз в 15 минут точки приходить не будут. Последняя точка и ссылка на карту: на экране телефона.'));
+}
+
 export async function render(root, ctx) {
   const err = h('p', { class: 'error', role: 'alert', hidden: true });
   const input = h('input', { type: 'checkbox', role: 'switch', id: 'show-reasons', class: 'switch' });
@@ -274,7 +306,7 @@ export async function render(root, ctx) {
   const [protResult, states] = await Promise.all([
     api.protection().then((p) => ({ p }), (e) => { track('error', 'settings', e.code); return { e }; }), phoneStates()]);
   const reloadRf = () => ctx.rerender();
-  root.append(redFlagsCard(ctx, states, reloadRf));
+  root.append(locationCard(ctx, states, reloadRf), redFlagsCard(ctx, states, reloadRf));
   if (protResult.e) {
     root.append(h('div', { class: 'card', id: 'protection-error' }, h('p', { class: 'error', role: 'alert' }, errText(protResult.e)),
       h('p', { class: 'small' }, 'Код доступа и защита от сброса: неизвестно, не удалось получить настройки.')));

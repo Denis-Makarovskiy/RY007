@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, StrictInt, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 # Текст без управляющих знаков (кроме перевода строки и табуляции).
 _NO_CTRL = r"^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$"
@@ -51,6 +51,17 @@ class RedFlagsSettingsIn(Strict):
     enabled: bool
 
 
+class LocationSettingsIn(Strict):
+    """Период геолокации, минуты: 0 — выключено, иначе от 5 до 1440 (ADR-015)."""
+    interval_min: StrictInt = Field(ge=0, le=1440)
+
+    @model_validator(mode="after")
+    def _range(self) -> "LocationSettingsIn":
+        if 0 < self.interval_min < 5:
+            raise ValueError("interval_min: 0 или от 5 до 1440")
+        return self
+
+
 class FrpAccountsIn(Strict):
     """Числовые ID Google-аккаунтов защиты от сброса (ADR-010): до 5."""
     account_ids: list[Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{5,30}$")]] = Field(min_length=1, max_length=5)
@@ -61,7 +72,7 @@ class UiEventIn(Strict):
     name: Literal["screen_opened", "measure_created", "measure_revoked", "enroll_code_shown", "settings_changed",
                   "form_abandoned", "error", "install_qr_shown", "install_qr_unavailable", "device_revoked",
                   "access_code_set", "access_code_removed", "frp_accounts_set", "frp_accounts_cleared", "frp_google_opened",
-                  "red_flags_enabled", "red_flags_disabled"]
+                  "red_flags_enabled", "red_flags_disabled", "location_interval_set", "location_map_opened"]
     screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings"] | None = None
     code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
 
@@ -142,6 +153,13 @@ class RedFlagsStateBlock(Strict):
     last_text_at: AwareDatetime | None = None                       # когда телефон последний раз видел текст мессенджера (серверное время агента)
 
 
+class LocationStateBlock(Strict):
+    """Что телефон сообщает о геолокации (ADR-015). Только флаги и числа. Старый агент блок не шлёт: «неизвестно»."""
+    interval_min: int = Field(ge=0, le=1440)   # период, который телефон сейчас держит (из политики или QR)
+    permission: bool                           # права на геолокацию выданы
+    services_on: bool                          # службы геолокации на телефоне включены
+
+
 class DeviceStateEvent(_Event):
     type: Literal["device_state"]
     battery_percent: int = Field(ge=0, le=100)
@@ -167,6 +185,8 @@ class DeviceStateEvent(_Event):
     access_code_ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{4,16}$")] | None = None
     # ADR-013: состояние распознавания красных флажков. Старый агент блок не шлёт: «неизвестно».
     red_flags: RedFlagsStateBlock | None = None
+    # ADR-015: состояние геолокации. Старый агент блок не шлёт: «неизвестно».
+    location: LocationStateBlock | None = None
 
 
 class TamperEvent(_Event):
@@ -216,7 +236,9 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      "rf_scan_stats", "rf_flag_capped", "rf_support_shown", "rf_dict_bad", "rf_contacts_unreadable",
                      "rf_support_failed", "rf_listener_down", "rf_a11y_down",
                      # ADR-005 п. 12: агент реально выдал себе право (причина: имя права); после выкатки - раз на право
-                     "permission_grant_applied")
+                     "permission_grant_applied",
+                     # ADR-015: период геолокации принят из политики (причина: минуты); службы геолокации включены владельцем устройства
+                     "location_policy_applied", "location_services_enabled", "location_policy_invalid")
 
 
 class AgentEvent(_Event):

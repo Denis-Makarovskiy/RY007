@@ -25,6 +25,18 @@
     ],
     "dict_version": 1,
     "last_text_at": "2026-12-09T08:30:00Z"
+   },
+   "location": {
+    "status": "ok",
+    "interval_min": 30,
+    "last": {
+     "lat": 10.5,
+     "lon": 20.25,
+     "accuracy_m": 15.0,
+     "received_at": "2026-12-09T09:50:00Z",
+     "age_seconds": 600
+    },
+    "reason": null
    }
   }
  },
@@ -51,6 +63,18 @@
     "status": "none_reported",
     "missing": [],
     "reported_at": null
+   },
+   "location": {
+    "status": "stale",
+    "interval_min": 30,
+    "last": {
+     "lat": -5.125,
+     "lon": 7.5,
+     "accuracy_m": null,
+     "received_at": "2026-12-08T09:00:00Z",
+     "age_seconds": 90000
+    },
+    "reason": "location_off"
    }
   }
  },

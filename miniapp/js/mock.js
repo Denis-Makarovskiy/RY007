@@ -71,6 +71,11 @@ async function handle(method, path, body, key) {
     // ADR-013: выключено семьёй — off; у телефона без данных блока нет («неизвестно»)
     if (s.me.family.red_flags_enabled === false) st.phone.red_flags = { status: 'off', missing: [] };
     else if (!st.phone.red_flags) st.phone.red_flags = { status: 'unknown', missing: [] };
+    // ADR-015: период семьи 0 — off; у телефона без точек блок unknown, а не «работает»
+    const li = s.me.family.location_interval_min == null ? 30 : s.me.family.location_interval_min;
+    if (li === 0) st.phone.location = { status: 'off', interval_min: 0, last: null, reason: null };
+    else if (!st.phone.location) st.phone.location = { status: 'unknown', interval_min: li, last: null, reason: 'no_point' };
+    else st.phone.location.interval_min = li;
     return { device_id: d.device_id, status: d.status, reason: d.reason, ...st, server_time: iso };
   }
   if (method === 'GET' && route === '/family/protection') {
@@ -115,6 +120,11 @@ async function handle(method, path, body, key) {
       if (typeof body.enabled !== 'boolean') throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
       s.me.family.red_flags_enabled = body.enabled;
       out = { red_flags_enabled: body.enabled };
+    } else if (route === '/family/location') {
+      const v = body.interval_min;
+      if (!Number.isInteger(v) || !(v === 0 || (v >= 5 && v <= 1440))) throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
+      s.me.family.location_interval_min = v;
+      out = { location_interval_min: v };
     } else if (route === '/family/access-code') {
       if (!/^[0-9]{4,8}$/.test(body.code || '')) throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
       mockProt.codeSet = true; mockProt.everSet = true; mockProt.codeUpdated = iso;

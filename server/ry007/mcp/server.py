@@ -61,8 +61,8 @@ def build_server(ctx: Ctx) -> MCPServer:
     async def devices_list(ctx_: Context) -> dict:
         return await run("devices_list", rid(ctx_), lambda p: tools.devices_list(ctx, p))
 
-    @mcp.tool(description="Подробное состояние одного устройства: последний контакт, последний сигнал, заряд и сеть со слов телефона. "
-                          "Нет данных или они старые — status/phone_state будут unknown.")
+    @mcp.tool(description="Подробное состояние одного устройства: последний контакт, последний сигнал, заряд и сеть со слов телефона, "
+                          "геолокация (location: status off, ok, stale, unknown; последняя точка с возрастом). Нет данных или они старые — status/phone_state будут unknown.")
     async def device_state(device_id: str, ctx_: Context) -> dict:
         return await run("device_state", rid(ctx_), lambda p: tools.device_state(ctx, p, device_id))
 
@@ -101,15 +101,18 @@ def build_server(ctx: Ctx) -> MCPServer:
     async def red_flags_list(ctx_: Context, device_id: str | None = None, limit: int = 20) -> dict:
         return await run("red_flags_list", rid(ctx_), lambda p: tools.red_flags_list(ctx, p, device_id, limit))
 
-    @mcp.tool(description="Настройки семьи (показывать ли подростку причину меры, включено ли распознавание красных флажков: red_flags_enabled) и список подростков с их id.")
+    @mcp.tool(description="Настройки семьи (показывать ли подростку причину меры, включено ли распознавание красных флажков: red_flags_enabled, период геолокации в минутах: location_interval_min, 0 - выключено) и список подростков с их id.")
     async def settings_get(ctx_: Context) -> dict:
         return await run("settings_get", rid(ctx_), lambda p: tools.settings_get(ctx, p))
 
-    @mcp.tool(description="ИЗМЕНЯЕТ. Включить или выключить показ причин мер подростку (show_reasons_to_teen). Дождитесь «да» родителя, "
-                          "затем parent_confirmed=true.")
-    async def settings_set(show_reasons_to_teen: bool, parent_confirmed: bool, ctx_: Context) -> dict:
+    @mcp.tool(description="ИЗМЕНЯЕТ. Настройки семьи: показ причин мер подростку (show_reasons_to_teen) и/или период геолокации "
+                          "в минутах (location_interval_min: 0 - выключено, иначе от 5 до 1440). Укажите хотя бы одно. "
+                          "Дождитесь «да» родителя, затем parent_confirmed=true.")
+    async def settings_set(parent_confirmed: bool, ctx_: Context, show_reasons_to_teen: bool | None = None,
+                           location_interval_min: int | None = None) -> dict:
         return await run("settings_set", rid(ctx_), lambda p: tools.settings_set(
-            ctx, p, rid(ctx_), show_reasons_to_teen=show_reasons_to_teen, parent_confirmed=parent_confirmed))
+            ctx, p, rid(ctx_), show_reasons_to_teen=show_reasons_to_teen, location_interval_min=location_interval_min,
+            parent_confirmed=parent_confirmed))
 
     @mcp.tool(description="ИЗМЕНЯЕТ. Выдать одноразовый код привязки нового телефона подростка (teen_id из settings_get). Дождитесь «да» "
                           "родителя, затем parent_confirmed=true. Покажите код родителю как есть.")

@@ -10,6 +10,7 @@ import android.os.UserManager;
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.GrantDecision;
+import org.ry007.agent.core.LocationPolicy;
 import org.ry007.agent.core.VpnApp;
 
 import java.util.ArrayList;
@@ -80,12 +81,38 @@ public final class OwnerBaseline {
             AgentLog.e("auto time / user control", e);
             missing.add("user_control_missing");
         }
+        applyLocation(agent, dpm, admin, um, missing);   // ADR-015: службы геолокации включены и закреплены, пока период больше нуля
         grant(agent, dpm, admin, c, Manifest.permission.ACCESS_FINE_LOCATION);
         grant(agent, dpm, admin, c, Manifest.permission.ACCESS_COARSE_LOCATION);
         grant(agent, dpm, admin, c, Manifest.permission.ACCESS_BACKGROUND_LOCATION);   // RY007-ASSUMPTION: на Android 12+ владелец может не получить датчики; проверить
         grant(agent, dpm, admin, c, Manifest.permission.READ_CONTACTS);   // ADR-013: «незнакомый контакт»; без права этих сигналов нет, а не «все незнакомые»
         if (Build.VERSION.SDK_INT >= 33) grant(agent, dpm, admin, c, Manifest.permission.POST_NOTIFICATIONS);
         return new Report(true, missing);
+    }
+
+    /**
+     * Геолокация (ADR-015). Период больше нуля: владелец устройства включает службы геолокации (Android 11+; ниже это
+     * недоступно, и об этом знает событие location_off от сбора) и закрепляет запрет DISALLOW_CONFIG_LOCATION, чтобы подросток
+     * не выключил их в настройках. Период 0: запрет снимается, службы не трогаем (они остаются как есть). Сбои идут причинами в
+     * {@code missing} и события enforcement_degraded: location_enable_failed, restriction_config_location.
+     */
+    private static void applyLocation(Agent agent, DevicePolicyManager dpm, ComponentName admin, UserManager um, List<String> missing) {
+        boolean on = LocationPolicy.stored(agent.state) > 0;
+        try {
+            if (on && Build.VERSION.SDK_INT >= 30) {
+                android.location.LocationManager lm = (android.location.LocationManager) agent.context.getSystemService(Context.LOCATION_SERVICE);
+                if (lm != null && !lm.isLocationEnabled()) {
+                    dpm.setLocationEnabled(admin, true);
+                    if (lm.isLocationEnabled()) agent.eventThrottled("location_services_enabled", null, 3_600_000L);
+                    else missing.add("location_enable_failed");
+                }
+            }
+        } catch (RuntimeException e) {
+            AgentLog.e("setLocationEnabled", e);
+            missing.add("location_enable_failed");
+        }
+        boolean has = um != null && um.hasUserRestriction(UserManager.DISALLOW_CONFIG_LOCATION);
+        if (on != has) setRestriction(dpm, admin, um, UserManager.DISALLOW_CONFIG_LOCATION, on, missing);
     }
 
     /** Пакеты, которые подросток не может остановить и у которых не может стереть данные. Приложение VPN — только когда оно есть. */

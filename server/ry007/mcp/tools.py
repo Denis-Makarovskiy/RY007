@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .. import clock, health, measures, parent_service
+from .. import clock, health, location, measures, parent_service
 from ..ctx import Ctx
 from ..errors import ApiError
 from ..parent_service import derived_key
@@ -75,7 +75,8 @@ def device_state(ctx: Ctx, p: McpPrincipal, device_id: str) -> dict:
     return {"device_id": device_id, "teen_display_name": teens.get(teen_id), "status": st["status"], "reason": st["reason"],
             "last_contact_at": st["last_contact_at"], "last_contact_age_seconds": st["last_contact_age_seconds"],
             "last_signal_at": st["last_signal_at"], "server_time": st["server_time"],
-            "phone_state": ds, "terms_accepted": st["terms"] if st["terms"]["status"] == "accepted" else "unknown",
+            "phone_state": ds, "location": st["phone"]["location"],   # ADR-015: status off | ok | stale | unknown, last (lat, lon, age_seconds)
+            "terms_accepted": st["terms"] if st["terms"]["status"] == "accepted" else "unknown",
             "unknown_after_seconds": st["unknown_after_seconds"], "note": DATA_NOTICE}
 
 
@@ -149,11 +150,24 @@ def measure_revoke(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, measure_id: str, r
                        con, p.actor(), measure_id=measure_id, reason=reason or "", request_id=rid)}))
 
 
-def settings_set(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, show_reasons_to_teen: bool, parent_confirmed: bool) -> dict:
+def settings_set(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, show_reasons_to_teen: bool | None = None,
+                 location_interval_min: int | None = None, parent_confirmed: bool) -> dict:
     _need_confirm(parent_confirmed)
-    args = {"show_reasons_to_teen": show_reasons_to_teen}
-    return _mutate(ctx, p, "settings_set", args, rpc_id,
-                   lambda con, rid: (200, parent_service.set_show_reasons(con, p.actor(), value=show_reasons_to_teen, request_id=rid)))
+    if show_reasons_to_teen is None and location_interval_min is None:
+        raise ApiError(422, "validation_error", "Нечего менять: укажите show_reasons_to_teen или location_interval_min.")
+    if location_interval_min is not None and not location.valid_interval(location_interval_min):
+        raise ApiError(422, "validation_error", "location_interval_min: 0 (выключено) или от 5 до 1440 минут.")
+    args = {"show_reasons_to_teen": show_reasons_to_teen, "location_interval_min": location_interval_min}
+
+    def handler(con, rid):  # noqa: ANN001, ANN202
+        out: dict = {}
+        if show_reasons_to_teen is not None:
+            out |= parent_service.set_show_reasons(con, p.actor(), value=show_reasons_to_teen, request_id=rid)
+        if location_interval_min is not None:
+            out |= parent_service.set_location_interval(con, p.actor(), value=location_interval_min, request_id=rid)
+        return 200, out
+
+    return _mutate(ctx, p, "settings_set", args, rpc_id, handler)
 
 
 def enroll_code_create(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, teen_id: str, parent_confirmed: bool) -> dict:

@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 
-from . import access_code, clock, health, redflags
+from . import access_code, clock, health, location, redflags
 from .notify import outbox
 from .schemas import AgentEvent, AppealEvent, RedFlagEvent, SignalEvent, TamperEvent
 
@@ -44,6 +44,8 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
             health.record(con, "red_flags", "success", reason=f"flag:{ev.topic}", family_id=family_id, device_id=device_id)   # использование
             # в очередь уведомлений, в той же транзакции; от Telegram приём не зависит
             outbox.enqueue_red_flag(con, family_id=family_id, device_id=device_id, red_flag_id=flag_id, topic=ev.topic)
+        elif ev.type == "location":
+            health.record(con, "location", "success", reason="point", family_id=family_id, device_id=device_id)   # использование
         elif isinstance(ev, AppealEvent):
             outbox.enqueue_appeal(con, family_id=family_id, device_id=device_id, signal_id=sid, measure_id=ev.measure_id)
         elif isinstance(ev, AgentEvent):
@@ -62,7 +64,7 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
 # встала), сбои vpn_install_failed / agent_update_failed идут как сбой с причиной (digest_mismatch, cert_mismatch, install_blocked...).
 _AGENT_OK = {"access_code_applied", "policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches",
              "vpn_config_applied", "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_install_ok", "agent_update_ok",
-             "key_rotated", "server_moved", "frp_applied"}   # ADR-009: смена ключа подписи и адреса сервера (причина: planned_N | failover_N)
+             "key_rotated", "server_moved", "frp_applied", "location_policy_applied", "location_services_enabled"}   # ADR-009: смена ключа подписи и адреса сервера (причина: planned_N | failover_N)
 # не сбой и не успех работы: measure_deferred (мера принята, применить нечем, ADR-006), vpn_route (смена пути VPN: app | local | none),
 # vpn_name_unknown и vpn_uid_unknown (доля соединений, которым не нашли имя или владельца: меры обходятся или не видны)
 _AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unknown",
@@ -203,5 +205,7 @@ def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknow
         "access_code": _access_code_state(con, family_id, fresh),
         # ADR-013: состояние распознавания флажков; нет свежих данных или старый агент - unknown, а не on
         "red_flags": redflags.device_status(redflags.enabled(con, family_id), fresh),
+        # ADR-015: период, последняя точка и её свежесть; нет точек — unknown, старее трёх периодов — stale
+        "location": location.device_status(con, family_id, device_id, fresh),
     }
     return out

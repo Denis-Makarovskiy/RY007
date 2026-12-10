@@ -1,6 +1,7 @@
 import { h, uuid, fmtDateTime, fmtAge } from '../util.js';
+import { openExternal } from '../telegram.js';
 import { api } from '../api.js';
-import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText, redFlagsText, CONTACT_TOPICS } from '../labels.js';
+import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText, redFlagsText, CONTACT_TOPICS, locationText, osmUrl } from '../labels.js';
 import { statusBadge } from './home.js';
 import { track } from '../events.js';
 
@@ -73,7 +74,8 @@ export function phoneStateBlock(d, st, tz) {
     kv('VPN', vpnText(ph.vpn), 'vpn'),
     kv('Код доступа к приложению', ph.access_code && ph.access_code.status !== 'unknown' ? codeStatusText(ph.access_code.status) : 'неизвестно', 'access_code'),
     kv('Защита от сброса', frpStatusText(ph.frp), 'frp'),
-    kv('Красные флажки в переписке', redFlagsText(ph.red_flags), 'red_flags'));
+    kv('Красные флажки в переписке', redFlagsText(ph.red_flags), 'red_flags'),
+    kv('Геолокация', locationText(ph.location, fmtAge), 'location'));
   const setup = ph.setup;
   const missing = setup && setup.status === 'reported' ? setup.missing : [];
   box.append(h('h3', {}, 'Что не настроено на телефоне'));
@@ -91,6 +93,27 @@ export function phoneStateBlock(d, st, tz) {
   } else {
     box.append(h('p', { class: 'muted', 'data-setup': 'none' }, 'Телефон не сообщал о проблемах с настройкой. Это не гарантия, что всё включено.'));
   }
+  return box;
+}
+
+/** Последнее место (ADR-015): время и ссылка на карту OpenStreetMap во внешнем браузере; карту внутрь не встраиваем. */
+export function locationBlock(st, tz) {
+  const loc = st && st.phone && st.phone.location;
+  const box = h('div', { class: 'card', id: 'location-block' });
+  box.append(kv('Состояние', locationText(loc, fmtAge), 'loc_status'));
+  if (!loc || !loc.last || loc.last.lat == null || loc.last.lon == null) {
+    box.append(h('p', { class: 'muted', 'data-loc': 'none' }, loc && loc.status === 'off'
+      ? 'Геолокация выключена в настройках семьи.' : 'Последнего места нет. Неизвестно, где телефон.'));
+    return box;
+  }
+  const l = loc.last;
+  const url = osmUrl(l.lat, l.lon);
+  const stale = loc.status === 'stale';
+  box.append(
+    h('div', { class: stale ? 'small unknown-val' : 'small', 'data-loc': 'last' },
+      `${stale ? 'Устарело. ' : ''}Точка получена ${fmtAge(l.age_seconds)} (${fmtDateTime(l.received_at, tz)})${l.accuracy_m != null ? `, точность около ${Math.round(l.accuracy_m)} м` : ''}.`),
+    h('a', { class: 'btn block', id: 'location-map', href: url, target: '_blank', rel: 'noopener noreferrer',
+      onclick: (e) => { e.preventDefault(); track('location_map_opened', 'device'); openExternal(url); } }, 'Открыть на карте'));
   return box;
 }
 
@@ -150,6 +173,7 @@ export async function render(root, ctx, deviceId) {
   root.append(h('div', { class: 'small', 'data-terms': '' }, terms));
 
   root.append(h('h2', {}, 'Состояние телефона'), phoneStateBlock(d, st, tz));
+  root.append(h('h2', {}, 'Где телефон'), locationBlock(st, tz));
 
   if (d.status !== 'revoked') {
     root.append(h('a', { class: 'btn primary block', href: `#/device/${encodeURIComponent(deviceId)}/new` }, 'Новая мера'));

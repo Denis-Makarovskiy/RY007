@@ -131,3 +131,33 @@ export function redFlagsText(rf) {
   const miss = (rf.missing || []).map((m) => RED_FLAGS_MISSING[m] || m).join(', ');
   return miss ? `${base}: ${miss}` : base;
 }
+
+// Геолокация (ADR-015). Нет точки или она старая — «неизвестно» или «устарело», а не «где-то там».
+export const LOCATION_INTERVALS = [
+  { v: 0, t: 'Выключено' }, { v: 15, t: 'Каждые 15 минут' }, { v: 30, t: 'Каждые 30 минут' }, { v: 60, t: 'Раз в час' }, { v: 180, t: 'Раз в 3 часа' },
+];
+export const LOCATION_REASONS = {
+  no_point: 'точек ещё не было',
+  old_point: 'телефон давно не присылал точку',
+  location_permission_missing: 'на телефоне не выдано разрешение на геолокацию',
+  location_off: 'на телефоне выключены службы геолокации',
+};
+export function locationIntervalLabel(v) {
+  const o = LOCATION_INTERVALS.find((x) => x.v === v);
+  return o ? o.t : `Каждые ${v} мин`;
+}
+/** Текст состояния геолокации на телефоне. ageText: функция «секунды -> «5 мин назад»». */
+export function locationText(loc, ageText) {
+  if (!loc || !loc.status) return 'неизвестно';
+  const why = loc.reason && LOCATION_REASONS[loc.reason] ? ` (${LOCATION_REASONS[loc.reason]})` : '';
+  const age = loc.last && loc.last.age_seconds != null ? ageText(loc.last.age_seconds) : '';
+  if (loc.status === 'off') return 'выключено';
+  if (loc.status === 'ok') return age ? `работает, последняя точка ${age}` : 'работает';
+  if (loc.status === 'stale') return `устарело${age ? `: последняя точка ${age}` : ''}${why}`;
+  return `неизвестно${why}`;
+}
+/** Ссылка на карту OpenStreetMap. Координаты с телефона проверены сервером; в ссылку идут только числа. */
+export function osmUrl(lat, lon) {
+  const a = Number(lat).toFixed(5), b = Number(lon).toFixed(5);
+  return `https://www.openstreetmap.org/?mlat=${a}&mlon=${b}#map=16/${a}/${b}`;
+}
