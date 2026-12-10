@@ -89,6 +89,16 @@ public final class SignalEvents {
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
+    /** ADR-010: состояние защиты от сброса для device_state (on | off | unsupported | failed | unknown); без ID аккаунтов. Негодное значение не посылается. */
+    public static JSONObject withFrp(JSONObject deviceState, String frp) {
+        try {
+            if ("on".equals(frp) || "off".equals(frp) || "unsupported".equals(frp) || "failed".equals(frp) || "unknown".equals(frp)) {
+                deviceState.put("frp", frp);
+            }
+            return deviceState;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
     /** kind: vpn_disabled | factory_reset | developer_mode | time_changed | admin_removal | other | signature_invalid | usage_access_revoked | safe_mode */
     public static JSONObject tamper(long atMs, String kind, String detail) {
         try {

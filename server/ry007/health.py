@@ -22,6 +22,8 @@ NOTIFY_STUCK_MINUTES = 60          # уведомление не ушло бол
 FEATURE_MIN_EVENTS = 10            # бот и MCP: от 10 событий, больше трети отказов -> флажок
 FEATURE_FAILURE_RATE = 0.34
 VPN_DOWN_MINUTES = 15              # приложение VPN неисправно, пока оно нужно, дольше 15 минут -> флажок нам (ADR-008)
+FRP_BAD_HOURS = 1                  # FRP настроен на сервере, а устройство сообщает failed/unsupported/off дольше часа -> флажок нам (ADR-010)
+FRP_BAD = ("failed", "unsupported", "off")
 VPN_STATE_FRESH_HOURS = 2          # свежее device_state: старее — «неизвестно», флажком молчащего устройства занимается silent_devices
 
 
@@ -92,6 +94,7 @@ def summary(con: sqlite3.Connection, since: datetime | None = None, unknown_afte
                             for st in ("pending", "held", "sending", "sent", "dead")}
     out["miniapp"] = _miniapp_usage(out["features"]["miniapp"])
     out["vpn"] = _vpn_summary(con)
+    out["frp"] = frp_summary(con)
     out["mcp_tokens_active"] = con.execute("SELECT COUNT(*) FROM mcp_token WHERE revoked_at IS NULL").fetchone()[0]
     return out
 
@@ -140,6 +143,39 @@ def trust_summary(con: sqlite3.Connection, *, current_key_id: str | None, next_k
             "non_primary_url": other_url if primary_url else None}
 
 
+def frp_summary(con: sqlite3.Connection) -> dict:
+    """ADR-010: сколько активных устройств в каком состоянии защиты от сброса (по свежему device_state). Нет данных или поле
+    не пришло (старый агент) — `unknown`, а не `on`. ID аккаунтов нигде не фигурируют."""
+    cut = clock.iso(clock.now() - timedelta(hours=VPN_STATE_FRESH_HOURS))
+    counts = {k: 0 for k in ("on", "off", "unsupported", "failed", "unknown")}
+    for d in con.execute("SELECT id FROM device WHERE status='active'").fetchall():
+        r = con.execute("SELECT payload_json, received_at FROM signal WHERE device_id=? AND type='device_state' "
+                        "ORDER BY received_at DESC, rowid DESC LIMIT 1", (d["id"],)).fetchone()
+        v = json.loads(r["payload_json"]).get("frp") if r is not None and r["received_at"] >= cut else None
+        counts[v if v in counts else "unknown"] += 1
+    return counts
+
+
+def frp_bad_long(con: sqlite3.Connection) -> int:
+    """Устройства, у которых подряд идущие свежие device_state с frp in failed/unsupported/off тянутся больше FRP_BAD_HOURS."""
+    now = clock.now()
+    cut = clock.iso(now - timedelta(hours=VPN_STATE_FRESH_HOURS))
+    n = 0
+    for d in con.execute("SELECT id FROM device WHERE status='active'").fetchall():
+        rows = con.execute("SELECT payload_json, received_at FROM signal WHERE device_id=? AND type='device_state' "
+                           "ORDER BY received_at DESC, rowid DESC LIMIT 500", (d["id"],)).fetchall()
+        if not rows or rows[0]["received_at"] < cut:
+            continue   # молчащим устройством занимается silent_devices
+        since = None
+        for r in rows:
+            if json.loads(r["payload_json"]).get("frp") not in FRP_BAD:
+                break
+            since = r["received_at"]
+        if since is not None and now - clock.parse_iso(since) > timedelta(hours=FRP_BAD_HOURS):
+            n += 1
+    return n
+
+
 def _vpn_down_long(item: dict) -> bool:
     d = item.get("down_seconds")
     return isinstance(d, int) and d >= VPN_DOWN_MINUTES * 60
@@ -169,8 +205,8 @@ def _miniapp_usage(item: dict) -> dict:
             "measure_forms_opened": screens.get("new_measure", 0), "errors": dict(item["failure_reasons"])}
 
 
-def flags(con: sqlite3.Connection) -> list[str]:
-    """Флажки для администратора (без тревоги родителям)."""
+def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]:
+    """Флажки для администратора (без тревоги родителям). `frp_configured`: на сервере заданы аккаунты защиты от сброса (ADR-010)."""
     result: list[str] = []
     enroll = summary(con)["features"]["enroll"]
     attempts = enroll["success"] + enroll["failure"]
@@ -195,6 +231,8 @@ def flags(con: sqlite3.Connection) -> list[str]:
         result.append("notifications_dead")
     if any(_vpn_down_long(it) for it in vpn_devices(con)):
         result.append("vpn_down_long")
+    if frp_configured and frp_bad_long(con):
+        result.append("frp_not_active")
     totals = summary(con)["features"]
     for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high"),
                         ("agent", "agent_error_rate_high")):
