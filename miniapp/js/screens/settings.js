@@ -247,7 +247,7 @@ function redFlagsCard(ctx, states, reload) {
 }
 
 /** Геолокация: как часто телефоны шлют местоположение. 0 — выключено. Телефон узнает при ближайшей связи. */
-function locationCard(ctx) {
+function locationCard(ctx, reload) {
   const err = h('p', { class: 'error', role: 'alert', hidden: true });
   const sel = h('select', { id: 'location-interval' },
     ...[[0, 'Выключено'], [15, 'Каждые 15 минут'], [30, 'Каждые 30 минут'], [60, 'Раз в час']].map(([v, t]) => h('option', { value: String(v) }, t)));
@@ -260,6 +260,8 @@ function locationCard(ctx) {
       ctx.me.family.location_interval_min = r.location_interval_min;
       track('location_changed', 'settings');
       ctx.flash(want ? 'Геолокация включена. Телефон начнёт присылать её после ближайшей связи.' : 'Геолокация выключена.');
+      await reload();
+      return;
     } catch (e) {
       sel.value = String(was);
       track('error', 'settings', e.code);
@@ -302,7 +304,7 @@ export async function render(root, ctx) {
     api.protection().then((p) => ({ p }), (e) => { track('error', 'settings', e.code); return { e }; }), phoneStates()]);
   const reloadRf = () => ctx.rerender();
   root.append(redFlagsCard(ctx, states, reloadRf));
-  root.append(locationCard(ctx));
+  root.append(locationCard(ctx, () => ctx.rerender()));
   if (protResult.e) {
     root.append(h('div', { class: 'card', id: 'protection-error' }, h('p', { class: 'error', role: 'alert' }, errText(protResult.e)),
       h('p', { class: 'small' }, 'Код доступа и защита от сброса: неизвестно, не удалось получить настройки.')));
