@@ -109,7 +109,7 @@ def envelope_bytes(cfg: dict[str, Any]) -> bytes:
 
 # ---- администрирование (только через ry007.vpn_admin; секреты читаются из stdin) ----
 
-PIPIDASTER_TRANSPORTS = ("tcp-reality", "vision", "xtls-rprx-vision")
+PIPIDASTER_TRANSPORTS = ("vless-reality-vision", "tcp-reality", "vision", "xtls-rprx-vision")  # первое — то, что реально печатает client-params
 _PIPIDASTER_FIELDS = {"id", "address", "port", "sni", "public_key", "short_id", "fingerprint", "transport"}
 
 
@@ -124,7 +124,7 @@ def adapt_pipidaster_endpoints(data: Any) -> list[dict[str, Any]]:
         if not isinstance(e, dict) or set(e) - _PIPIDASTER_FIELDS or "id" not in e:
             raise _bad("pipidaster: неизвестные или пропущенные поля точки входа.")
         if "transport" in e and e["transport"] not in PIPIDASTER_TRANSPORTS:
-            raise _bad("pipidaster: transport не поддерживается (нужен tcp-reality / vision).")
+            raise _bad("pipidaster: transport не поддерживается (нужен VLESS Reality + Vision поверх TCP).")
         item = {k: v for k, v in e.items() if k not in ("id", "transport")}
         item["tag"] = e["id"]
         out.append(item)

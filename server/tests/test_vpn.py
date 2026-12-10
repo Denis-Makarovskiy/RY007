@@ -180,7 +180,7 @@ def test_stdin_tty_refused(env, monkeypatch):
 # ---- адаптер вывода client-params другого продукта (все значения выдуманные) ----
 
 PIPI = {"v": 1, "endpoints": [{"id": "kz-1", "address": "10.0.113.10", "port": 443, "sni": "example.com", "public_key": PUB,
-                               "short_id": "0123abcd", "fingerprint": "chrome", "transport": "tcp-reality"},
+                               "short_id": "0123abcd", "fingerprint": "chrome", "transport": "vless-reality-vision"},
                               {"id": "kz-2", "address": "10.0.113.10", "port": 8444, "sni": "example.com", "public_key": PUB,
                                "short_id": "4567ef01", "fingerprint": "chrome", "transport": "vision"}]}
 
