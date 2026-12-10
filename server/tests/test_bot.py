@@ -78,7 +78,7 @@ def test_add_phone_flow_gives_working_code(env, bot):
     ask = bot.handle_update(tg_update(10, PARENT_TG, "/add_phone"))
     assert "Как зовут подростка" in texts(ask)
     done = bot.handle_update(tg_update(11, PARENT_TG, "Подросток"))        # имя уже есть в семье -> тот же подросток
-    code = [ln for ln in done[0].text.splitlines() if "-" in ln and len(ln) == 11][0]
+    code = [ln for ln in done[1].text.splitlines() if "-" in ln and len(ln) == 11][0]
     assert count(env, "SELECT COUNT(*) FROM teen WHERE family_id=?", env.family_id) == 1
     r = env.client.post("/v1/device/enroll", json={"code": code, "untrusted_label": "Pixel"}, headers=idem())
     assert r.status_code == 201 and r.json()["teen_id"] == env.teen_id
@@ -88,7 +88,7 @@ def test_add_phone_flow_gives_working_code(env, bot):
 def test_add_phone_new_teen_and_replay(env, bot):
     bot.handle_update(tg_update(10, PARENT_TG, "/add_phone"))
     first = bot.handle_update(tg_update(11, PARENT_TG, "Миша"))
-    assert count(env, "SELECT COUNT(*) FROM teen WHERE display_name='Миша'") == 1 and "Код для телефона (Миша)" in first[0].text
+    assert count(env, "SELECT COUNT(*) FROM teen WHERE display_name='Миша'") == 1 and "Код привязки (Миша)" in first[1].text
     assert bot.handle_update(tg_update(11, PARENT_TG, "Миша")) == []     # тот же апдейт повторно
     assert count(env, "SELECT COUNT(*) FROM enroll_code") == 1
 
@@ -182,3 +182,54 @@ def test_bot_health_events(env, bot):
     with env.ctx.db.read() as con:
         b = health.summary(con)["features"]["bot"]
     assert b["success_reasons"]["status"] == 2 and b["success_reasons"]["add_phone"] == 1
+
+
+# ---- QR установки агента (данные выдуманные) ----
+
+SIG = "A" * 43
+
+
+def _qr_settings(env, **over):
+    base = {"agent_apk_url": "https://example.invalid/ry007-agent-0.1.0.apk", "agent_signature_checksum": SIG,
+            "miniapp_url": "https://ry007.example.invalid/app/"}
+    return Settings(**{**env.settings.__dict__, **base, **over})
+
+
+def test_add_phone_sends_install_qr_before_code(env):
+    import json as _json
+    from ry007 import provisioning
+    env.ctx.settings = _qr_settings(env)
+    bot = BotHandler(env.ctx)
+    bot.handle_update(tg_update(10, PARENT_TG, "/add_phone"))
+    r = bot.handle_update(tg_update(11, PARENT_TG, "Подросток"))
+    assert len(r) == 2 and r[0].photo is not None and r[0].photo.startswith(b"\x89PNG") and "Шаг 1" in r[0].text
+    assert "Шаг 2" in r[1].text and r[1].photo is None
+    data, reason = provisioning.build(env.ctx.settings, bot.key_sha256)
+    assert reason is None
+    extras = data["android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE"]
+    assert extras["org.ry007.agent.SERVER_URL"] == "https://ry007.example.invalid"
+    assert extras["org.ry007.agent.PUBLIC_KEY_SHA256"] == bot.key_sha256 and len(bot.key_sha256) == 64
+    assert data["android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM"] == SIG
+    assert "DEV_ALLOW_DEBUGGING" not in _json.dumps(data)
+    with env.ctx.db.read() as con:
+        assert health.summary(con)["features"]["bot"]["success_reasons"].get("install_qr_shown") == 1
+
+
+@pytest.mark.parametrize("over,reason", [
+    ({"agent_apk_url": ""}, "no_apk_url"), ({"agent_apk_url": "http://x.invalid/a.apk"}, "no_apk_url"),
+    ({"agent_signature_checksum": ""}, "no_signature"), ({"agent_signature_checksum": "short"}, "no_signature"),
+    ({"miniapp_url": "", "public_url": ""}, "no_server_url")])
+def test_install_qr_not_ready_is_said_plainly(env, over, reason):
+    from ry007 import provisioning
+    env.ctx.settings = _qr_settings(env, **over)
+    bot = BotHandler(env.ctx)
+    assert provisioning.build(env.ctx.settings, bot.key_sha256) == (None, reason)
+    bot.handle_update(tg_update(10, PARENT_TG, "/add_phone"))
+    r = bot.handle_update(tg_update(11, PARENT_TG, "Подросток"))
+    assert r[0].photo is None and "не готов" in r[0].text and "Шаг 2" in r[1].text
+
+
+def test_install_qr_needs_server_key(env):
+    from ry007 import provisioning
+    assert provisioning.build(_qr_settings(env), None) == (None, "no_key")
+    assert provisioning.server_url(_qr_settings(env, public_url="https://host.invalid/")) == "https://host.invalid"

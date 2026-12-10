@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 
-from .. import audit, clock, devices, families, health, parent_service
+from .. import audit, clock, devices, families, health, parent_service, provisioning
 from ..ctx import Ctx
 from ..errors import ApiError
 from ..mcp import tokens as mcp_tokens
@@ -38,12 +38,14 @@ class Reply:
     chat_id: int
     text: str
     button: tuple[str, str] | None = None   # (подпись, ссылка на Mini App)
+    photo: bytes | None = None               # картинка (PNG); text тогда идёт подписью
 
 
 class BotHandler:
     def __init__(self, ctx: Ctx) -> None:
         self.ctx = ctx
         self.settings = ctx.settings
+        self.key_sha256 = provisioning.key_sha256(ctx.signer.public_raw if ctx.signer else None)
 
     # --- вход -------------------------------------------------------------------------------------------------------
     def handle_update(self, update: dict) -> list[Reply]:
@@ -168,11 +170,31 @@ class BotHandler:
                                                     request_id=rid)
             con.execute("DELETE FROM bot_state WHERE telegram_user_id=?", (tg_id,))
         minutes = max(self.settings.enroll_code_ttl_seconds // 60, 1)
-        return [Reply(tg_id, f"Код для телефона ({teen['display_name']}):\n\n{code['code']}\n\n"
-                             "Как привязать: сбросьте телефон до заводских настроек, на экране приветствия 6 раз нажмите в одно место "
-                             "и отсканируйте QR установки RY007. После установки откроется экран RY007: подросток соглашается "
-                             "с условиями, затем введите этот код.\n\n"
-                             f"Код одноразовый и действует {minutes} мин. Никому его не показывайте.")]
+        code_reply = Reply(tg_id, f"Шаг 2. Код привязки ({teen['display_name']}):\n\n{code['code']}\n\n"
+                                  "Введите его на экране RY007 после того, как подросток согласится с условиями. "
+                                  f"Код одноразовый и действует {minutes} мин. Не успели — /add_phone выдаст новый. "
+                                  "Никому его не показывайте.")
+        return [self._install_qr(tg_id, actor), code_reply]
+
+    def _install_qr(self, tg_id: int, actor: Actor) -> Reply:
+        """Шаг 1: QR установки агента. Нет данных о сборке — честно говорим, что QR не готов, и даём флажок нам."""
+        steps = ("Шаг 1. Установка RY007 на телефон подростка:\n"
+                 "1) сбросьте телефон до заводских настроек;\n"
+                 "2) на экране приветствия 6 раз нажмите в одно место, откроется сканер;\n"
+                 "3) отсканируйте этот QR и подключитесь к Wi-Fi, когда телефон попросит;\n"
+                 "4) телефон сам скачает и поставит RY007, затем откроется экран RY007 с условиями для подростка.")
+        data, reason = provisioning.build(self.settings, self.key_sha256)
+        if data is not None:
+            try:
+                png = provisioning.qr_png(data)
+            except Exception:  # noqa: BLE001 — без картинки не молчим, а говорим «не готов»
+                data, reason = None, "qr_render_failed"
+            else:
+                health.record_success(self.ctx.db, "bot", "install_qr_shown", family_id=actor.family_id)
+                return Reply(tg_id, steps, photo=png)
+        health.record_failure(self.ctx.db, "bot", f"install_qr_unavailable:{reason}", family_id=actor.family_id)
+        return Reply(tg_id, "Шаг 1. QR установки RY007 пока не готов: на сервере ещё нет данных о подписанной сборке агента. "
+                            "Администратор видит это у себя. Когда сборка будет готова, /add_phone пришлёт QR. Код ниже пригодится после установки.")
 
     def _status(self, tg_id: int, actor: Actor) -> list[Reply]:
         with self.ctx.db.read() as con:
