@@ -95,6 +95,14 @@ def tamper(teen: str, device_label: str, kind: str, when: str, tz: ZoneInfo) -> 
             "Меры не менялись. Посмотреть устройство: /status")
 
 
+def access_code_lockout(teen: str, device_label: str, wrong: int, when: str, tz: ZoneInfo) -> str:
+    n = f"{wrong} раз" if wrong > 0 else "несколько раз"
+    return (f"На телефоне {n} ввели неверный код к RY007: {teen}\n"
+            f"Устройство: {quote(device_label, 60)}\n"
+            f"Время: {fmt_time(when, tz)}\n"
+            "Приложение подождёт и даст попробовать снова. Меры не менялись. Код можно сменить или убрать в Mini App, «Настройки».")
+
+
 MEASURE_RU = {
     "warn": "предупреждение",
     "pause_before_launch": "пауза перед запуском",

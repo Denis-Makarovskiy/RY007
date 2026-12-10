@@ -1,6 +1,6 @@
 import { h, uuid, fmtDateTime, fmtAge } from '../util.js';
 import { api } from '../api.js';
-import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText } from '../labels.js';
+import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText } from '../labels.js';
 import { statusBadge } from './home.js';
 import { track } from '../events.js';
 
@@ -70,7 +70,9 @@ export function phoneStateBlock(d, st, tz) {
     kv('Версия агента', ph.agent_version || 'неизвестно', 'agent'),
     kv('Версия приложения VPN', ph.vpn_app_version || 'неизвестно', 'vpn_app'),
     kv('Владелец устройства (Device Owner)', ownerText(ph.device_owner), 'owner'),
-    kv('VPN', vpnText(ph.vpn), 'vpn'));
+    kv('VPN', vpnText(ph.vpn), 'vpn'),
+    kv('Код доступа к приложению', ph.access_code && ph.access_code.status !== 'unknown' ? codeStatusText(ph.access_code.status) : 'неизвестно', 'access_code'),
+    kv('Защита от сброса', frpStatusText(ph.frp), 'frp'));
   const setup = ph.setup;
   const missing = setup && setup.status === 'reported' ? setup.missing : [];
   box.append(h('h3', {}, 'Что не настроено на телефоне'));

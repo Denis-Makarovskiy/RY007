@@ -49,6 +49,21 @@ public final class T {
     public static final String APPEAL_WAIT = "Возражение уже отправлено. Подождите ответа родителя.";
     public static final String EMERGENCY = "Экстренный вызов";
 
+    // Код доступа к приложению (ADR-012)
+    public static final String CODE_TITLE = "Введите код доступа";
+    public static final String CODE_HINT_ENTER = "Код (4-8 цифр)";
+    public static final String CODE_WHY = "Приложение RY007 открывается по коду. Код задаёт родитель.";
+    public static final String CODE_OPEN = "Открыть";
+    public static final String CODE_CANCEL = "Отмена";
+    public static final String CODE_WRONG = "Код неверный.";
+    public static final String CODE_BAD_FORMAT = "Код состоит из 4-8 цифр.";
+    public static final String CODE_NO_CHECK = "Не удалось проверить код. Попробуйте ещё раз.";
+    public static String codeTriesLeft(int n) { return "Код неверный. Осталось попыток до паузы: " + n + "."; }
+    public static String codeWait(long seconds) {
+        return seconds >= 60 ? "Слишком много неверных вводов. Подождите " + ((seconds + 59) / 60) + " мин."
+                : "Слишком много неверных вводов. Подождите " + seconds + " с.";
+    }
+
     public static final String BLOCKED_TITLE = "Телефон заблокирован родителем";
     public static final String BLOCKED_NO_REASON = "Родитель включил блокировку телефона.";
     public static final String SUSPENDED_TITLE = "Приложение приостановлено";

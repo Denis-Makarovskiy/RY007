@@ -19,6 +19,19 @@ public class SuspendedDetailsActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         final Agent agent = Agent.get(this);
+        // ADR-012: «Подробнее» из системного диалога открывает экран агента, поэтому он за кодом доступа (если код задан)
+        if (agent.accessLocked()) {
+            setContentView(UiKit.scroll(this, (LinearLayout) AccessUi.prompt(this, agent, new Runnable() {
+                @Override public void run() { show(agent); }
+            }, new Runnable() {
+                @Override public void run() { finish(); }
+            })));
+            return;
+        }
+        show(agent);
+    }
+
+    private void show(final Agent agent) {
         String pkg = getIntent().getStringExtra(Intent.EXTRA_PACKAGE_NAME);
         JSONObject info = pkg == null ? null : new Enforcer(agent).blockInfo(pkg);
         LinearLayout col = UiKit.column(this);

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
-from . import audit, clock, devices, families, health, measures, signals
+from . import access_code, audit, clock, devices, families, frp, health, measures, signals
 from . import api_common, idempotency
 from .config import Settings
 from .ctx import Ctx
@@ -105,6 +105,32 @@ def set_show_reasons(con: sqlite3.Connection, actor: Actor, *, value: bool, requ
     with audit.channel(actor.channel):
         return families.set_show_reasons(con, family_id=actor.family_id, parent_id=actor.parent_id, value=value,
                                          request_id=request_id)
+
+
+def protection(con: sqlite3.Connection, actor: Actor, settings: Settings) -> dict:
+    """Что задано в семье: код доступа (только есть ли он) и ID защиты от сброса (скрыто)."""
+    return {"access_code": access_code.status(con, actor.family_id), "frp": frp.view(con, settings, actor.family_id)}
+
+
+def set_access_code(con: sqlite3.Connection, actor: Actor, *, code: str, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return access_code.set_code(con, family_id=actor.family_id, parent_id=actor.parent_id, code=code, request_id=request_id)
+
+
+def remove_access_code(con: sqlite3.Connection, actor: Actor, *, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return access_code.remove_code(con, family_id=actor.family_id, parent_id=actor.parent_id, request_id=request_id)
+
+
+def set_frp_accounts(con: sqlite3.Connection, actor: Actor, *, ids: list[str], request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return frp.set_family_ids(con, family_id=actor.family_id, parent_id=actor.parent_id,
+                                  ids=frp.parse_family_input(ids), request_id=request_id)
+
+
+def clear_frp_accounts(con: sqlite3.Connection, actor: Actor, *, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return frp.clear_family_ids(con, family_id=actor.family_id, parent_id=actor.parent_id, request_id=request_id)
 
 
 def issue_enroll_code(con: sqlite3.Connection, actor: Actor, *, teen_id: str, ttl_seconds: int,

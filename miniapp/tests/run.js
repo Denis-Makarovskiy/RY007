@@ -223,6 +223,107 @@ async function main() {
     assert.deepEqual(st, { show_reasons_to_teen: false });
     step('настройка показа причин');
 
+    // 7б. Код доступа к приложению и защита от сброса (ADR-012, ADR-010)
+    const kvOf = async (pg, id) => (await pg.locator(`[data-kv="${id}"]`).innerText()).replace(/\s+/g, ' ');
+    const phoneOf = async (pg, grp, dev) => (await pg.locator(`[data-phones="${grp}"] [data-phone="${dev}"]`).innerText()).replace(/\s+/g, ' ');
+    const flashIs = (pg, src) => pg.waitForFunction((x) => { const f = document.querySelector('.flash'); return !!f && new RegExp(x).test(f.textContent); }, src);
+    const pc = await ctx.newPage();
+    pc.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });
+    pc.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    await pc.goto(`${base}/app/?mock=1&fresh=1#/settings`);
+    await pc.waitForSelector('#access-code-card');
+    assert.match(await kvOf(pc, 'ac-server'), /не задан/);
+    assert.match(await phoneOf(pc, 'access-code', 'd-1'), /кода нет/);
+    assert.match(await phoneOf(pc, 'access-code', 'd-2'), /неизвестно/);
+    assert.equal(await pc.locator('[data-phones="access-code"] [data-phone="d-4"]').count(), 0);   // отозванный телефон не в списке
+    await pc.screenshot({ path: path.join(SHOTS, 'settings.png'), fullPage: true });
+    step('настройки: код не задан, статус по телефонам (нет / неизвестно)');
+    await pc.click('#ac-open');
+    await pc.fill('#ac-code', '12');
+    await pc.fill('#ac-code2', '12');
+    await pc.click('#ac-save');
+    assert.match(await pc.locator('#access-code-card .error').innerText(), /от 4 до 8 цифр/);
+    await pc.fill('#ac-code', '482913');
+    await pc.fill('#ac-code2', '482914');
+    await pc.click('#ac-save');
+    assert.match(await pc.locator('#access-code-card .error').innerText(), /не совпадают/);
+    assert.equal(await pc.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/access-code').length), 0);
+    step('код: короткий и несовпадающий не уходят на сервер');
+    await pc.fill('#ac-code2', '482913');
+    await pc.click('#ac-save');
+    await flashIs(pc, 'Код сохранён');
+    assert.match(await pc.locator('.flash').innerText(), /Код сохранён/);
+    assert.match(await kvOf(pc, 'ac-server'), /задан/);
+    assert.match(await phoneOf(pc, 'access-code', 'd-1'), /ещё не применён/);
+    const setReq = await pc.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/access-code'));
+    assert.equal(setReq.length, 1);
+    assert.deepEqual(setReq[0].body, { code: '482913' });
+    assert.match(setReq[0].key, /^[0-9a-f-]{36}$/);
+    assert.doesNotMatch(await pc.locator('body').innerText(), /482913/);   // код на экране не остаётся
+    assert.equal(await pc.locator('#ac-code').count(), 0);
+    step('код задан: Idempotency-Key, статус «ещё не применён», код на экране не остаётся');
+    await pc.click('#ac-remove');
+    await pc.click('#ac-remove-cancel');
+    assert.equal(await pc.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/access-code/remove').length), 0);
+    await pc.click('#ac-remove');
+    await pc.click('#ac-remove-go');
+    await flashIs(pc, 'Код убран');
+    assert.match(await kvOf(pc, 'ac-server'), /не задан/);
+    assert.equal(await pc.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/access-code/remove').length), 1);
+    step('код убран только после подтверждения');
+    // телефон уже применил код: «код применён», а после снятия «ещё не снят»
+    const pa = await ctx.newPage();
+    pa.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });
+    await pa.goto(`${base}/app/?mock=1&fresh=2&mock_phone_applied=1#/settings`);
+    await pa.waitForSelector('#access-code-card');
+    await pa.click('#ac-open'); await pa.fill('#ac-code', '7391'); await pa.fill('#ac-code2', '7391'); await pa.click('#ac-save');
+    await flashIs(pa, 'Код сохранён');
+    assert.match(await phoneOf(pa, 'access-code', 'd-1'), /код применён на телефоне/);
+    await pa.click('#ac-remove'); await pa.click('#ac-remove-go');
+    await flashIs(pa, 'Код убран');
+    assert.match(await phoneOf(pa, 'access-code', 'd-1'), /ещё не снят/);
+    step('статус по телефону: «применён» и «ещё не снят»');
+    // защита от сброса
+    assert.match(await kvOf(pc, 'frp-server'), /не заданы/);
+    assert.equal(await pc.locator('#frp-link').getAttribute('href'), 'https://developers.google.com/people/api/rest/v1/people/get');
+    assert.equal(await pc.locator('#frp-link').getAttribute('target'), '_blank');
+    assert.match(await pc.locator('#frp-link').getAttribute('rel'), /noopener/);
+    assert.match(await pc.locator('#frp-help').textContent(), /people\/me/);
+    assert.match(await phoneOf(pc, 'frp', 'd-1'), /защита включена/);
+    assert.match(await phoneOf(pc, 'frp', 'd-2'), /неизвестно/);
+    await pc.click('#frp-open');
+    await pc.fill('#frp-ids', 'owner-account-name');
+    await pc.click('#frp-save');
+    assert.match(await pc.locator('#frp-card .error').innerText(), /только из цифр/);
+    await pc.fill('#frp-ids', '100000000000000011\n200000000000000012, 100000000000000011');
+    await pc.click('#frp-save');
+    await flashIs(pc, 'ID сохранены');
+    const frpReq = await pc.evaluate(() => window.__mockLog.filter((l) => l.route === '/family/frp-accounts'));
+    assert.equal(frpReq.length, 1);
+    assert.deepEqual(frpReq[0].body, { account_ids: ['100000000000000011', '200000000000000012'] });
+    assert.match(frpReq[0].key, /^[0-9a-f-]{36}$/);
+    assert.match(await kvOf(pc, 'frp-server'), /2 \(…0011, …0012\)/);
+    assert.doesNotMatch(await pc.locator('body').innerText(), /100000000000000011/);   // полные ID не показываем
+    step('защита от сброса: проверка ввода, ID без повторов, скрытый показ, подсказка и ссылка');
+    await pc.click('#frp-clear'); await pc.click('#frp-clear-go');
+    await flashIs(pc, 'ID убраны');
+    assert.match(await kvOf(pc, 'frp-server'), /не заданы/);
+    step('ID убраны после подтверждения');
+    await pc.close(); await pa.close();
+    // на экране устройства те же статусы
+    const pd = await ctx.newPage();
+    pd.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });
+    await pd.goto(`${base}/app/?mock=1&fresh=3#/device/d-1`);
+    await pd.waitForSelector('body[data-ready="device"]');
+    assert.match(await kvText(pd, 'access_code'), /кода нет/);
+    assert.match(await kvText(pd, 'frp'), /защита включена/);
+    await pd.goto(`${base}/app/?mock=1&fresh=4#/device/d-2`);
+    await pd.waitForSelector('body[data-ready="device"]');
+    assert.match(await kvText(pd, 'access_code'), /неизвестно$/);
+    assert.match(await kvText(pd, 'frp'), /неизвестно$/);
+    step('экран устройства: код доступа и защита от сброса, без данных «неизвестно»');
+    await pd.close();
+
     // 8. События интерфейса ушли: только имя, экран, код; без текстов
     await page.waitForFunction(() => { const n = window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events).map((e) => e.name); return n.includes('install_qr_shown') && n.includes('device_revoked'); }, null, { timeout: 8000 });
     const ev = await page.evaluate(() => window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events));

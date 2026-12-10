@@ -58,5 +58,10 @@ export const api = {
   revokeDevice: (id, reason, key) => request('POST', `/devices/${encodeURIComponent(id)}/revoke`, { reason }, key),
   enrollCode: (teenId, key) => request('POST', '/devices/enroll-codes', { teen_id: teenId }, key),
   setShowReasons: (value, key) => request('POST', '/family/settings', { show_reasons_to_teen: value }, key),
+  protection: () => request('GET', '/family/protection'),
+  setAccessCode: (code, key) => request('POST', '/family/access-code', { code }, key),
+  removeAccessCode: (key) => request('POST', '/family/access-code/remove', {}, key),
+  setFrpAccounts: (ids, key) => request('POST', '/family/frp-accounts', { account_ids: ids }, key),
+  clearFrpAccounts: (key) => request('POST', '/family/frp-accounts/clear', {}, key),
   uiEvents: (events) => request('POST', '/ui-events', { events }),
 };

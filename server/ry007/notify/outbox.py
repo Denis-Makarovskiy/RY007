@@ -72,6 +72,18 @@ def enqueue_tamper(con: sqlite3.Connection, *, family_id: str, device_id: str, s
                for pid in _parents(con, family_id))
 
 
+def enqueue_code_lockout(con: sqlite3.Connection, *, family_id: str, device_id: str, signal_id: str, wrong: int,
+                         occurred_at: str) -> int:
+    """Подросток несколько раз подряд ввёл неверный код доступа к приложению (ADR-012): обычное сообщение, без срочности.
+    Используем вид `tamper` с видом попытки `access_code_lockout`: новая таблица не нужна. Самого кода у нас нет."""
+    now = clock.iso(clock.now())
+    return sum(_insert(con, family_id=family_id, parent_id=pid, kind="tamper", status="pending",
+                       dedup_key=f"access_code_lockout:{signal_id}",
+                       payload={"device_id": device_id, "kind": "access_code_lockout", "occurred_at": occurred_at, "count": wrong},
+                       now=now)
+               for pid in _parents(con, family_id))
+
+
 def enqueue_appeal(con: sqlite3.Connection, *, family_id: str, device_id: str, signal_id: str, measure_id: str) -> int:
     """Оспаривание меры: сразу и не срочно (обычное сообщение). Оспаривания редки, а мера, пока родитель не посмотрел, действует.
     Текст подростка в очередь не копируется: он лежит в `signal`, а в сообщение попадает при сборке."""
@@ -124,6 +136,9 @@ def render(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
                           "JOIN family f ON f.id=d.family_id WHERE d.id=?", (payload["device_id"],)).fetchone()
         if dev is None:
             return chat_id, "Зафиксирована попытка обойти контроль. Посмотрите /status."
+        if payload["kind"] == "access_code_lockout":
+            return chat_id, texts.access_code_lockout(dev["tname"], dev["label"], int(payload.get("count", 0)), payload["occurred_at"],
+                                                      texts.tz_of(dev["tz"]))
         return chat_id, texts.tamper(dev["tname"], dev["label"], payload["kind"], payload["occurred_at"], texts.tz_of(dev["tz"]))
     if kind == "appeal":
         return chat_id, _render_appeal(con, payload)

@@ -88,3 +88,22 @@ export const QR_REASONS = {
   no_key: 'на сервере нет ключа подписи',
   qr_render_failed: 'не удалось нарисовать картинку',
 };
+
+// --- код доступа к приложению и защита от сброса (ADR-012, ADR-010) ---
+export const CODE_STATUS = {
+  applied: { text: 'код применён на телефоне', cls: 'ok' },
+  pending: { text: 'ещё не применён: телефон получит код при ближайшей связи', cls: 'unknown' },
+  pending_removal: { text: 'код ещё не снят на телефоне: он получит это при ближайшей связи', cls: 'unknown' },
+  none: { text: 'кода нет (и на телефоне тоже)', cls: '' },
+  unknown: { text: 'неизвестно', cls: 'unknown' },
+};
+export const codeStatusText = (st) => (CODE_STATUS[st] || CODE_STATUS.unknown).text;
+export const FRP_STATUS = {
+  on: 'защита включена',
+  off: 'защита выключена',
+  unsupported: 'телефон не поддерживает защиту',
+  failed: 'не удалось включить защиту',
+  unknown: 'неизвестно',
+};
+export const frpStatusText = (v) => FRP_STATUS[v] || 'неизвестно';
+export const PEOPLE_API_URL = 'https://developers.google.com/people/api/rest/v1/people/get';
