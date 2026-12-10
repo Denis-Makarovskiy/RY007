@@ -37,7 +37,7 @@ def _page(title: str, text: str, status: int = 200) -> HTMLResponse:
 
 
 def _invalid() -> HTMLResponse:
-    return _page("Ссылка не действует", "Она устарела или уже использована. Вернитесь в Telegram и нажмите «Войти через Google» ещё раз.", 400)
+    return _page("Ссылка не действует", "Она устарела или уже использована. Вернитесь в Telegram и нажмите «Привязать аккаунт» ещё раз.", 400)
 
 
 def _disabled() -> HTMLResponse:

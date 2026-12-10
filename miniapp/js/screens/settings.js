@@ -125,7 +125,7 @@ function frpCard(ctx, prot, states, reload) {
     err.hidden = true;
     const row = h('div', {});
     if (frp.google_login) {
-      const g = h('button', { class: 'btn primary block', type: 'button', id: 'frp-google' }, frp.count ? 'Добавить аккаунт через Google' : 'Войти через Google');
+      const g = h('button', { class: 'btn primary block', type: 'button', id: 'frp-google' }, frp.count ? 'Привязать ещё аккаунт' : 'Привязать аккаунт');
       g.addEventListener('click', () => google(g));
       row.append(g, h('details', { id: 'frp-manual' }, h('summary', {}, 'Ввести ID вручную'),
         h('button', { class: 'btn block', type: 'button', id: 'frp-open', onclick: showForm }, frp.count ? 'Заменить список ID' : 'Задать ID')));
@@ -184,7 +184,7 @@ function frpCard(ctx, prot, states, reload) {
   card.append(
     h('strong', {}, 'Защита от сброса'),
     h('p', { class: 'small' }, frp.google_login
-      ? 'После сброса телефона через recovery он попросит войти в один из ваших Google-аккаунтов. Нажмите «Войти через Google» и войдите в свой аккаунт (не аккаунт подростка): больше ничего вводить не нужно.'
+      ? 'После сброса телефона через recovery он попросит войти в один из ваших Google-аккаунтов. Нажмите «Привязать аккаунт» и выберите свой аккаунт (не аккаунт подростка): больше ничего вводить не нужно.'
       : 'После сброса телефона через recovery он попросит войти в один из выделенных Google-аккаунтов. Нужны числовые ID этих аккаунтов (не e-mail); аккаунт должен быть вашим, не подростка.'),
     frp.google_login ? '' : h('details', { id: 'frp-help' }, h('summary', {}, 'Как найти числовой ID'),
       h('p', { class: 'small' }, 'Откройте страницу People API и нажмите «Try this API». Укажите resourceName: people/me и personFields: names, войдите в нужный аккаунт. В ответе найдите resourceName вида people/123456789012345678901: число после «people/» и есть ID.'),

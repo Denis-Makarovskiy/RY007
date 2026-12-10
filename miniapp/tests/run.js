@@ -339,7 +339,7 @@ async function main() {
     await pg.goto(`${base}/app/?mock=1&fresh=4&mock_google=1#/settings`);
     await pg.waitForSelector('#frp-card');
     assert.equal(await pg.locator('#frp-help').count(), 0);   // инструкции про People API нет
-    assert.match(await pg.locator('#frp-google').innerText(), /Войти через Google/);
+    assert.match(await pg.locator('#frp-google').innerText(), /Привязать аккаунт/);
     await pg.click('#frp-google');
     await pg.waitForSelector('#frp-google-reload');
     assert.deepEqual(await pg.evaluate(() => window.__opened), ['https://example.invalid/v1/public/frp/google/start?ticket=mock']);   // без Telegram — обычное окно
