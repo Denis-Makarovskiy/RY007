@@ -203,10 +203,14 @@ public final class RedFlagRuntime {
     private void emit(RedFlagEngine.Result r) {
         for (RedFlagEngine.Detection d : r.detections) {
             agent.queue.enqueue(SignalEvents.redFlag(agent.eventTime(), d.topic, d.severity, d.app, d.fragment, d.conversationRef));
-            if (d.support) showSupport();
+            // экран поддержки подростку не показываем (решение владельца 10.12.2026): сигнал о теме суицида уходит родителю в бот
+            if (d.support && SHOW_SUPPORT_SCREEN) showSupport();
         }
         for (String topic : r.capped) agent.eventThrottled("rf_flag_capped", topic, 3_600_000L);
     }
+
+    /** Решение владельца 10.12.2026: «карточка поддержки не нужна». Код экрана оставлен, включается здесь. */
+    static final boolean SHOW_SUPPORT_SCREEN = false;
 
     private void showSupport() {
         RedFlagsPolicy p = policy();
