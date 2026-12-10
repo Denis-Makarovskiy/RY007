@@ -9,6 +9,7 @@ import org.ry007.agent.core.VpnHealthTracker;
 import org.ry007.agent.core.VpnPlan;
 import org.ry007.agent.core.VpnRoute;
 import org.ry007.agent.core.VpnStatus;
+import org.ry007.agent.dpc.ApkUpdater;
 import org.ry007.agent.dpc.OwnerBaseline;
 import org.ry007.agent.net.ApiClient;
 import org.ry007.agent.pairing.Credentials;
@@ -53,8 +54,11 @@ public final class VpnSync {
         boolean measures = !plan.sites.isEmpty() || !plan.slowdowns.isEmpty();
         VpnStatus st = VpnStatus.unknown();
         if (peer.installed && !peer.trusted) agent.eventThrottled("enforcement_degraded", "vpn_app_untrusted", 24 * THROTTLE_FAIL_MS);
+        // Конфигурацию забираем всегда: в ней подписанное предложение APK (установка и обновление приложения VPN и агента, S3-RELEASE),
+        // а приложению VPN, когда оно есть и наше, она передаётся как раньше.
+        String cfgBody = fetchConfig(agent, cr);
         if (peer.installed && peer.trusted) {
-            fetchAndApply(agent, cr);
+            if (cfgBody != null) applyConfig(agent, cr, cfgBody);
             String[] raw = new String[1];
             st = VpnLink.status(c, raw);
             if (raw[0] != null) agent.state.put(K_STATUS_JSON, raw[0].length() > 4000 ? raw[0].substring(0, 4000) : raw[0]);
@@ -85,15 +89,21 @@ public final class VpnSync {
         if (now != before || !now.name().equals(agent.state.get("vpn_applied_route"))) enforcer.tick();
         if (appOk && !needAny && st.running) VpnLink.stop(c);   // VPN не нужен: always-on уже снят, службу гасим
         if (now == VpnRoute.Route.APP && !st.healthy()) SyncScheduler.runSoon(c, RECHECK_MIN);   // проверить, поднялся ли, не дожидаясь 15 минут
+        ApkUpdater.run(agent, cr, cfgBody);   // в самом конце: скачивание долгое, меры уже применены
     }
 
-    private static void fetchAndApply(Agent agent, Credentials cr) {
+    /** Тело ответа {@code /v1/device/vpn-config} или null (сбой уже записан событием). */
+    private static String fetchConfig(Agent agent, Credentials cr) {
         ApiClient.Response r = new ApiClient(cr.serverUrl, agent.versionName()).get("/v1/device/vpn-config", cr.token);
         if (!r.ok()) {
             agent.eventThrottled("vpn_config_failed", r.reason(), THROTTLE_FAIL_MS);
-            return;
+            return null;
         }
-        VpnLink.Result a = VpnLink.applyConfig(agent.context, r.body, cr.keyId, cr.publicKeyB64u, cr.deviceId);
+        return r.body;
+    }
+
+    private static void applyConfig(Agent agent, Credentials cr, String body) {
+        VpnLink.Result a = VpnLink.applyConfig(agent.context, body, cr.keyId, cr.publicKeyB64u, cr.deviceId);
         if (!a.ok()) {
             agent.eventThrottled("vpn_config_failed", a.failure, THROTTLE_FAIL_MS);
         } else if (!"ok".equals(a.value)) {

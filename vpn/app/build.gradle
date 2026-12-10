@@ -8,6 +8,9 @@ def vpnVersionCode = (project.findProperty('ry007.vpn.versionCode') ?: '1').toSt
 def vpnVersionName = (project.findProperty('ry007.vpn.versionName') ?: '0.1.0').toString()
 def agentCert = (project.findProperty('ry007.vpn.agentCertSha256') ?: '').toString()
 
+// Подпись релиза (S3-RELEASE): только из окружения, отдельный ключ, не тот, что у агента (ADR-008). Нет файла — релиз без подписи.
+def relKeystore = System.getenv('RY007_VPN_KEYSTORE_FILE') ?: ''
+
 def syncSharedSources = tasks.register('syncSharedSources', Sync) {
     from('../../agent/app/src/main/java') {
         include 'org/ry007/agent/core/Ed25519.java'
@@ -55,8 +58,20 @@ android {
         }
     }
 
+    signingConfigs {
+        if (!relKeystore.isEmpty()) {
+            release {
+                storeFile file(relKeystore)
+                storePassword System.getenv('RY007_VPN_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('RY007_VPN_KEY_ALIAS')
+                keyPassword System.getenv('RY007_VPN_KEY_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (!relKeystore.isEmpty()) signingConfig signingConfigs.release
             minifyEnabled false   // RY007-ASSUMPTION: R8 включим после проверки gomobile-обвязки на живом телефоне
         }
     }
@@ -68,4 +83,11 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
+}
+
+// Боевая сборка без закреплённого отпечатка агента недопустима: иначе приложение VPN слушалось бы любого пакета, подписанного как оно само (ADR-008).
+tasks.matching { it.name == 'assembleRelease' || it.name == 'bundleRelease' }.configureEach {
+    doFirst {
+        if (agentCert.trim().isEmpty()) throw new GradleException('ry007.vpn.agentCertSha256 не задан: боевая сборка без отпечатка агента запрещена (ADR-008)')
+    }
 }

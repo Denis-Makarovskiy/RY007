@@ -333,3 +333,17 @@ def test_vpn_agent_events_for_app_health(env, device):
                                     "vpn_config_failed:apply_pin_mismatch": 1, "vpn_internal_errors": 1}
     assert s["success_reasons"] == {"vpn_state:up": 1, "vpn_config_applied:tunnel": 1, "vpn_route:local": 1,
                                     "vpn_closed_site": 7, "vpn_name_unknown": 3}
+
+
+def test_apk_install_events_for_health(env, device):
+    events = [
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_install_ok", "reason": "v7"},
+        {"type": "agent_event", "occurred_at": T0, "name": "vpn_install_failed", "reason": "cert_mismatch"},
+        {"type": "agent_event", "occurred_at": T0, "name": "agent_update_ok", "reason": "v9"},
+        {"type": "agent_event", "occurred_at": T0, "name": "agent_update_failed", "reason": "digest_mismatch"},
+    ]
+    assert _post(env, device, events).status_code == 202
+    with env.ctx.db.read() as con:
+        s = health.summary(con)["features"]["agent"]
+    assert s["failure_reasons"] == {"vpn_install_failed:cert_mismatch": 1, "agent_update_failed:digest_mismatch": 1}
+    assert s["success_reasons"] == {"vpn_install_ok:v7": 1, "agent_update_ok:v9": 1}

@@ -159,7 +159,9 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # S1F: приложение VPN org.ry007.vpn (ADR-008)
                      "vpn_state", "vpn_config_applied", "vpn_config_failed", "vpn_route",
                      "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_name_unknown", "vpn_uid_unknown",
-                     "vpn_internal_errors")
+                     "vpn_internal_errors",
+                     # S3-RELEASE: установка и обновление APK приложения VPN и самого агента (причина: код сбоя или vNN)
+                     "vpn_install_ok", "vpn_install_failed", "agent_update_ok", "agent_update_failed")
 
 
 class AgentEvent(_Event):

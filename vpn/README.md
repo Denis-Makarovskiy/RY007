@@ -43,4 +43,4 @@ gomobile bind -target=android/arm64 -androidapi 29 -trimpath -ldflags="-s -w -bu
 
 В репозитории нет адресов серверов, ключей Reality, UUID клиентов, ключей подписи. Точки входа, список маршрутов и клиенты
 попадают на сервер управления только потоком через SSH (`python -m ry007.vpn_admin ... --stdin`), на сервер VPN — потоком
-`export-clients`. Сборка боевого APK берёт отпечаток сертификата агента из свойства Gradle `ry007.vpn.agentCertSha256`.
+`export-clients`. Сборка боевого APK берёт отпечаток сертификата агента из свойства Gradle `ry007.vpn.agentCertSha256` (без него `assembleRelease` не собирается), ключ подписи VPN: переменные `RY007_VPN_KEYSTORE_FILE`, `RY007_VPN_KEYSTORE_PASSWORD`, `RY007_VPN_KEY_ALIAS`, `RY007_VPN_KEY_PASSWORD`. Боевой выпуск и установка на телефон агентом: [docs/release.md](../docs/release.md).

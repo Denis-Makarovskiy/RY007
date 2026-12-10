@@ -1,0 +1,228 @@
+name: release
+
+# Боевая сборка подписанных APK агента (org.ry007.agent) и приложения VPN (org.ry007.vpn). Инструкция владельцу: docs/release.md.
+# Запуск: вручную (Actions -> release -> Run workflow) или тегом v* (тогда APK ещё и прикладываются к GitHub Release).
+# Ключи подписи и пароли — только секреты репозитория (RY007_AGENT_*, RY007_VPN_*), в git и в журнал они не попадают.
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Версия для людей (например 0.1.0). Пусто: из тега или 0.0.0-dev.<номер запуска>"
+        required: false
+        default: ""
+      version_code:
+        description: "Целый номер версии, растёт с каждым релизом. Пусто: номер запуска"
+        required: false
+        default: ""
+      allow_without_core:
+        description: "Разрешить сборку VPN без ядра Xray (туннеля нет, статус core_unavailable). Только для пробы; по умолчанию нельзя"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  core:
+    # Ядро VPN (Xray через gomobile). Для релиза обязательно, кроме явного allow_without_core.
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.allow_without_core == true }}
+    defaults:
+      run:
+        working-directory: vpn/core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.0"
+          cache-dependency-path: |
+            vpn/core/ctl/go.mod
+            vpn/core/xraycore/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Тесты ядра
+        run: cd ctl && go vet ./... && go test -race -count=1 ./... && cd ../xraycore && go vet ./... && go test -count=1 ./...
+      - name: AAR ядра (gomobile bind)
+        run: |
+          yes | sdkmanager --install "ndk;27.2.12479018" >/dev/null
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          cd xraycore
+          go install golang.org/x/mobile/cmd/gomobile@$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          gomobile init
+          mkdir -p ../../app/libs
+          gomobile bind -target=android/arm64 -androidapi 29 -trimpath -ldflags="-s -w -buildid=" -o ../../app/libs/xraycore.aar .
+          sha256sum ../../app/libs/xraycore.aar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xraycore-aar
+          path: vpn/app/libs/xraycore.aar
+          if-no-files-found: error
+
+  build:
+    needs: core
+    # core может быть пропущен как «сбой с разрешением» (allow_without_core): тогда собираем без AAR
+    if: ${{ !cancelled() && (needs.core.result == 'success' || (needs.core.result == 'failure' && inputs.allow_without_core == true)) }}
+    runs-on: ubuntu-latest
+    env:
+      RY007_AGENT_KEYSTORE_B64: ${{ secrets.RY007_AGENT_KEYSTORE_B64 }}
+      RY007_AGENT_KEYSTORE_PASSWORD: ${{ secrets.RY007_AGENT_KEYSTORE_PASSWORD }}
+      RY007_AGENT_KEY_PASSWORD: ${{ secrets.RY007_AGENT_KEY_PASSWORD }}
+      RY007_AGENT_KEY_ALIAS: ${{ secrets.RY007_AGENT_KEY_ALIAS }}
+      RY007_VPN_KEYSTORE_B64: ${{ secrets.RY007_VPN_KEYSTORE_B64 }}
+      RY007_VPN_KEYSTORE_PASSWORD: ${{ secrets.RY007_VPN_KEYSTORE_PASSWORD }}
+      RY007_VPN_KEY_PASSWORD: ${{ secrets.RY007_VPN_KEY_PASSWORD }}
+      RY007_VPN_KEY_ALIAS: ${{ secrets.RY007_VPN_KEY_ALIAS }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Секреты подписи на месте
+        run: bash scripts/release_ci.sh check
+      - name: Версия
+        id: ver
+        env:
+          IN_NAME: ${{ inputs.version_name }}
+          IN_CODE: ${{ inputs.version_code }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NO: ${{ github.run_number }}
+        run: |
+          name="$IN_NAME"
+          if [ -z "$name" ] && [ "$REF_TYPE" = tag ]; then name="${REF_NAME#v}"; fi
+          [ -n "$name" ] || name="0.0.0-dev.$RUN_NO"
+          code="${IN_CODE:-$RUN_NO}"
+          [[ "$name" =~ ^[A-Za-z0-9._+-]{1,32}$ ]] || { echo "::error::версия «$name» не подходит: до 32 знаков [A-Za-z0-9._+-]"; exit 1; }
+          [[ "$code" =~ ^[0-9]{1,9}$ ]] && [ "$code" -ge 1 ] || { echo "::error::номер версии «$code» не подходит: целое от 1"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Хранилища ключей и отпечатки сертификатов
+        run: bash scripts/release_ci.sh prepare "$RUNNER_TEMP/ry007-keys"
+      - name: AAR ядра VPN
+        uses: actions/download-artifact@v4
+        continue-on-error: ${{ inputs.allow_without_core == true }}
+        with:
+          name: xraycore-aar
+          path: vpn/app/libs
+      - name: Агент (подписанный релиз; закреплён сертификат VPN)
+        working-directory: agent
+        run: |
+          ./gradlew --no-daemon \
+            -Pry007.agent.vpnCertSha256="$VPN_CERT_SHA256" \
+            -Pry007.agent.versionCode="${{ steps.ver.outputs.code }}" -Pry007.agent.versionName="${{ steps.ver.outputs.name }}" \
+            testDebugUnitTest assembleRelease
+      - name: Приложение VPN (подписанный релиз; закреплён сертификат агента)
+        working-directory: vpn
+        run: |
+          if [ ! -f app/libs/xraycore.aar ]; then
+            if [ "${{ inputs.allow_without_core }}" = true ]; then echo "::warning::ядра Xray нет: приложение VPN собрано с заглушкой"
+            else echo "::error::нет app/libs/xraycore.aar: релиз VPN без ядра не собираем"; exit 1; fi
+          fi
+          ../agent/gradlew --no-daemon \
+            -Pry007.vpn.agentCertSha256="$AGENT_CERT_SHA256" \
+            -Pry007.vpn.versionCode="${{ steps.ver.outputs.code }}" -Pry007.vpn.versionName="${{ steps.ver.outputs.name }}" \
+            testDebugUnitTest assembleRelease
+      - name: Проверка подписей и сбор результата
+        env:
+          VN: ${{ steps.ver.outputs.name }}
+          VC: ${{ steps.ver.outputs.code }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          out=dist; mkdir -p "$out"
+          cp agent/app/build/outputs/apk/release/app-release.apk "$out/ry007-agent-$VN.apk"
+          cp vpn/app/build/outputs/apk/release/app-release.apk "$out/ry007-vpn-$VN.apk"
+          bash scripts/release_ci.sh verify "$out/ry007-agent-$VN.apk" "$AGENT_CERT_SHA256"
+          bash scripts/release_ci.sh verify "$out/ry007-vpn-$VN.apk" "$VPN_CERT_SHA256"
+          if unzip -l "$out/ry007-vpn-$VN.apk" | grep -q 'libgojni.so'; then core=yes; else core=no; fi
+          if [ "$core" = no ] && [ "${{ inputs.allow_without_core }}" != true ]; then echo "::error::в APK VPN нет ядра Xray (libgojni.so)"; exit 1; fi
+          ( cd "$out" && sha256sum ry007-agent-"$VN".apk ry007-vpn-"$VN".apk > SHA256SUMS )
+          a_sha="$(sha256sum "$out/ry007-agent-$VN.apk" | cut -d' ' -f1)"
+          v_sha="$(sha256sum "$out/ry007-vpn-$VN.apk" | cut -d' ' -f1)"
+          a_b64="$(bash scripts/release_ci.sh b64url "$AGENT_CERT_SHA256")"
+          base=""; [ -z "$TAG" ] || base="https://github.com/$REPO/releases/download/$TAG"
+          {
+            echo "# RY007: данные релиза $VN. Секретов здесь нет (отпечатки сертификатов и хеши файлов публичны)."
+            echo "version_name=$VN"
+            echo "version_code=$VC"
+            echo "vpn_core_included=$core"
+            echo "agent_apk=ry007-agent-$VN.apk"
+            echo "agent_apk_sha256=$a_sha"
+            echo "agent_cert_sha256=$AGENT_CERT_SHA256"
+            echo "# для QR: PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM (url-safe base64 от SHA-256 сертификата агента)"
+            echo "agent_signature_checksum=$a_b64"
+            echo "vpn_apk=ry007-vpn-$VN.apk"
+            echo "vpn_apk_sha256=$v_sha"
+            echo "vpn_cert_sha256=$VPN_CERT_SHA256"
+            if [ -n "$base" ]; then
+              echo "agent_apk_url=$base/ry007-agent-$VN.apk"
+              echo "vpn_apk_url=$base/ry007-vpn-$VN.apk"
+              echo "# строки для файла окружения сервера (/etc/ry007/ry007.env), см. docs/release.md"
+              echo "RY007_VPN_APK_VERSION_CODE=$VC"
+              echo "RY007_VPN_APK_VERSION_NAME=$VN"
+              echo "RY007_VPN_APK_URL=$base/ry007-vpn-$VN.apk"
+              echo "RY007_VPN_APK_SHA256=$v_sha"
+              echo "RY007_AGENT_APK_VERSION_CODE=$VC"
+              echo "RY007_AGENT_APK_VERSION_NAME=$VN"
+              echo "RY007_AGENT_APK_URL=$base/ry007-agent-$VN.apk"
+              echo "RY007_AGENT_APK_SHA256=$a_sha"
+            else
+              echo "# запуск не по тегу: ссылок на Release нет. Для телефона запустите сборку тегом v* (docs/release.md)."
+            fi
+          } > "$out/release-info.txt"
+          cat "$out/release-info.txt"
+          cp "$out/release-info.txt" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ry007-release
+          path: dist/
+          if-no-files-found: error
+      - name: Убрать хранилища ключей с раннера
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ry007-keys"
+
+  publish:
+    # Только для тегов: приложить файлы к GitHub Release (его адреса и нужны QR и серверу)
+    if: ${{ github.ref_type == 'tag' }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ry007-release
+          path: dist
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$REPO" --clobber ry007-*.apk SHA256SUMS release-info.txt
+          else
+            gh release create "$TAG" --repo "$REPO" --verify-tag --title "RY007 $TAG" --notes-file release-info.txt \
+              ry007-*.apk SHA256SUMS release-info.txt
+          fi

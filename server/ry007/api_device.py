@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 
+from . import apk as apk_offers
 from . import audit, clock, devices, health, measures, signals, signing, vpn
 from .api_common import run_idempotent
 from .auth_device import DevicePrincipal, require_device
@@ -80,7 +81,7 @@ def vpn_config(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_dev
         health.record_failure(ctx.db, "vpn_config", "signing_key_missing", family_id=dev.family_id, device_id=dev.device_id)
         raise ApiError(503, "temporarily_unavailable", "Ключ подписи не настроен.")
     with ctx.db.transaction() as con:
-        cfg = vpn.build_config(con, dev.device_id)
+        cfg = vpn.build_config(con, dev.device_id, apk_offers.section(ctx.settings))
         envelope = vpn.envelope_bytes(cfg)
         health.record(con, "vpn_config", "success", reason="tunnel" if cfg["tunnel"] else "controls_only",
                       family_id=dev.family_id, device_id=dev.device_id)

@@ -53,7 +53,13 @@ python agent/tools/gen_policy_vectors.py      # из корня репозито
 
 [docs/agent-provisioning.md](../docs/agent-provisioning.md). Генератор JSON: `agent/tools/make_provisioning_json.py`.
 
-## Подпись релиза
+## Подпись релиза и установка приложения VPN
 
-Ключ подписи APK не хранится в репозитории. Для боевой выдачи подпись и распространение APK решаются отдельной карточкой
-(RY007-ASSUMPTION: до неё собираются только отладочные APK).
+Ключ подписи APK не хранится в репозитории. Боевую сборку делает `.github/workflows/release.yml` (ключи только из секретов GitHub Actions,
+отдельный ключ для агента и для VPN), порядок и проверки на телефоне: [docs/release.md](../docs/release.md). Локально подпись берётся из окружения:
+`RY007_AGENT_KEYSTORE_FILE`, `RY007_AGENT_KEYSTORE_PASSWORD`, `RY007_AGENT_KEY_ALIAS`, `RY007_AGENT_KEY_PASSWORD`; нет файла: релиз без подписи.
+
+Установка и обновление APK (S3-RELEASE, S1F-VPN-INSTALL): сервер кладёт предложение в подписанную конфигурацию VPN (раздел `apk`), агент
+(`dpc/ApkUpdater`, вызывается из `VpnSync`) скачивает файл, сверяет SHA-256, имя пакета, версию и сертификат подписи и ставит через
+`PackageInstaller` как владелец устройства (`dpc/ApkInstaller`, итог в `dpc/ApkInstallReceiver`). Решения живут в `core` (`ApkOffer`, `ApkOffers`,
+`ApkUpdate`) и проверяются JVM-тестами. События: `vpn_install_ok/failed`, `agent_update_ok/failed`.

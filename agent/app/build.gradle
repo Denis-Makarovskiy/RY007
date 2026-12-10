@@ -9,6 +9,10 @@ def agentVersionName = (project.findProperty('ry007.agent.versionName') ?: '0.1.
 // Пусто — отладочная сборка: агент доверяет приложению VPN, только если оно подписано тем же ключом, что и он сам.
 def vpnCert = (project.findProperty('ry007.agent.vpnCertSha256') ?: System.getenv('RY007_VPN_CERT_SHA256') ?: '').toString()
 
+// Подпись релиза (S3-RELEASE): только из окружения, ни файла ключа, ни паролей в git нет. Нет RY007_AGENT_KEYSTORE_FILE — релиз
+// собирается без подписи (assembleRelease в боевом конвейере такое проверяет и падает, см. .github/workflows/release.yml).
+def relKeystore = System.getenv('RY007_AGENT_KEYSTORE_FILE') ?: ''
+
 android {
     namespace 'org.ry007.agent'
     compileSdk 35
@@ -35,8 +39,20 @@ android {
         unitTests.returnDefaultValues = true
     }
 
+    signingConfigs {
+        if (!relKeystore.isEmpty()) {
+            release {
+                storeFile file(relKeystore)
+                storePassword System.getenv('RY007_AGENT_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('RY007_AGENT_KEY_ALIAS')
+                keyPassword System.getenv('RY007_AGENT_KEY_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (!relKeystore.isEmpty()) signingConfig signingConfigs.release
             minifyEnabled false   // RY007-ASSUMPTION: R8 включим позже, когда проверим BouncyCastle и рефлексию на живом телефоне
         }
     }
