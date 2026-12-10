@@ -9,7 +9,7 @@ cd /opt/ry007/app/server
 PYTHONPATH=/opt/ry007/app/server "$PY" - "$ENV_FILE" <<'PYEOF'
 import json, os, sys
 from pathlib import Path
-from ry007 import health, prodcheck
+from ry007 import frp, health, prodcheck
 os.environ.update(prodcheck.parse_env_file(Path(sys.argv[1])))
 from ry007.config import Settings
 from ry007.db import Database
@@ -22,5 +22,5 @@ with Database(s.db_path).read() as con:
     cur = signing.load_signer(s); nxt = trust.load_next_signer(s); urls, _ = trust.parse_urls(s.server_urls)
     print(json.dumps({"trust": health.trust_summary(con, current_key_id=cur.key_id if cur else None,
                       next_key_id=nxt.key_id if nxt else None, primary_url=urls[0] if urls else None)}, ensure_ascii=False, indent=1))
-    print("флажки:", health.flags(con) or "нет")
+    print("флажки:", health.flags(con, frp_configured=frp.configured(s)) or "нет")
 PYEOF

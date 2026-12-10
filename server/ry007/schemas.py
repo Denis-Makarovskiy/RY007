@@ -132,6 +132,8 @@ class DeviceStateEvent(_Event):
     pinned_key_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]{1,64}$")] | None = None
     successor_key_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]{1,64}$")] | None = None
     server_url: Annotated[str, StringConstraints(pattern=r"^https?://[A-Za-z0-9.-]{1,200}(:[0-9]{1,5})?$")] | None = None
+    # ADR-010: защита от сброса (FRP) на телефоне. Без ID аккаунтов. Старый агент поля не шлёт: «неизвестно».
+    frp: Literal["on", "off", "unsupported", "failed", "unknown"] | None = None
 
 
 class TamperEvent(_Event):
@@ -167,7 +169,9 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # S3-RELEASE: установка и обновление APK приложения VPN и самого агента (причина: код сбоя или vNN)
                      "vpn_install_ok", "vpn_install_failed", "agent_update_ok", "agent_update_failed",
                      # ADR-009: смена ключа подписи и адреса сервера по подписанной политике
-                     "key_rotated", "server_moved", "server_move_failed")
+                     "key_rotated", "server_moved", "server_move_failed",
+                     # ADR-010: защита от сброса (FRP); причина короткий код, ID аккаунтов в событиях нет
+                     "frp_applied", "frp_unsupported", "frp_failed")
 
 
 class AgentEvent(_Event):

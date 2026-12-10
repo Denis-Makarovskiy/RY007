@@ -219,3 +219,13 @@ def test_next_key_missing_or_broken_is_error(env, capsys) -> None:
     bad.chmod(0o600)
     assert _run(write(RY007_SIGNING_KEY_NEXT_FILE=str(bad))) == 1
     assert "не разобран" in capsys.readouterr().out
+
+
+def test_frp_ids_checked_and_not_printed(env, capsys) -> None:
+    write, _key, _ = env
+    assert _run(write(RY007_FRP_ACCOUNT_IDS="100000000000000001,100000000000000002")) == 0
+    out = capsys.readouterr().out
+    assert "2 аккаунт(ов)" in out and "100000000000000001" not in out
+    assert _run(write(RY007_FRP_ACCOUNT_IDS="not-a-number-id")) == 1
+    out = capsys.readouterr().out
+    assert "RY007_FRP_ACCOUNT_IDS" in out and "not-a-number-id" not in out
