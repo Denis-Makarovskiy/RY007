@@ -160,7 +160,7 @@ def create(con: sqlite3.Connection, *, settings: Settings, family_id: str, token
                    (device_id, kind, target_kind, clean_target, clock.iso(now - lim.REJECT_COOLDOWN))).fetchone():
         raise ApiError(409, "cooldown", "Родитель отклонил такое предложение меньше 7 суток назад: не предлагайте снова.")
     skipped = 0
-    if lim.LADDER_RANK[kind] >= lim.HARD_RANK:
+    if lim.LADDER_RANK[kind] >= lim.HARD_RANK and target_kind == "app":   # у сайтов мягких ступеней нет: пометку не ставим
         soft = [k for k, rank in lim.LADDER_RANK.items() if rank < lim.HARD_RANK]
         marks = ",".join("?" * len(soft))
         had_soft = con.execute(f"SELECT 1 FROM measure WHERE device_id=? AND target_kind=? AND target=? AND kind IN ({marks}) AND created_at>?",

@@ -696,3 +696,9 @@ def _flags(env):
 def test_instructions_mention_advisor_rules():
     from ry007.mcp.server import INSTRUCTIONS
     assert "advice_create" in INSTRUCTIONS and "advisor" in INSTRUCTIONS and "forbidden_role" in INSTRUCTIONS
+
+
+def test_skipped_soft_not_for_sites(env, mcp, device, pid):
+    """У сайтов нет мягких ступеней: блок сайта не помечается «пропущены мягкие шаги»."""
+    err, res = acreate(mcp, device, pid, kind="block_site", target="example.org")
+    assert not err and res["skipped_soft"] is False
