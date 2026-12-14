@@ -2,7 +2,8 @@
 <!-- Красные флажки (ADR-013). Список пакетов здесь намеренно не задан: служба получает его из подписанной политики
      (RedFlagAccessibilityService.applyConfig) и до этого слушает только свой пакет. Поля пароля пропускаются в коде. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged"
+    android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged|typeNotificationStateChanged"
+    android:accessibilityFlags="flagIncludeNotImportantViews"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canRetrieveWindowContent="true"
     android:description="@string/red_flags_a11y_description"

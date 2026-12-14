@@ -354,7 +354,7 @@ public final class SignalCollector {
             agent.state.putLong("stat_dropped_reported", dropped);
         }
         flushVpnStats();
-        for (String src : new String[]{"notif", "a11y"}) {   // ADR-013: сколько текстов просмотрено за час (признак использования)
+        for (String src : new String[]{"notif", "a11y", "a11y_notif"}) {   // ADR-013: сколько текстов просмотрено за час (признак использования)
             long scanned = RedFlagRuntime.get(c).takeScanCount(src);
             if (scanned > 0) agent.event("rf_scan_stats", src, (int) Math.min(scanned, 100000));
         }

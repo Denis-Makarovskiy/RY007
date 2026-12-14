@@ -151,9 +151,18 @@ public final class SignalEvents {
      */
     public static JSONObject withRedFlags(JSONObject deviceState, boolean enabled, boolean notificationAccess, boolean accessibility,
                                           boolean contacts, int dictVersion, long lastTextAtMs) {
+        return withRedFlags(deviceState, enabled, notificationAccess, accessibility, contacts, dictVersion, lastTextAtMs, accessibility);
+    }
+
+    /**
+     * a11yNotifications: служба специальных возможностей включена и эта версия агента умеет через неё получать уведомления
+     * (поле a11y_notifications; старый агент его не шлёт).
+     */
+    public static JSONObject withRedFlags(JSONObject deviceState, boolean enabled, boolean notificationAccess, boolean accessibility,
+                                          boolean contacts, int dictVersion, long lastTextAtMs, boolean a11yNotifications) {
         try {
             JSONObject b = new JSONObject().put("enabled", enabled).put("notification_access", notificationAccess)
-                    .put("accessibility", accessibility).put("contacts", contacts);
+                    .put("accessibility", accessibility).put("contacts", contacts).put("a11y_notifications", a11yNotifications);
             if (dictVersion >= 0 && dictVersion <= 100000) b.put("dict_version", dictVersion);
             if (lastTextAtMs > 0) b.put("last_text_at", Iso.format(lastTextAtMs));
             deviceState.put("red_flags", b);

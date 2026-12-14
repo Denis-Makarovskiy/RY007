@@ -67,8 +67,12 @@ def device_status(family_enabled: bool, fresh: dict) -> dict:
         return {"status": "unknown", "missing": []}
     missing = [k for k, name in (("notification_access", "notification_access"), ("accessibility", "accessibility"),
                                  ("contacts", "contacts")) if block.get(k) is not True]
-    return {"status": "partial" if missing else "on", "missing": missing, "dict_version": block.get("dict_version"),
-            "last_text_at": block.get("last_text_at")}
+    out = {"status": "partial" if missing else "on", "missing": missing, "dict_version": block.get("dict_version"),
+           "last_text_at": block.get("last_text_at")}
+    # уведомления читаются через службу специальных возможностей, хотя доступа к уведомлениям нет: статус остаётся partial, но видно покрытие
+    if "notification_access" in missing and block.get("accessibility") is True and block.get("a11y_notifications") is True:
+        out["covered_by_a11y"] = True
+    return out
 
 
 def blind_devices(con: sqlite3.Connection) -> tuple[int, int]:

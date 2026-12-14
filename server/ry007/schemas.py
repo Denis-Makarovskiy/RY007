@@ -151,6 +151,8 @@ class RedFlagsStateBlock(Strict):
     contacts: bool                      # выдано чтение контактов (без него «незнакомый контакт» не работает)
     dict_version: int | None = Field(default=None, ge=0, le=100000)   # версия словаря на телефоне
     last_text_at: AwareDatetime | None = None                       # когда телефон последний раз видел текст мессенджера (серверное время агента)
+    # служба специальных возможностей включена и эта версия агента получает через неё уведомления; старый агент поле не шлёт
+    a11y_notifications: bool | None = None
 
 
 class LocationStateBlock(Strict):
@@ -232,7 +234,7 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      "frp_applied", "frp_unsupported", "frp_failed",
                      # ADR-012: код доступа к приложению; код в событиях нет, count у lockout - число неверных вводов подряд
                      "access_code_ok", "access_code_lockout", "access_code_applied", "access_code_bad_params",
-                     # ADR-013: красные флажки на телефоне. rf_scan_stats: count текстов просмотрено за час (причина notif | a11y);
+                     # ADR-013: красные флажки на телефоне. rf_scan_stats: count текстов просмотрено за час (причина notif | a11y | a11y_notif);
                      # rf_flag_capped: сработал суточный потолок (причина-тема); остальные - сбои с причиной
                      "rf_scan_stats", "rf_flag_capped", "rf_support_shown", "rf_dict_bad", "rf_contacts_unreadable",
                      "rf_support_failed", "rf_listener_down", "rf_a11y_down",

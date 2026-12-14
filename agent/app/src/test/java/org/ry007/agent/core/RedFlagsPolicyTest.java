@@ -133,6 +133,9 @@ public class RedFlagsPolicyTest {
         assertTrue(b.getBoolean("enabled") && b.getBoolean("notification_access") && !b.getBoolean("accessibility") && b.getBoolean("contacts"));
         assertEquals(1, b.getInt("dict_version"));
         assertTrue(b.has("last_text_at"));
+        assertFalse(b.getBoolean("a11y_notifications") && !b.getBoolean("accessibility"));   // без службы уведомления через неё не читаются
+        assertTrue(SignalEvents.withRedFlags(SignalEvents.deviceState(1, 50, false, "wifi", 0, "v1", "1.0", false), true, false, true, true, 1, 0)
+                .getJSONObject("red_flags").getBoolean("a11y_notifications"));
         JSONObject none = SignalEvents.withRedFlags(SignalEvents.deviceState(1, 50, false, "wifi", 0, "v1", "1.0", false), false, false, false, false, 1, 0)
                 .getJSONObject("red_flags");
         assertFalse(none.has("last_text_at"));   // не видел текста: поля нет («неизвестно»), а не «только что»

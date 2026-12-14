@@ -37,6 +37,8 @@ public final class RedFlagRuntime {
         public final List<String> messageTexts = new ArrayList<>();
         /** Имена отправителей сообщений MessagingStyle (null-ов нет: свои сообщения без отправителя пропущены). */
         public final List<String> messageSenders = new ArrayList<>();
+        /** Откуда пришло: notif (служба уведомлений) или a11y_notif (событие службы специальных возможностей); для счётчика просмотров. */
+        public String source = "notif";
 
         public Notice(String pkg, String title, String text, String bigText, String conversationTitle, boolean group) {
             this.pkg = pkg;
@@ -145,7 +147,7 @@ public final class RedFlagRuntime {
         RedFlagsPolicy policy = policy();
         RedFlagEngine eng = engine();
         if (eng == null || !policy.watches(n.pkg)) return;
-        seen("notif");
+        seen(n.source);
         long now = agent.eventTime();
         ContactIndex ix = contacts.index(System.currentTimeMillis());
         if (contacts.lastReadFailed()) agent.eventThrottled("rf_contacts_unreadable", "query_failed", 24 * 3_600_000L);
@@ -173,7 +175,7 @@ public final class RedFlagRuntime {
         for (String t : n.messageTexts) add(texts, t);
         add(texts, n.text);
         add(texts, n.bigText);
-        for (String t : texts) emit(eng.onText(policy, n.pkg, convKey, anyUnknown, t, now));
+        for (String t : texts) emit(eng.onText(policy, n.pkg, convKey, anyUnknown, t, now, n.source));
     }
 
     // --- вход: экран ------------------------------------------------------------------------------------------------
@@ -195,7 +197,7 @@ public final class RedFlagRuntime {
         int n = 0;
         for (String line : lines) {
             if (n++ >= MAX_LINES) break;
-            emit(eng.onText(policy, pkg, conv, false, line, now));
+            emit(eng.onText(policy, pkg, conv, false, line, now, "screen"));
         }
     }
 
