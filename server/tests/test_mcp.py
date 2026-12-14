@@ -68,7 +68,8 @@ def test_tools_list_has_all_tools_and_ru_descriptions(mcp):
     tools_ = mcp.rpc("tools/list").json()["result"]["tools"]
     names = {t["name"] for t in tools_}
     assert names == {"devices_list", "device_state", "measures_list", "measure_create", "measure_revoke", "signals_recent",
-                     "red_flags_list", "settings_get", "settings_set", "enroll_code_create"}
+                     "red_flags_list", "settings_get", "settings_set", "enroll_code_create", "principles_list", "principle_add",
+                     "principle_update", "advice_create", "advice_list", "precedents_list", "precedent_delete"}
     assert all(any("а" <= ch <= "я" for ch in t["description"].lower()) for t in tools_)
     mc = next(t for t in tools_ if t["name"] == "measure_create")
     assert {"reason", "expires_in_minutes", "parent_confirmed"} <= set(mc["inputSchema"]["required"])

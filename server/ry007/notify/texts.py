@@ -187,6 +187,72 @@ def appeal(teen: str, device_label: str, measure: dict | None, appeal_text: str,
             f"{QUOTE_NOTE}")
 
 
+ADVICE_STATUS_RU = {"pending": "ждёт ответа", "accepted": "принято", "rejected": "отклонено", "changed": "родитель создал другую меру",
+                    "expired": "срок ответа истёк"}
+CARD_LIMIT = 3900
+
+
+def minutes_text(minutes: int) -> str:
+    if minutes % 1440 == 0:
+        return f"{minutes // 1440} сут"
+    if minutes % 60 == 0:
+        return f"{minutes // 60} ч"
+    return f"{minutes} мин"
+
+
+def params_text(kind: str, params: dict) -> str:
+    """Параметры меры словами (для карточки и ответов бота). Пустая строка, если параметров нет."""
+    if kind == "pause_before_launch":
+        return f"пауза {params.get('wait_seconds', '?')} с"
+    if kind == "app_slowdown":
+        mode = params.get("mode")
+        if mode == "windows":
+            return f"окна связи: сеть работает {params.get('window_seconds')} с раз в {params.get('period_minutes')} мин"
+        if mode == "bandwidth":
+            return f"медленная сеть: {params.get('kbps')} кбит/с"
+        if mode == "latency":
+            return f"задержка запросов: {params.get('delay_ms')} мс"
+    return ""
+
+
+def measure_words(kind: str, target_kind: str, target: str, params: dict) -> str:
+    what = MEASURE_RU.get(kind, kind)
+    tgt = "" if target_kind == "device" else f", {quote(target, 100)}"
+    ptxt = params_text(kind, params)
+    return what + tgt + (f" ({ptxt})" if ptxt else "")
+
+
+def advice_card(*, teen: str, device_label: str, adv: dict, evidence_lines: list[str], tz: ZoneInfo) -> str:
+    """Карточка предложения ИИ (ADR-016 п.4). Факты (мера, срок, причина, принцип) собирает сервер из структурных полей;
+    текст ИИ (situation, why, consequences) идёт отдельным блоком «Мнение помощника» только через quote(); цитаты evidence
+    сервер берёт из своих таблиц. Без разметки Telegram."""
+    facts = [f"Предложение помощника: {teen}",
+             f"Устройство: {quote(device_label, 60)}", "",
+             "Что предлагается:",
+             f"Мера: {measure_words(adv['kind'], adv['target_kind'], adv['target'], adv['params'])}",
+             f"Срок: {minutes_text(adv['duration_minutes'])} с момента вашего «Да»",
+             f"Причина, которую увидит подросток: {quote(adv['reason'], 500)}",
+             f"Принцип семьи: {quote(adv['principle_text'], 500)}"]
+    if adv["skipped_soft"]:
+        facts.append("Внимание: пропущены мягкие шаги. За последние 7 суток по этой цели не было более мягкой меры.")
+    if adv["status"] != "pending":
+        facts.append(f"Статус предложения: {ADVICE_STATUS_RU.get(adv['status'], adv['status'])}.")
+    opinion = ["", "Мнение помощника (это не факт, а оценка ИИ):",
+               f"Что происходит: {quote(adv['situation'], 600)}",
+               f"Почему: {quote(adv['why'], 300)}",
+               f"Что будет, если не реагировать: {quote(adv['consequences'], 300)}"]
+    tail = ["", QUOTE_NOTE, "Реагируем?" if adv["status"] == "pending" else ""]
+    head = "\n".join(facts + opinion)
+    foot = "\n".join(tail).rstrip()
+    ev = ""
+    if evidence_lines:
+        ev = "\n\nОснования (данные с телефона):\n" + "\n".join(evidence_lines)
+    room = CARD_LIMIT - len(head) - len(foot) - 2
+    if len(ev) > room:
+        ev = ev[:max(room - 1, 0)].rstrip() + "…" if room > 40 else ""
+    return head + ev + "\n" + foot
+
+
 def digest(items: list[tuple[str, str, dict]], tz: ZoneInfo) -> str:
     """Сводка несрочных флажков. items: (имя подростка, подпись устройства, флажок)."""
     parts = [f"Сводка красных флажков: {len(items)}"]

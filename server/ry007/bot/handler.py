@@ -5,19 +5,24 @@
 одной транзакции с отметкой `bot_update` (повторная доставка того же апдейта второй раз ничего не делает)."""
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
-from .. import audit, clock, devices, families, health, parent_service, provisioning
+from .. import advice, audit, clock, devices, families, health, parent_service, provisioning
+from .. import advice_limits
 from ..ctx import Ctx
 from ..errors import ApiError
 from ..mcp import tokens as mcp_tokens
 from ..notify import texts
+from ..notify.outbox import Button, Keyboard
 from ..parent_service import Actor
 
 NAME_MAX = 50
 STATE_TTL = timedelta(minutes=10)
+ADVICE_WAIT_STATE = "await_advice_reason"
+_CALLBACK = re.compile(r"^adv:(y|n):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
 FLAGS_SHOWN = 10
 _NAME_OK = re.compile(r"^[^\x00-\x1f\x7f/]{1,50}$")
 STATUS_RU = {"ok": "на связи", "unknown": "неизвестно", "revoked": "отключено"}
@@ -29,8 +34,12 @@ HELP = ("Что я умею:\n"
         "/status — устройства и когда они выходили на связь\n"
         "/flags — последние красные флажки\n"
         "/mcp_token — токен для подключения Claude или GPT (показывается один раз)\n"
+        "/advisor_token — токен ИИ-помощника, который только советует (показывается один раз)\n"
         "/mcp_revoke — отозвать все токены\n"
         "/help — эта подсказка")
+
+
+ASK_WHY = "Если хотите, одной фразой напишите, почему (необязательно). Помощник учтёт это в похожих случаях. Ждать буду 10 минут."
 
 
 @dataclass(frozen=True)
@@ -40,6 +49,16 @@ class Reply:
     button: tuple[str, str] | None = None   # (подпись, ссылка на Mini App)
     photo: bytes | None = None               # картинка (PNG); text тогда идёт подписью
     menu_button: bool = False                # транспорт ставит этому чату постоянную кнопку меню «Семья» (Mini App)
+    inline: Keyboard = ()                    # инлайн-кнопки (ряды): callback_data или web_app
+
+
+@dataclass(frozen=True)
+class CallbackOutcome:
+    """Результат нажатия инлайн-кнопки: ответ на callback, снятие клавиатуры с карточки и новые сообщения."""
+    answer_id: str = ""
+    answer_text: str = ""
+    clear_keyboard: tuple[int, int] | None = None   # (chat_id, message_id)
+    replies: list[Reply] = field(default_factory=list)
 
 
 class BotHandler:
@@ -90,6 +109,8 @@ class BotHandler:
         if row is None:
             return [Reply(tg_id, "Я вас пока не знаю. Нажмите /start, чтобы создать семью.")]
         actor = Actor(family_id=row["family_id"], parent_id=row["id"], channel="bot")
+        if command:
+            self._drop_advice_wait(tg_id)   # любая команда сбрасывает ожидание фразы «почему»
         if command == "add_phone":
             return self._add_phone_ask(update_id, tg_id, actor)
         if command == "status":
@@ -98,6 +119,8 @@ class BotHandler:
             return self._flags(tg_id, actor)
         if command == "mcp_token":
             return self._mcp_token(update_id, tg_id, actor)
+        if command == "advisor_token":
+            return self._mcp_token(update_id, tg_id, actor, role="advisor")
         if command == "mcp_revoke":
             return self._mcp_revoke(update_id, tg_id, actor)
         if command in ("help", "cancel"):
@@ -117,12 +140,93 @@ class BotHandler:
         with self.ctx.db.transaction() as con:
             con.execute("DELETE FROM bot_state WHERE telegram_user_id=?", (tg_id,))
 
+    def _drop_advice_wait(self, tg_id: int) -> None:
+        with self.ctx.db.transaction() as con:
+            con.execute("DELETE FROM bot_state WHERE telegram_user_id=? AND state=?", (tg_id, ADVICE_WAIT_STATE))
+
     def _free_text(self, update_id: int, tg_id: int, actor: Actor, text: str) -> list[Reply]:
         with self.ctx.db.read() as con:
-            st = con.execute("SELECT state, expires_at FROM bot_state WHERE telegram_user_id=?", (tg_id,)).fetchone()
-        if st is None or st["expires_at"] <= clock.iso(clock.now()) or st["state"] != "await_teen_name":
+            st = con.execute("SELECT state, data_json, expires_at FROM bot_state WHERE telegram_user_id=?", (tg_id,)).fetchone()
+        live = st is not None and st["expires_at"] > clock.iso(clock.now())
+        if live and st["state"] == ADVICE_WAIT_STATE:
+            return self._advice_reason(update_id, tg_id, actor, text, json.loads(st["data_json"]).get("advice_id", ""))
+        if not live or st["state"] != "await_teen_name":
             return [Reply(tg_id, "Я понимаю только команды.\n\n" + HELP)]
         return self._add_phone_finish(update_id, tg_id, actor, text)
+
+    def _advice_reason(self, update_id: int, tg_id: int, actor: Actor, text: str, advice_id: str) -> list[Reply]:
+        """Одна необязательная фраза «почему» после ответа на предложение: в предложение и в прецедент."""
+        with self.ctx.db.transaction() as con:
+            if not self._claim(con, update_id):
+                return []
+            con.execute("DELETE FROM bot_state WHERE telegram_user_id=?", (tg_id,))
+            saved = advice.set_parent_reason(con, family_id=actor.family_id, parent_id=actor.parent_id, advice_id=advice_id, text=text)
+        return [Reply(tg_id, "Записал, это поможет помощнику в похожих случаях." if saved else "Не получилось записать: ответ на это предложение уже не принимает пояснений.")]
+
+    # --- нажатия инлайн-кнопок ---------------------------------------------------------------------------------------
+    def handle_callback(self, update: dict) -> CallbackOutcome:
+        """`callback_query` с кнопок карточки предложения (adv:y:<uuid> | adv:n:<uuid>). Родитель берётся из `from.id`
+        самого апдейта, семья предложения должна совпасть. Повторная доставка того же апдейта ничего не делает."""
+        cq = update.get("callback_query") if isinstance(update, dict) else None
+        if not isinstance(cq, dict) or not isinstance(cq.get("id"), str):
+            return CallbackOutcome()
+        sender, msg = cq.get("from"), cq.get("message")
+        update_id = update.get("update_id")
+        if not isinstance(sender, dict) or not isinstance(sender.get("id"), int) or sender.get("is_bot") or not isinstance(update_id, int):
+            return CallbackOutcome()
+        out = CallbackOutcome(answer_id=cq["id"])
+        chat = msg.get("chat") if isinstance(msg, dict) else None
+        m = _CALLBACK.match(cq.get("data") if isinstance(cq.get("data"), str) else "")
+        if m is None or not isinstance(chat, dict) or chat.get("type") != "private" or not isinstance(msg.get("message_id"), int):
+            return out
+        tg_id = sender["id"]
+        with self.ctx.db.read() as con:
+            if con.execute("SELECT 1 FROM bot_update WHERE update_id=?", (update_id,)).fetchone():
+                return out
+            row = con.execute("SELECT id, family_id FROM parent WHERE telegram_user_id=?", (tg_id,)).fetchone()
+        if row is None:
+            return CallbackOutcome(answer_id=cq["id"], answer_text="Я вас пока не знаю.")
+        actor = Actor(family_id=row["family_id"], parent_id=row["id"], channel="bot")
+        accept, advice_id = m.group(1) == "y", m.group(2)
+        try:
+            with self.ctx.db.transaction() as con:
+                if not self._claim(con, update_id):
+                    return out
+                res = advice.decide(con, settings=self.settings, family_id=actor.family_id, parent_id=actor.parent_id,
+                                    channel="bot", advice_id=advice_id, accept=accept, request_id=f"tg-update-{update_id}")
+                text, final = self._advice_answer(con, actor, res)
+                if res["result"] in ("accepted", "rejected"):
+                    con.execute("INSERT OR REPLACE INTO bot_state(telegram_user_id, state, data_json, expires_at) VALUES(?,?,?,?)",
+                                (tg_id, ADVICE_WAIT_STATE, json.dumps({"advice_id": advice_id}), clock.iso(clock.now() + advice_limits.WHY_WAIT)))
+        except ApiError as e:
+            health.record_failure(self.ctx.db, "bot", f"advice_callback:{e.error}", family_id=actor.family_id)
+            return CallbackOutcome(answer_id=cq["id"], answer_text="Не получилось.", replies=[Reply(tg_id, e.detail or "Не получилось выполнить действие.")])
+        except Exception:  # noqa: BLE001
+            health.record_failure(self.ctx.db, "bot", "advice_callback:internal_error", family_id=actor.family_id)
+            return CallbackOutcome(answer_id=cq["id"], answer_text="Ошибка.", replies=[Reply(tg_id, "Что-то пошло не так. Попробуйте ещё раз чуть позже.")])
+        health.record_success(self.ctx.db, "bot", "advice_callback", family_id=actor.family_id)
+        return CallbackOutcome(answer_id=cq["id"], answer_text=text.splitlines()[0][:190],
+                               clear_keyboard=(chat["id"], msg["message_id"]) if final else None, replies=[Reply(tg_id, text)])
+
+    def _advice_answer(self, con, actor: Actor, res: dict) -> tuple[str, bool]:
+        """(текст ответа родителю, снимать ли клавиатуру с карточки)."""
+        r = res["result"]
+        if r == "accepted":
+            m = res["measure"]
+            tz = texts.tz_of(con.execute("SELECT timezone FROM family WHERE id=?", (actor.family_id,)).fetchone()["timezone"])
+            return (f"Мера включена: {texts.measure_words(m['kind'], m['target_kind'], m['target'], m['params'])}, до "
+                    f"{texts.fmt_time(m['expires_at'], tz)}.\n{ASK_WHY}", True)
+        if r == "rejected":
+            return f"Отклонено.\n{ASK_WHY}", True
+        if r == "already_decided":
+            return "Уже решено.", True
+        if r == "expired":
+            return "Срок ответа истёк.", True
+        if r == "not_found":
+            return "Предложение не найдено.", True
+        why = {"device_gone": "устройство отключено", "principle_inactive": "принцип выключен",
+               "duplicate_measure": "такая мера уже действует"}.get(res.get("reason"), "условия изменились")
+        return f"Мера не включена: {why}.\nПредложение осталось открытым: можно нажать «Нет».", False
 
     # --- команды ----------------------------------------------------------------------------------------------------
     def _claim(self, con, update_id: int) -> bool:
@@ -227,12 +331,19 @@ class BotHandler:
         text = f"Последние красные флажки ({len(flags)}):\n\n{body}\n\n{texts.QUOTE_NOTE}"
         return [Reply(tg_id, text if len(text) <= 3900 else text[:3880].rstrip() + "…")]
 
-    def _mcp_token(self, update_id: int, tg_id: int, actor: Actor) -> list[Reply]:
+    def _mcp_token(self, update_id: int, tg_id: int, actor: Actor, role: str = "parent") -> list[Reply]:
         with self.ctx.db.transaction() as con:
             if not self._claim(con, update_id):
                 return []
             issued = mcp_tokens.issue(con, actor, max_active=self.settings.mcp_max_tokens_per_parent,
-                                      request_id=f"tg-update-{update_id}")
+                                      request_id=f"tg-update-{update_id}", role=role)
+        if role == "advisor":
+            return [Reply(tg_id, "Токен ИИ-помощника, который только советует (показываю один раз, сохраните сразу):\n\n"
+                                 f"{issued['token']}\n\n"
+                                 "Он может смотреть данные и предлагать меры карточкой вам; создавать и снимать меры, менять настройки и "
+                                 "принципы он не может. Годится для просмотра по расписанию. Никому не отправляйте. "
+                                 "Потеряли или показали не тому — /mcp_revoke (отзовёт все токены).\n"
+                                 "Подключение: адрес сервера + /mcp, в заголовке Authorization: Bearer и этот токен.")]
         return [Reply(tg_id, "Токен для Claude или GPT (показываю один раз, сохраните сразу):\n\n"
                              f"{issued['token']}\n\n"
                              "Он даёт те же права, что у вас: смотреть устройства и менять меры. Никому не отправляйте. "

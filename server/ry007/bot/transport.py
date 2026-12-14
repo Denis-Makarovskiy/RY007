@@ -10,8 +10,9 @@ from ..config import Settings
 from ..ctx import Ctx
 from ..db import Database
 from ..notify import outbox
+from ..notify.outbox import Keyboard
 from ..signing import load_signer
-from .handler import BotHandler, Reply
+from .handler import BotHandler, CallbackOutcome, Reply
 
 log = logging.getLogger("ry007.bot")
 FLUSH_INTERVAL_SECONDS = 10
@@ -23,10 +24,15 @@ class TelegramSender:
     def __init__(self, bot) -> None:  # noqa: ANN001 — telegram.Bot
         self.bot = bot
 
-    async def send(self, chat_id: int, text: str, *, button: tuple[str, str] | None = None, photo: bytes | None = None) -> None:
+    async def send(self, chat_id: int, text: str, *, button: tuple[str, str] | None = None, photo: bytes | None = None,
+                   buttons: Keyboard | None = None) -> None:
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, WebAppInfo
         markup = None
-        if button:
+        if buttons:
+            markup = InlineKeyboardMarkup([[InlineKeyboardButton(b.text, callback_data=b.callback_data) if b.callback_data
+                                            else InlineKeyboardButton(b.text, web_app=WebAppInfo(url=b.web_app_url))
+                                            for b in row] for row in buttons])
+        elif button:
             markup = InlineKeyboardMarkup([[InlineKeyboardButton(button[0], web_app=WebAppInfo(url=button[1]))]])
         if photo is not None:
             await self.bot.send_photo(chat_id=chat_id, photo=photo, caption=text, reply_markup=markup)
@@ -59,17 +65,36 @@ async def set_menu_buttons_for_parents(bot, ctx: Ctx, handler: BotHandler) -> No
         await set_menu_button(bot, ctx, chat_id)
 
 
+async def apply_callback_outcome(bot, ctx: Ctx, out: CallbackOutcome) -> None:  # noqa: ANN001 — telegram.Bot
+    """Ответ на нажатие кнопки: answerCallbackQuery, снятие клавиатуры с карточки (сбой не фатален), новые сообщения."""
+    if out.answer_id:
+        try:
+            await bot.answer_callback_query(callback_query_id=out.answer_id, text=out.answer_text or None)
+        except Exception as e:  # noqa: BLE001
+            log.warning("answer_callback_query failed: %s", type(e).__name__)
+    if out.clear_keyboard:
+        try:
+            await bot.edit_message_reply_markup(chat_id=out.clear_keyboard[0], message_id=out.clear_keyboard[1], reply_markup=None)
+        except Exception as e:  # noqa: BLE001 — не фатально: итог всё равно придёт отдельным сообщением
+            log.warning("edit_message_reply_markup failed: %s", type(e).__name__)
+            health.record_failure(ctx.db, "bot", "clear_keyboard_failed")
+    sender = TelegramSender(bot)
+    for r in out.replies:
+        await sender.send(r.chat_id, r.text, button=r.button, photo=r.photo, buttons=r.inline or None)
+
+
 async def _flush_loop(ctx: Ctx, sender: TelegramSender) -> None:
     while True:
         try:
-            await outbox.flush(ctx.db, sender, digest_window_seconds=ctx.settings.digest_window_seconds)
+            await outbox.flush(ctx.db, sender, digest_window_seconds=ctx.settings.digest_window_seconds,
+                               miniapp_url=ctx.settings.miniapp_url)
         except Exception:  # noqa: BLE001 — цикл не должен умирать из-за одного сбоя
             log.exception("outbox flush failed")
         await asyncio.sleep(FLUSH_INTERVAL_SECONDS)
 
 
 def build_application(settings: Settings):  # noqa: ANN201
-    from telegram.ext import Application, MessageHandler, filters
+    from telegram.ext import Application, CallbackQueryHandler, MessageHandler, filters
 
     if not settings.telegram_bot_token:
         raise RuntimeError("не задан RY007_BOT_TOKEN")
@@ -88,9 +113,12 @@ def build_application(settings: Settings):  # noqa: ANN201
         replies: list[Reply] = handler.handle_update(update.to_dict())
         sender = TelegramSender(context.bot)
         for r in replies:
-            await sender.send(r.chat_id, r.text, button=r.button, photo=r.photo)
+            await sender.send(r.chat_id, r.text, button=r.button, photo=r.photo, buttons=r.inline or None)
             if r.menu_button:
                 await set_menu_button(context.bot, ctx, r.chat_id)
+
+    async def on_callback(update, context) -> None:  # noqa: ANN001
+        await apply_callback_outcome(context.bot, ctx, handler.handle_callback(update.to_dict()))
 
     async def post_init(app) -> None:  # noqa: ANN001
         app.bot_data["flush_task"] = asyncio.create_task(_flush_loop(ctx, TelegramSender(app.bot)))
@@ -98,6 +126,7 @@ def build_application(settings: Settings):  # noqa: ANN201
 
     app = Application.builder().token(settings.telegram_bot_token).post_init(post_init).build()
     app.add_handler(MessageHandler(filters.TEXT & filters.ChatType.PRIVATE, on_message))
+    app.add_handler(CallbackQueryHandler(on_callback, pattern=r"^adv:"))
     return app
 
 
@@ -105,4 +134,4 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     # httpx пишет адреса запросов (в них токен бота) на уровне INFO: приглушаем
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    build_application(Settings.from_env()).run_polling(allowed_updates=["message"])
+    build_application(Settings.from_env()).run_polling(allowed_updates=["message", "callback_query"])
