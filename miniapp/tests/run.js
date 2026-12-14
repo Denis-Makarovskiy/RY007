@@ -77,6 +77,9 @@ async function main() {
     assert.equal(await page.locator('[data-flag="r-1"]').innerText().then((t) => /Кто или где/.test(t)), false);
     assert.equal(await page.locator('[data-flag="r-3"] .quote b').count(), 0);   // имя с телефона: текст, не разметка
     assert.match(await page.locator('[data-kv="red_flags"]').innerText(), /не полностью.*служба специальных возможностей/);
+    // partial из-за уведомлений: та же инструкция, что в боте (раскрывающийся блок)
+    assert.match(await page.locator('#red-flags-notif-help').textContent(), /Разрешить ограниченные настройки[\s\S]*Доступ к уведомлениям/);
+    assert.match(await page.locator('#red-flags-notif-help').textContent(), /удалённо нельзя/);
     step('красные флажки: новые темы, «кто или где», состояние на телефоне (работает не полностью)');
     // ADR-015: последняя точка со временем и ссылкой на карту OpenStreetMap (без встроенной карты)
     assert.match(await page.locator('[data-kv="location"]').innerText(), /работает, последняя точка 10 мин назад/);

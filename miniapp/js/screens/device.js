@@ -1,7 +1,7 @@
 import { h, uuid, fmtDateTime, fmtAge } from '../util.js';
 import { openExternal } from '../telegram.js';
 import { api } from '../api.js';
-import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText, redFlagsText, CONTACT_TOPICS, locationText, osmUrl } from '../labels.js';
+import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText, redFlagsText, RED_FLAGS_NOTIF_HELP, redFlagsNeedsNotifHelp, CONTACT_TOPICS, locationText, osmUrl } from '../labels.js';
 import { statusBadge } from './home.js';
 import { track } from '../events.js';
 
@@ -76,6 +76,10 @@ export function phoneStateBlock(d, st, tz) {
     kv('Защита от сброса', frpStatusText(ph.frp), 'frp'),
     kv('Красные флажки в переписке', redFlagsText(ph.red_flags), 'red_flags'),
     kv('Геолокация', locationText(ph.location, fmtAge), 'location'));
+  if (redFlagsNeedsNotifHelp(ph.red_flags)) {
+    box.append(h('details', { id: 'red-flags-notif-help' }, h('summary', {}, RED_FLAGS_NOTIF_HELP.title),
+      ...RED_FLAGS_NOTIF_HELP.lines.map((t) => h('p', { class: 'small' }, t))));
+  }
   const setup = ph.setup;
   const missing = setup && setup.status === 'reported' ? setup.missing : [];
   box.append(h('h3', {}, 'Что не настроено на телефоне'));
