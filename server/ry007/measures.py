@@ -111,6 +111,8 @@ def create(
     max_days: int,
     principle_ref: str | None = None,
     request_id: str | None = None,
+    principle_id: str | None = None,
+    advice_id: str | None = None,
 ) -> dict:
     """Создаёт меру. Для `created_by="ai"` вызывается только изнутри сервиса (HTTP-входа нет)."""
     if created_by not in ("parent", "ai"):
@@ -135,17 +137,22 @@ def create(
         raise ApiError(404, "not_found", "Устройство не найдено.")
     if dev["status"] != "active":
         raise ApiError(409, "conflict", "Устройство отозвано.")
+    if principle_id is not None and con.execute("SELECT 1 FROM principle WHERE id=? AND family_id=? AND active=1",
+                                                (principle_id, family_id)).fetchone() is None:
+        raise ApiError(422, "no_principle", "Принцип не найден или выключен.")
     measure_id = str(uuid.uuid4())
     con.execute(
         "INSERT INTO measure(id, family_id, device_id, target_kind, target, kind, params_json, reason, principle_ref, "
-        "created_by, created_by_id, created_at, expires_at, status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?, 'active')",
+        "created_by, created_by_id, created_at, expires_at, status, principle_id, advice_id) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', ?, ?)",
         (measure_id, family_id, device_id, target_kind, target, kind, json.dumps(clean, sort_keys=True), reason,
-         principle_ref or None, created_by, created_by_id, clock.iso(now), exp))
+         principle_ref or None, created_by, created_by_id, clock.iso(now), exp, principle_id, advice_id))
+    extra = {k: v for k, v in (("principle_id", principle_id), ("advice_id", advice_id)) if v is not None}
     audit.write(con, family_id=family_id, actor_type=created_by, actor_id=created_by_id, action="measure.create",
                 object_type="measure", object_id=measure_id, reason=reason, principle_ref=principle_ref or None,
                 request_id=request_id,
                 details={"device_id": device_id, "kind": kind, "target_kind": target_kind, "target": target,
-                         "params": clean, "expires_at": exp})
+                         "params": clean, "expires_at": exp, **extra})
     return get(con, measure_id)
 
 
@@ -159,7 +166,8 @@ def to_dict(row: sqlite3.Row) -> dict:
     return {
         "id": row["id"], "device_id": row["device_id"], "target_kind": row["target_kind"], "target": row["target"],
         "kind": row["kind"], "params": json.loads(row["params_json"]), "reason": row["reason"],
-        "principle_ref": row["principle_ref"], "created_by": row["created_by"], "created_at": row["created_at"],
+        "principle_ref": row["principle_ref"], "principle_id": row["principle_id"], "advice_id": row["advice_id"],
+        "created_by": row["created_by"], "created_at": row["created_at"],
         "expires_at": row["expires_at"], "status": effective_status(row),
         "revoked_by": row["revoked_by"], "revoked_at": row["revoked_at"],
     }

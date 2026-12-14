@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location", "advice")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
@@ -240,6 +240,28 @@ def _miniapp_usage(item: dict) -> dict:
             "measure_forms_opened": screens.get("new_measure", 0), "errors": dict(item["failure_reasons"])}
 
 
+def advice_flags(con: sqlite3.Connection) -> list[str]:
+    """ADR-016: `advice_noisy` (за 7 суток отклонено больше половины или не отвечено больше трети, не меньше 5 предложений),
+    `advice_invalid_high` (отказ invalid_measure больше 20% попыток: ИИ-клиенту не хватает описания инструмента)."""
+    from . import advice_limits as lim
+    now = clock.now()
+    since = clock.iso(now - lim.NOISY_WINDOW)
+    r = con.execute("SELECT COUNT(*) AS n, SUM(status='rejected') AS rej, SUM(status='expired' OR (status='pending' AND expires_at<=?)) AS exp "
+                    "FROM advice WHERE created_at>=?", (clock.iso(now), since)).fetchone()
+    out: list[str] = []
+    if r["n"] >= lim.NOISY_MIN_ADVICE and ((r["rej"] or 0) / r["n"] > lim.NOISY_REJECTED_SHARE
+                                           or (r["exp"] or 0) / r["n"] > lim.NOISY_EXPIRED_SHARE):
+        out.append("advice_noisy")
+    rows = con.execute("SELECT outcome, reason, SUM(count) AS n FROM feature_event WHERE feature='advice' AND created_at>=? "
+                       "GROUP BY outcome, reason", (since,)).fetchall()
+    attempts = sum(x["n"] for x in rows if (x["outcome"] == "success" and x["reason"] == "created")
+                   or (x["outcome"] == "failure" and not (x["reason"] or "").startswith("cannot_accept:")))
+    invalid = sum(x["n"] for x in rows if x["outcome"] == "failure" and x["reason"] == "invalid_measure")
+    if attempts >= lim.NOISY_MIN_ADVICE and invalid / attempts > lim.INVALID_HIGH_SHARE:
+        out.append("advice_invalid_high")
+    return out
+
+
 def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]:
     """Флажки для администратора (без тревоги родителям). `frp_configured`: на сервере заданы аккаунты защиты от сброса (ADR-010)."""
     result: list[str] = []
@@ -279,6 +301,7 @@ def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]
     from . import location   # ADR-015: период больше нуля, а точек нет дольше трёх периодов
     if location.missing_devices(con):
         result.append("location_missing")
+    result.extend(advice_flags(con))
     totals = summary(con)["features"]
     for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high"),
                         ("agent", "agent_error_rate_high")):

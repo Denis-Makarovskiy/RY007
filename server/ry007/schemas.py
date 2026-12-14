@@ -31,6 +31,8 @@ class MeasureIn(Strict):
     params: dict[str, Any] = Field(default_factory=dict)
     reason: Text(500, 1)
     principle_ref: Text(200) | None = None
+    principle_id: Text(64, 1) | None = None
+    advice_id: Text(64, 1) | None = None
     expires_at: AwareDatetime
 
 
@@ -263,3 +265,12 @@ SignalEvent = Annotated[
 
 class SignalBatchIn(Strict):
     events: list[SignalEvent] = Field(min_length=1, max_length=100)
+
+
+class PrincipleIn(Strict):
+    text: Text(500, 1)
+
+
+class PrincipleUpdateIn(Strict):
+    text: Text(500, 1) | None = None
+    active: bool | None = None
