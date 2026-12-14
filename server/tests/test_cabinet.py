@@ -153,3 +153,16 @@ def test_ui_events_new_names_accepted(env):
                                          {"name": "install_qr_unavailable", "screen": "add_phone", "code": "no_apk_url"},
                                          {"name": "device_revoked", "screen": "device"}]})
     assert r.status_code in (200, 202) and r.json()["accepted"] == 3
+
+
+def test_ui_events_principles_precedents_advice_accepted(env):
+    """ADR-016: события и экраны Mini App для принципов, прецедентов и черновика совета."""
+    events = [{"name": "screen_opened", "screen": "principles"}, {"name": "screen_opened", "screen": "precedents"},
+              {"name": "principle_added", "screen": "principles"}, {"name": "principle_updated", "screen": "principles"},
+              {"name": "principle_disabled", "screen": "principles"}, {"name": "principle_enabled", "screen": "principles"},
+              {"name": "precedent_deleted", "screen": "precedents"},
+              {"name": "advice_draft_opened", "screen": "new_measure", "code": "pending"},
+              {"name": "advice_draft_sent", "screen": "confirm"},
+              {"name": "error", "screen": "confirm", "code": "advice_already_decided"}]
+    r = env.client.post("/v1/parent/ui-events", headers=env.parent_headers(key=None), json={"events": events})
+    assert r.status_code in (200, 202) and r.json()["accepted"] == len(events)

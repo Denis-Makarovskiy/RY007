@@ -18,7 +18,7 @@ function signalText(s) {
   }
 }
 
-function measureCard(m, ctx, reload) {
+function measureCard(m, ctx, reload, principleTexts) {
   const box = h('div', { class: 'card measure', 'data-measure': m.id });
   const detail = [m.target, paramsText(m.kind, m.params)].filter(Boolean).join(' · ');
   const actions = h('div', { class: 'row end' });
@@ -51,6 +51,7 @@ function measureCard(m, ctx, reload) {
     h('div', { class: 'row' }, h('strong', { class: 'grow' }, kindTitle(m.kind)), h('span', { class: 'chip' }, m.created_by === 'ai' ? 'Поставил ИИ' : 'Поставил родитель')),
     detail && h('div', { class: 'detail' }, detail),
     h('div', {}, h('span', { class: 'muted' }, 'Причина: '), m.reason),
+    m.principle_id && h('div', { class: 'small', 'data-principle-of': m.id }, `Принцип: ${principleTexts && principleTexts.get(m.principle_id) || 'текст недоступен'}`),
     h('div', { class: 'small' }, `До ${fmtDateTime(m.expires_at, ctx.me.family.timezone)}`),
     err, actions);
   return box;
@@ -159,6 +160,11 @@ export async function render(root, ctx, deviceId) {
   const [{ devices }, { measures }, { signals }, { red_flags: flags }, st] = await Promise.all([
     api.devices(), api.measures(deviceId), api.signals(deviceId), api.redFlags(deviceId),
     api.deviceState(deviceId).catch((e) => { track('error', 'device', e.code); return null; })]);
+  // Тексты принципов для подписи на мерах; не вышло загрузить — на карточке «текст недоступен», экран не ломаем.
+  const principleTexts = new Map();
+  if (measures.some((m) => m.principle_id)) {
+    try { (await api.principles(true)).principles.forEach((p) => principleTexts.set(p.id, p.text)); } catch (e) { track('error', 'device', e.code); }
+  }
   const d = devices.find((x) => x.device_id === deviceId);
   if (!d) { root.append(h('p', { class: 'error' }, 'Устройство не найдено.'), h('a', { class: 'btn', href: '#/' }, 'К списку')); return; }
   const tz = ctx.me.family.timezone;
@@ -185,7 +191,7 @@ export async function render(root, ctx, deviceId) {
 
   root.append(h('h2', {}, 'Действующие меры'));
   if (!measures.length) root.append(h('p', { class: 'muted' }, 'Мер нет. Телефон открыт.'));
-  for (const m of measures) root.append(measureCard(m, ctx, reload));
+  for (const m of measures) root.append(measureCard(m, ctx, reload, principleTexts));
 
   root.append(h('h2', {}, 'Красные флажки'));
   if (!flags.length) root.append(h('p', { class: 'muted' }, 'Флажков нет. Если данных с телефона нет, это не значит, что всё спокойно.'));

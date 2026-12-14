@@ -66,5 +66,11 @@ export const api = {
   setFrpAccounts: (ids, key) => request('POST', '/family/frp-accounts', { account_ids: ids }, key),
   clearFrpAccounts: (key) => request('POST', '/family/frp-accounts/clear', {}, key),
   frpGoogleLink: () => request('POST', '/family/frp-google-link', {}),
+  principles: (includeInactive = false) => request('GET', `/principles?include_inactive=${includeInactive ? 'true' : 'false'}`),
+  addPrinciple: (text, key) => request('POST', '/principles', { text }, key),
+  updatePrinciple: (id, patch, key) => request('POST', `/principles/${encodeURIComponent(id)}`, patch, key),
+  precedents: () => request('GET', '/precedents?limit=20'),
+  deletePrecedent: (id, key) => request('POST', `/precedents/${encodeURIComponent(id)}/delete`, {}, key),
+  advice: (id) => request('GET', `/advice/${encodeURIComponent(id)}`),
   uiEvents: (events) => request('POST', '/ui-events', { events }),
 };

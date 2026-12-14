@@ -1,0 +1,15 @@
+{
+ "adv-1": {"id": "adv-1", "status": "pending", "device_id": "d-1", "kind": "app_slowdown", "target_kind": "app", "target": "com.example.shortvideo",
+  "params": {"mode": "windows", "window_seconds": 30, "period_minutes": 5}, "duration_minutes": 120,
+  "reason": "Ночью листает ленту вместо сна", "principle_id": "pr-2", "expires_at": "2099-12-15T08:00:00Z", "skipped_soft": false},
+ "adv-2": {"id": "adv-2", "status": "pending", "device_id": "d-1", "kind": "block_app", "target_kind": "app", "target": "com.example.game",
+  "params": {}, "duration_minutes": 1440,
+  "reason": "Игра мешает учёбе в будни", "principle_id": "pr-1", "expires_at": "2099-12-15T08:00:00Z", "skipped_soft": true},
+ "adv-3": {"id": "adv-3", "status": "pending", "device_id": "d-1", "kind": "warn", "target_kind": "app", "target": "com.example.chat",
+  "params": {}, "duration_minutes": 60,
+  "reason": "Переписка за полночь", "principle_id": null, "expires_at": "2099-12-15T08:00:00Z", "skipped_soft": false},
+ "adv-done": {"id": "adv-done", "status": "accepted", "device_id": "d-1", "kind": "warn", "target_kind": "app", "target": "com.example.chat",
+  "params": {}, "duration_minutes": 60, "reason": "Уже решено", "principle_id": null, "expires_at": "2026-12-14T08:00:00Z", "skipped_soft": false},
+ "adv-old": {"id": "adv-old", "status": "expired", "device_id": "d-1", "kind": "warn", "target_kind": "app", "target": "com.example.chat",
+  "params": {}, "duration_minutes": 60, "reason": "Срок истёк", "principle_id": null, "expires_at": "2026-12-01T08:00:00Z", "skipped_soft": false}
+}

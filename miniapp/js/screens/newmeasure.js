@@ -1,6 +1,6 @@
 import { h, uuid, serverNow, nextMorning, fmtDateTime, fmtDuration } from '../util.js';
 import { api } from '../api.js';
-import { KINDS, SLOWDOWN_MODES, kindTitle, paramsText, errText } from '../labels.js';
+import { KINDS, SLOWDOWN_MODES, kindTitle, paramsText, errText, ADVICE_ERRORS, ADVICE_STATUS_TEXT } from '../labels.js';
 import { track } from '../events.js';
 
 const DURATIONS = [
@@ -17,12 +17,64 @@ const MAX_DAYS = 30;   // как на сервере по умолчанию; т
 
 function fresh(deviceId) {
   return { deviceId, kind: 'app_slowdown', target: '', mode: 'windows', windowSeconds: 30, period: 5, kbps: 64, delayMs: 3000,
-    waitSeconds: 10, reason: '', dur: '1h', customValue: 1, customUnit: 'h', attemptKey: null, dirty: false, submitted: false };
+    waitSeconds: 10, reason: '', dur: '1h', customValue: 1, customUnit: 'h', attemptKey: null, dirty: false, submitted: false,
+    principleId: '', adviceId: null, skippedSoft: false };
 }
 let draft = null;
 export function getDraft() { return draft; }
 export function abandonedScreenOf(deviceId) { return draft && draft.deviceId === deviceId && draft.dirty && !draft.submitted; }
 export function dropDraft() { draft = null; }
+
+const ADVICE_NOTE = 'Черновик из совета помощника. Проверьте каждое поле и поправьте при необходимости: меру ставите вы.';
+const SKIPPED_NOTE = 'Пропущены мягкие шаги: помощник предлагает блок, хотя за последнюю неделю для этой цели не было ни предупреждения, ни паузы, ни замедления. Подумайте, не начать ли с более мягкой меры.';
+
+function adviceBanners(d) {
+  if (!d.adviceId) return [];
+  return [h('div', { class: 'note', id: 'advice-banner' }, ADVICE_NOTE),
+    d.skippedSoft && h('div', { class: 'note warn', id: 'advice-skipped', role: 'status' }, SKIPPED_NOTE)];
+}
+
+/** Срок из совета (минуты) -> «свой срок» формы. Вне пределов формы оставляем срок по умолчанию: сервер всё равно проверит. */
+function applyDuration(d, minutes) {
+  const m = Number(minutes);
+  if (!Number.isFinite(m) || m <= 0 || m > MAX_DAYS * 1440) return;
+  d.dur = 'custom';
+  if (m % 1440 === 0) { d.customValue = m / 1440; d.customUnit = 'd'; } else if (m % 60 === 0) { d.customValue = m / 60; d.customUnit = 'h'; } else { d.customValue = m; d.customUnit = 'm'; }
+}
+
+/** Вход по ссылке из бота (?advice=<id>): грузим черновик и заполняем форму. Возвращает id устройства или null (тогда на экране сообщение). */
+export async function openAdvice(root, ctx, adviceId) {
+  const stop = (text, cls = 'note warn') => {
+    root.append(h('h1', {}, 'Совет помощника'), h('div', { class: 'card', id: 'advice-closed' }, h('p', { class: cls === 'error' ? 'error' : cls, role: 'status' }, text)),
+      h('a', { class: 'btn block', href: '#/' }, 'К устройствам'));
+    return null;
+  };
+  let a;
+  try { a = await api.advice(adviceId); } catch (e) {
+    track('error', 'new_measure', e.code);
+    if (e.status === 404) return stop(ADVICE_ERRORS.not_found);
+    throw e;
+  }
+  track('advice_draft_opened', 'new_measure', a.status);
+  if (a.status !== 'pending') return stop(ADVICE_STATUS_TEXT[a.status] || 'По этому совету уже принято решение.');
+  const d = fresh(a.device_id);
+  d.kind = a.kind; d.target = a.target || '';
+  const p = a.params || {};
+  if (a.kind === 'pause_before_launch' && p.wait_seconds) d.waitSeconds = p.wait_seconds;
+  if (a.kind === 'app_slowdown') {
+    d.mode = p.mode || d.mode;
+    if (p.window_seconds) d.windowSeconds = p.window_seconds;
+    if (p.period_minutes) d.period = p.period_minutes;
+    if (p.kbps) d.kbps = p.kbps;
+    if (p.delay_ms) d.delayMs = p.delay_ms;
+  }
+  d.reason = a.reason || '';
+  applyDuration(d, a.duration_minutes);
+  d.principleId = a.principle_id || '';
+  d.adviceId = a.id; d.skippedSoft = !!a.skipped_soft;
+  draft = d;
+  return a.device_id;
+}
 
 function expiresAt(d, tz) {
   const now = serverNow();
@@ -66,6 +118,7 @@ function bodyOf(d, tz) {
   return {
     device_id: d.deviceId, target_kind: kind.target, target: kind.target === 'device' ? '' : normalizeTarget(d.kind, d.target),
     kind: d.kind, params: paramsOf(d), reason: d.reason.trim(), expires_at: expiresAt(d, tz).toISOString().replace(/\.\d+Z$/, 'Z'),
+    ...(d.principleId ? { principle_id: d.principleId } : {}), ...(d.adviceId ? { advice_id: d.adviceId } : {}),
   };
 }
 
@@ -81,6 +134,11 @@ export async function renderForm(root, ctx, deviceId) {
   const { devices } = await api.devices();
   const dev = devices.find((x) => x.device_id === deviceId);
   if (!dev) { root.append(h('p', { class: 'error' }, 'Устройство не найдено.')); return; }
+
+  // Принципы: необязательный выбор. Не загрузились — поле не показываем, меру можно поставить и так.
+  let principles = null;
+  try { principles = (await api.principles()).principles; } catch (e) { track('error', 'new_measure', e.code); }
+  if (principles && d.principleId && !principles.some((p) => p.id === d.principleId)) d.principleId = '';   // принцип выключен: не отправляем
 
   const errBox = h('p', { class: 'error', role: 'alert', id: 'form-error', hidden: true });
   const touch = () => { d.dirty = true; };
@@ -120,7 +178,7 @@ export async function renderForm(root, ctx, deviceId) {
       if (d.mode === 'windows') {
         extra.append(num('windowSeconds', 'Окно связи, секунд', 5, 120, 'сколько секунд сеть работает'));
         const sel = h('select', { id: 'period', onchange: (e) => { d.period = Number(e.target.value); touch(); } },
-          ...[2, 3, 5].map((p) => h('option', { value: p, selected: d.period === p }, `раз в ${p} мин`)));
+          ...[...new Set([2, 3, 5, Number(d.period)])].sort((x, y) => x - y).map((p) => h('option', { value: p, selected: Number(d.period) === p }, `раз в ${p} мин`)));
         extra.append(field('Как часто', sel));
       }
       if (d.mode === 'bandwidth') extra.append(num('kbps', 'Скорость, кбит/с', 8, 2048, 'от 8 до 2048'));
@@ -155,10 +213,15 @@ export async function renderForm(root, ctx, deviceId) {
     h('a', { class: 'back', href: `#/device/${encodeURIComponent(deviceId)}` }, '‹ Назад'),
     h('h1', {}, 'Новая мера'),
     h('p', { class: 'muted' }, `${dev.teen_name} · ${dev.label}`),
+    ...adviceBanners(d),
     h('h2', {}, 'Что сделать'), kindsEl, hintBox,
     targetWrap, extra,
     h('h2', {}, 'Почему'),
     field('Причина (обязательно)', reason),
+    principles && field('Принцип семьи (необязательно)', h('select', { id: 'principle', name: 'principle', onchange: (e) => { d.principleId = e.target.value; touch(); } },
+      h('option', { value: '', selected: !d.principleId }, 'Без принципа'),
+      ...principles.map((p) => h('option', { value: p.id, selected: d.principleId === p.id }, p.text.length > 80 ? `${p.text.slice(0, 80)}…` : p.text))),
+      principles.length ? 'К какому вашему правилу относится мера. Подросток этого не видит.' : 'Активных принципов нет. Их можно добавить в «Настройках».'),
     h('h2', {}, 'На какой срок'), durEl, customEl, untilBox,
     errBox,
     h('button', { class: 'btn primary block', type: 'button', id: 'next', onclick: () => {
@@ -182,6 +245,11 @@ export async function renderConfirm(root, ctx, deviceId) {
   const { devices } = await api.devices();
   const dev = devices.find((x) => x.device_id === deviceId);
   const body = bodyOf(d, tz);
+  let principleText = null;
+  if (d.principleId) {
+    try { const pr = (await api.principles()).principles.find((x) => x.id === d.principleId); principleText = pr ? pr.text : null; } catch (e) { track('error', 'confirm', e.code); }
+    if (principleText == null) principleText = 'не удалось загрузить текст';
+  }
   const until = new Date(body.expires_at);
   const kind = KINDS.find((k) => k.id === d.kind);
   const what = [kindTitle(d.kind), body.target, paramsText(d.kind, body.params)].filter(Boolean).join(' · ');
@@ -196,15 +264,20 @@ export async function renderConfirm(root, ctx, deviceId) {
       await api.createMeasure(body, d.attemptKey);
       d.submitted = true;
       track('measure_created', 'confirm');
+      if (d.adviceId) track('advice_draft_sent', 'confirm');
       ctx.flash('Мера поставлена');
       dropDraft();
       location.hash = `#/device/${encodeURIComponent(deviceId)}`;
     } catch (e) {
       track('error', 'confirm', e.code);
-      errBox.hidden = false; errBox.textContent = errText(e);
+      errBox.hidden = false;
+      const advErr = d.adviceId && ADVICE_ERRORS[e.code];
+      errBox.textContent = advErr || errText(e);
       submit.disabled = false; submit.textContent = e.network ? 'Повторить отправку' : 'Поставить меру';
       // Сеть оборвалась: ответ мог не дойти, ключ оставляем (повтор безопасен). Сервер ответил отказом: нужен новый ключ.
       if (!e.network && e.status < 500) d.attemptKey = uuid();
+      // Совет закрыт: повторная отправка с ним бессмысленна (и могла бы задвоить меру). Форма остаётся, кнопка выключена.
+      if (advErr) { submit.disabled = true; submit.textContent = 'Совет закрыт'; }
     }
   });
 
@@ -215,7 +288,9 @@ export async function renderConfirm(root, ctx, deviceId) {
       h('dt', {}, 'Кому'), h('dd', { id: 'sum-who' }, `${dev ? dev.teen_name : ''} (${dev ? dev.label : ''})`),
       h('dt', {}, 'Что'), h('dd', { id: 'sum-what' }, what),
       h('dt', {}, 'На сколько'), h('dd', { id: 'sum-until' }, `до ${fmtDateTime(body.expires_at, tz)} (${fmtDuration(until.getTime() - serverNow().getTime())})`),
-      h('dt', {}, 'Почему'), h('dd', { id: 'sum-why' }, body.reason)),
+      h('dt', {}, 'Почему'), h('dd', { id: 'sum-why' }, body.reason),
+      principleText != null && h('dt', {}, 'Принцип'), principleText != null && h('dd', { id: 'sum-principle' }, principleText)),
+    ...adviceBanners(d),
     h('p', { class: 'small' }, ctx.me.family.show_reasons_to_teen ? 'Подросток увидит причину. Это можно выключить в настройках.' : 'Причина подростку не показывается (настройка выключена).'),
     errBox, submit, back);
   void kind;

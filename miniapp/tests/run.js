@@ -396,6 +396,192 @@ async function main() {
     step('экран устройства: код доступа и защита от сброса, без данных «неизвестно»');
     await pd.close();
 
+    // 7в. Принципы семьи, прецеденты, черновик совета помощника (ADR-016)
+    const mk = async (url) => {
+      const pg = await ctx.newPage();
+      pg.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });
+      pg.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+      await pg.goto(`${base}/app/?mock=1${url}`);
+      return pg;
+    };
+    const rdy = (pg, s) => pg.waitForSelector(`body[data-ready="${s}"]`);
+    const pp = await mk('#/settings');
+    await rdy(pp, 'settings');
+    assert.equal(await pp.locator('#link-principles').count(), 1);
+    await pp.click('#link-principles');
+    await rdy(pp, 'principles');
+    assert.equal(await pp.locator('.card.principle').count(), 2);   // выключенный по умолчанию скрыт
+    assert.match(await pp.locator('#principles-count').innerText(), /Активных: 2 из 20/);
+    assert.match(await pp.locator('#principles-help').innerText(), /В будни учёба важнее игр.*Ночью телефон для сна/);
+    assert.equal(await pp.locator('#principles-full').count(), 0);
+    await pp.screenshot({ path: path.join(SHOTS, 'principles.png'), fullPage: true });
+    step('принципы: список активных, подсказка с примерами, счётчик');
+    // добавить: пустой не уходит, счётчик знаков, ключ идемпотентности
+    await pp.click('#principle-add');
+    assert.match(await pp.locator('#principle-add-card .error').innerText(), /Напишите принцип/);
+    assert.equal(await pp.evaluate(() => window.__mockLog.filter((l) => l.route === '/principles' && l.method === 'POST').length), 0);
+    await pp.fill('#principle-new', 'Вечером за столом без телефона');
+    assert.match(await pp.locator('#principle-add-card .counter').innerText(), /30 из 500/);
+    assert.equal(await pp.locator('#principle-new').getAttribute('maxlength'), '500');
+    await pp.click('#principle-add');
+    await pp.waitForFunction(() => document.querySelectorAll('.card.principle').length === 3);
+    const addReq = await pp.evaluate(() => window.__mockLog.filter((l) => l.route === '/principles' && l.method === 'POST'));
+    assert.equal(addReq.length, 1);
+    assert.deepEqual(addReq[0].body, { text: 'Вечером за столом без телефона' });
+    assert.match(addReq[0].key, /^[0-9a-f-]{36}$/);
+    assert.match(await pp.locator('.flash').innerText(), /Принцип добавлен/);
+    step('принципы: добавление с Idempotency-Key');
+    // изменить
+    await pp.locator('[data-principle="pr-2"] [data-act="edit"]').click();
+    await pp.locator('[data-principle="pr-2"] textarea').fill('Ночью телефон для сна и отдыха');
+    await pp.locator('[data-principle="pr-2"] [data-act="save"]').click();
+    await pp.waitForFunction(() => /и отдыха/.test(document.querySelector('[data-principle="pr-2"]').textContent));
+    const updReq = await pp.evaluate(() => window.__mockLog.filter((l) => l.route === '/principles/pr-2'));
+    assert.deepEqual(updReq[0].body, { text: 'Ночью телефон для сна и отдыха' });
+    step('принципы: изменение текста');
+    // выключить, показать выключенные, включить
+    await pp.locator('[data-principle="pr-1"] [data-act="toggle"]').click();
+    await pp.waitForFunction(() => document.querySelectorAll('.card.principle').length === 2);
+    assert.deepEqual((await pp.evaluate(() => window.__mockLog.filter((l) => l.route === '/principles/pr-1')))[0].body, { active: false });
+    await pp.locator('#show-inactive').click();
+    await pp.waitForFunction(() => document.querySelectorAll('.card.principle').length === 5 - 1);   // pr-1, pr-2, pr-3, новый
+    assert.match(await pp.locator('[data-principle="pr-3"]').innerText(), /Выключен/);
+    assert.match(await pp.locator('[data-principle="pr-3"]').innerText(), /<b>не нужно<\/b>/);   // текст, не разметка
+    assert.equal(await pp.locator('[data-principle="pr-3"] b').count(), 0);
+    await pp.locator('[data-principle="pr-3"] [data-act="toggle"]').click();
+    await pp.waitForFunction(() => !/Выключен/.test(document.querySelector('[data-principle="pr-3"]').textContent));
+    assert.deepEqual((await pp.evaluate(() => window.__mockLog.filter((l) => l.route === '/principles/pr-3')))[0].body, { active: true });
+    step('принципы: выключить, показ выключенных (текст как текст), включить');
+    // предел 20 активных
+    const pf = await mk('&mock_principles_full=1#/principles');
+    await rdy(pf, 'principles');
+    assert.match(await pf.locator('#principles-full').innerText(), /предел: 20 активных/);
+    assert.equal(await pf.locator('#principle-add').isDisabled(), true);
+    assert.match(await pf.locator('#principles-count').innerText(), /20 из 20/);
+    await pf.screenshot({ path: path.join(SHOTS, 'principles_full.png'), fullPage: true });
+    await pf.close();
+    step('принципы: при 20 активных предупреждение и кнопка выключена');
+
+    // Прецеденты
+    await pp.goto(`${base}/app/?mock=1#/precedents`);
+    await rdy(pp, 'precedents');
+    assert.equal(await pp.locator('.card.precedent').count(), 3);
+    const pc1 = (await pp.locator('[data-precedent="pc-1"]').innerText()).replace(/\s+/g, ' ');
+    assert.match(pc1, /Ночью телефон для сна/);
+    assert.match(pc1, /Замедление приложения: com\.example\.shortvideo/);
+    assert.match(pc1, /принято/);
+    assert.match(pc1, /Согласна, ночью пусть спит/);
+    assert.match(pc1, /Мнение помощника:.*<img src=x onerror=alert\(1\)>/);   // текст помощника выведен как текст
+    assert.equal(await pp.locator('.precedent img').count(), 0);
+    assert.match(await pp.locator('[data-precedent="pc-2"]').innerText(), /отклонено/);
+    assert.match(await pp.locator('[data-precedent="pc-3"]').innerText(), /изменено/);
+    assert.match(await pp.locator('[data-precedent="pc-2"]').innerText(), /Без причины|Блок приложения/);
+    await pp.screenshot({ path: path.join(SHOTS, 'precedents.png'), fullPage: true });
+    step('прецеденты: принцип, мера словами, решение, причина, мнение помощника текстом');
+    await pp.locator('[data-precedent="pc-2"] [data-act="delete"]').click();
+    await pp.locator('[data-precedent="pc-2"] button', { hasText: 'Отмена' }).click();
+    assert.equal(await pp.evaluate(() => window.__mockLog.filter((l) => /\/delete$/.test(l.route)).length), 0);
+    await pp.locator('[data-precedent="pc-2"] [data-act="delete"]').click();
+    await pp.locator('[data-precedent="pc-2"] [data-act="delete-go"]').click();
+    await pp.waitForFunction(() => document.querySelectorAll('.card.precedent').length === 2);
+    const delReq = await pp.evaluate(() => window.__mockLog.filter((l) => /\/delete$/.test(l.route)));
+    assert.equal(delReq.length, 1);
+    assert.equal(delReq[0].route, '/precedents/pc-2/delete');
+    assert.match(delReq[0].key, /^[0-9a-f-]{36}$/);
+    step('прецеденты: удаление только после подтверждения, Idempotency-Key');
+    await pp.locator('[data-precedent="pc-1"] [data-act="delete"]').click();
+    await pp.locator('[data-precedent="pc-1"] [data-act="delete-go"]').click();
+    await pp.waitForFunction(() => document.querySelectorAll('.card.precedent').length === 1);
+    await pp.locator('[data-precedent="pc-3"] [data-act="delete"]').click();
+    await pp.locator('[data-precedent="pc-3"] [data-act="delete-go"]').click();
+    await pp.waitForSelector('#precedents-empty');
+    assert.match(await pp.locator('#precedents-empty').innerText(), /Пока нет ни одного решения/);
+    step('прецеденты: пустое состояние');
+
+    // Мера на карточке показывает принцип
+    await pp.goto(`${base}/app/?mock=1#/device/d-1`);
+    await rdy(pp, 'device');
+    assert.match(await pp.locator('[data-principle-of="m-a"]').innerText(), /Принцип: В будни учёба важнее игр/);
+    step('карточка меры: принцип по principle_id');
+
+    // Черновик из совета: ссылка из бота ?advice=<id>
+    const pa2 = await mk('&advice=adv-1');
+    await rdy(pa2, 'new_measure');
+    assert.match(await pa2.locator('#advice-banner').innerText(), /Черновик из совета помощника/);
+    assert.equal(await pa2.locator('#advice-skipped').count(), 0);
+    assert.equal(await pa2.locator('[data-kind="app_slowdown"]').getAttribute('aria-checked'), 'true');
+    assert.equal(await pa2.inputValue('#target'), 'com.example.shortvideo');
+    assert.equal(await pa2.inputValue('#reason'), 'Ночью листает ленту вместо сна');
+    assert.equal(await pa2.inputValue('#principle'), 'pr-2');
+    assert.equal(await pa2.inputValue('#custom-value'), '2');
+    assert.equal(await pa2.inputValue('#custom-unit'), 'h');
+    assert.equal(await pa2.inputValue('#windowSeconds'), '30');
+    await pa2.screenshot({ path: path.join(SHOTS, 'advice_draft.png'), fullPage: true });
+    step('?advice=: форма заполнена из совета, плашка «Черновик из совета помощника»');
+    await pa2.click('#next');
+    await rdy(pa2, 'confirm');
+    assert.match(await pa2.locator('#sum-principle').innerText(), /Ночью телефон для сна/);
+    assert.match(await pa2.locator('#advice-banner').innerText(), /совета помощника/);
+    await pa2.click('#submit');
+    await rdy(pa2, 'device');
+    const advPost = await pa2.evaluate(() => window.__mockLog.filter((l) => l.method === 'POST' && l.route === '/measures'));
+    assert.equal(advPost.length, 1);
+    assert.equal(advPost[0].body.advice_id, 'adv-1');
+    assert.equal(advPost[0].body.principle_id, 'pr-2');
+    assert.equal(advPost[0].body.target, 'com.example.shortvideo');
+    assert.match(advPost[0].key, /^[0-9a-f-]{36}$/);
+    assert.match(await pa2.locator('.flash').innerText(), /Мера поставлена/);
+    await pa2.waitForFunction(() => { const n = window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events).map((e) => e.name); return n.includes('advice_draft_opened') && n.includes('advice_draft_sent'); }, null, { timeout: 8000 });
+    step('?advice=: мера создана с advice_id и principle_id');
+    // обычная мера без совета и принципа: этих полей нет в запросе
+    assert.equal(await pa2.evaluate(() => window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events).every((e) => Object.keys(e).every((k) => ['name', 'screen', 'code'].includes(k)))), true);
+    await pa2.close();
+    // пропущены мягкие шаги; гонка с другим родителем: advice_already_decided
+    const pa3 = await mk('&advice=adv-2&mock_advice_race=1');
+    await rdy(pa3, 'new_measure');
+    assert.match(await pa3.locator('#advice-skipped').innerText(), /Пропущены мягкие шаги/);
+    assert.equal(await pa3.locator('[data-kind="block_app"]').getAttribute('aria-checked'), 'true');
+    assert.equal(await pa3.inputValue('#custom-value'), '1');
+    assert.equal(await pa3.inputValue('#custom-unit'), 'd');
+    await pa3.click('#next');
+    await rdy(pa3, 'confirm');
+    await pa3.click('#submit');
+    await pa3.waitForFunction(() => !document.querySelector('#submit-error').hidden);
+    assert.match(await pa3.locator('#submit-error').innerText(), /уже принято решение/);
+    assert.equal(await pa3.locator('#submit').isDisabled(), true);
+    assert.equal(await pa3.locator('#sum-what').count(), 1);   // форма осталась
+    assert.equal(await pa3.evaluate(() => window.__mockLog.filter((l) => l.route === '/measures' && l.method === 'POST').length), 1);
+    await pa3.screenshot({ path: path.join(SHOTS, 'advice_error.png'), fullPage: true });
+    await pa3.close();
+    step('?advice=: пропущены мягкие шаги; advice_already_decided — понятное сообщение, форма остаётся');
+    // совет уже решён / истёк / нет такого
+    for (const [id, re] of [['adv-done', /уже принято решение/], ['adv-old', /Срок ответа.*истёк/], ['adv-none', /не найдены/]]) {
+      const px = await mk(`&advice=${id}`);
+      await rdy(px, 'advice');
+      assert.match(await px.locator('#advice-closed').innerText(), re);
+      assert.equal(await px.locator('#next').count(), 0);
+      await px.close();
+    }
+    step('?advice=: решён, истёк, не найден — сообщение вместо формы');
+    // без принципа и совета в запросе их нет
+    const pn = await mk('#/device/d-1/new');
+    await rdy(pn, 'new_measure');
+    await pn.locator('[data-kind="block_app"]').click();
+    await pn.fill('#target', 'com.example.game');
+    await pn.fill('#reason', 'Просто так');
+    await pn.click('#next'); await rdy(pn, 'confirm'); await pn.click('#submit'); await rdy(pn, 'device');
+    const plain = await pn.evaluate(() => window.__mockLog.find((l) => l.method === 'POST' && l.route === '/measures').body);
+    assert.equal('advice_id' in plain, false);
+    assert.equal('principle_id' in plain, false);
+    await pn.close();
+    step('обычная мера: без advice_id и principle_id');
+    // события петли обратной связи на новых экранах
+    await pp.goto(`${base}/app/?mock=1#/principles`);
+    await rdy(pp, 'principles');
+    const evs = await pp.evaluate(async () => { await new Promise((r) => setTimeout(r, 2000)); return window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events); });
+    assert.ok(evs.some((e) => e.name === 'screen_opened' && e.screen === 'principles'));
+    await pp.close();
+
     // 8. События интерфейса ушли: только имя, экран, код; без текстов
     await page.waitForFunction(() => { const n = window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events).map((e) => e.name); return n.includes('install_qr_shown') && n.includes('device_revoked'); }, null, { timeout: 8000 });
     const ev = await page.evaluate(() => window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events));

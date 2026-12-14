@@ -21,10 +21,16 @@ let netFailLeft = params.get('mock_net_fail') === '1' ? 1 : 0;
 
 async function load() {
   if (state) return state;
-  const names = ['me', 'devices', 'measures', 'signals', 'red_flags', 'device_state'];
+  const names = ['me', 'devices', 'measures', 'signals', 'red_flags', 'device_state', 'principles', 'precedents', 'advice'];
   const parts = await Promise.all(names.map((n) => fetch(`mock/${n}.json`).then((r) => r.json())));
   state = Object.fromEntries(names.map((n, i) => [n, parts[i]]));
   state.ui = [];
+  if (params.get('mock_principles_full') === '1') {   // 20 активных: проверка предупреждения о пределе
+    while (state.principles.principles.filter((x) => x.active).length < state.principles.max_active) {
+      const n = state.principles.principles.length + 1;
+      state.principles.principles.push({ id: `pr-${n}`, text: `Выдуманный принцип номер ${n}`, active: true, created_at: '2026-12-03T08:00:00Z', updated_at: '2026-12-03T08:00:00Z' });
+    }
+  }
   return state;
 }
 
@@ -83,6 +89,17 @@ async function handle(method, path, body, key) {
       frp: { accounts: mockProt.frp.map((i) => mockProt.emails[i] || `…${i.slice(-4)}`), count: mockProt.frp.length, max: 5, server_extra: 0,
         active_total: mockProt.frp.length, google_login: GOOGLE } };
   }
+  if (method === 'GET' && route === '/principles') {
+    const all = q.get('include_inactive') === 'true';
+    return { principles: structuredClone(s.principles.principles.filter((x) => all || x.active)), max_active: s.principles.max_active };
+  }
+  if (method === 'GET' && route === '/precedents') return { precedents: structuredClone(s.precedents.precedents.slice(0, +q.get('limit') || 20)) };
+  const advm = route.match(/^\/advice\/([^/]+)$/);
+  if (method === 'GET' && advm) {
+    const a = s.advice[advm[1]];
+    if (!a) throw err(404, 'not_found', 'Предложение не найдено.');
+    return structuredClone(a);
+  }
   if (method === 'GET' && route === '/measures') return { measures: byDevice(s.measures.measures.filter((m) => m.status === 'active')), server_time: iso };
   if (method === 'GET' && route === '/signals') return { signals: byDevice(s.signals.signals).slice(0, +q.get('limit') || 50) };
   if (method === 'GET' && route === '/red-flags') return { red_flags: byDevice(s.red_flags.red_flags).slice(0, +q.get('limit') || 50) };
@@ -90,15 +107,58 @@ async function handle(method, path, body, key) {
   if (method === 'POST') {
     if (key && seen.has(key)) return structuredClone(seen.get(key));
     let out;
-    if (route === '/measures') {
+    const activeCount = () => s.principles.principles.filter((x) => x.active).length;
+    const prm = route.match(/^\/principles\/([^/]+)$/);
+    const pcm = route.match(/^\/precedents\/([^/]+)\/delete$/);
+    if (route === '/principles') {
+      const t = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!t || t.length > 500) throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
+      if (activeCount() >= s.principles.max_active) throw err(409, 'limit_reached', 'Достигнут предел активных принципов.');
+      const pr = { id: `pr-${s.principles.principles.length + 1}`, text: t, active: true, created_at: iso, updated_at: iso };
+      s.principles.principles.push(pr);
+      out = pr;
+    } else if (prm) {
+      const pr = s.principles.principles.find((x) => x.id === prm[1]);
+      if (!pr) throw err(404, 'not_found', 'Принцип не найден.');
+      if (body.text !== undefined) {
+        const t = String(body.text).trim();
+        if (!t || t.length > 500) throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
+        pr.text = t;
+      }
+      if (body.active !== undefined) {
+        if (body.active && !pr.active && activeCount() >= s.principles.max_active) throw err(409, 'limit_reached', 'Достигнут предел активных принципов.');
+        pr.active = !!body.active;
+      }
+      pr.updated_at = iso;
+      out = structuredClone(pr);
+    } else if (pcm) {
+      const i = s.precedents.precedents.findIndex((x) => x.id === pcm[1]);
+      if (i < 0) throw err(404, 'not_found', 'Прецедент не найден.');
+      s.precedents.precedents.splice(i, 1);
+      out = { deleted: pcm[1] };
+    } else if (route === '/measures') {
+      if (body.advice_id) {
+        const a = s.advice[body.advice_id];
+        if (!a) throw err(404, 'not_found', 'Предложение не найдено.');
+        if (a.status === 'expired') throw err(409, 'advice_expired', 'Срок ответа на предложение истёк.');
+        if (a.status !== 'pending' || params.get('mock_advice_race') === '1') throw err(409, 'advice_already_decided', 'По предложению уже есть решение.');
+      }
+      if (body.principle_id && !s.principles.principles.some((x) => x.id === body.principle_id && x.active)) throw err(422, 'no_principle', 'Принцип не найден или выключен.');
       if (netFailLeft > 0) { netFailLeft -= 1; const e = new Error('net'); e.network = true; throw e; }
       if (!body.reason || !body.reason.trim()) throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
       const exp = Date.parse(body.expires_at);
       if (!(exp > now.getTime())) throw err(422, 'validation_error', 'Срок меры должен быть в будущем.');
       const m = { id: `m-${s.measures.measures.length + 1}`, device_id: body.device_id, target_kind: body.target_kind, target: body.target,
-        kind: body.kind, params: body.params, reason: body.reason.trim(), principle_ref: null, created_by: 'parent',
+        kind: body.kind, params: body.params, reason: body.reason.trim(), principle_ref: null, principle_id: body.principle_id || null, advice_id: body.advice_id || null, created_by: 'parent',
         created_at: iso, expires_at: body.expires_at, status: 'active', revoked_by: null, revoked_at: null };
       s.measures.measures.push(m);
+      if (body.advice_id) {
+        s.advice[body.advice_id].status = 'changed';
+        const pr = s.principles.principles.find((x) => x.id === body.principle_id);
+        s.precedents.precedents.unshift({ id: `pc-${s.precedents.precedents.length + 10}`, advice_id: body.advice_id, measure_id: m.id, device_id: m.device_id,
+          principle_id: body.principle_id || null, principle_text: pr ? pr.text : null, untrusted_situation: 'Ситуация из совета (мок).', decision: 'changed',
+          measure_kind: m.kind, target_kind: m.target_kind, target: m.target, parent_reason: null, outcome: 'unknown', created_at: iso });
+      }
       out = m;
     } else if (/^\/measures\/[^/]+\/revoke$/.test(route)) {
       const m = s.measures.measures.find((x) => x.id === route.split('/')[2]);
