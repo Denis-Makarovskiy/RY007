@@ -53,6 +53,25 @@ public class MiscTest {
     }
 
     @Test
+    public void deviceOwnerAndVpnAppVersionOnlyWhenKnown() throws Exception {
+        JSONObject ds = SignalEvents.deviceState(1_700_000_000_000L, 50, false, "wifi", 0, null, "1", false);
+        assertFalse(SignalEvents.withDeviceOwner(ds, null).has("device_owner"));   // проверка упала — «неизвестно»
+        assertTrue(SignalEvents.withDeviceOwner(ds, true).getBoolean("device_owner"));
+        assertFalse(SignalEvents.withDeviceOwner(ds, false).getBoolean("device_owner"));
+
+        VpnStatus st = VpnStatus.unknown();
+        assertEquals("0.2.1", SignalEvents.vpnBlock("app", true, st, 0, "0.2.1").getString("app_version"));
+        assertFalse(SignalEvents.vpnBlock("app", true, st, 0, null).has("app_version"));
+        assertFalse(SignalEvents.vpnBlock("app", true, st, 0, "").has("app_version"));
+        assertFalse(SignalEvents.vpnBlock("app", true, st, 0, "bad version!").has("app_version"));
+        assertFalse(SignalEvents.vpnBlock("none", false, st, 0, "0.2.1").has("app_version"));   // не установлено
+        assertFalse(SignalEvents.vpnBlock("app", true, st, 0).has("app_version"));
+        StringBuilder long60 = new StringBuilder();
+        for (int i = 0; i < 60; i++) long60.append('1');
+        assertEquals(40, SignalEvents.vpnBlock("app", true, st, 0, long60.toString()).getString("app_version").length());
+    }
+
+    @Test
     public void signalEventsMatchServerSchemaShape() throws Exception {
         JSONObject s = SignalEvents.deviceState(1_700_000_000_000L, 150, true, "wifi", 0, "bad version!", "0.1.0", false);
         assertEquals(100, s.getInt("battery_percent"));

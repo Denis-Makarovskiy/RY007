@@ -107,6 +107,7 @@ public final class SignalCollector {
         }
         JSONObject ds = SignalEvents.deviceState(agent.eventTime(), level, charging, network(), agent.state.getLong("last_policy_at_ms", 0),
                 agent.state.get("last_policy_version"), agent.versionName(), agent.guard.isSafe(), vpnBlock());
+        SignalEvents.withDeviceOwner(ds, deviceOwner());   // null — проверка не удалась: «неизвестно», а не «нет»
         withLocationBlock(ds);   // ADR-015: период, права и службы (без координат)
         SignalEvents.withFrp(ds, FrpDecision.report(agent.state));   // ADR-010: защита от сброса, без ID
         org.ry007.agent.core.AccessCode ac = AccessGuard.current(agent.state);   // ADR-012: только состояние и метка, без кода и хеша
@@ -135,7 +136,26 @@ public final class SignalCollector {
         String route = agent.state.get("vpn_applied_route");
         route = route == null ? VpnRoute.stored(agent.state).name() : route;
         long down = installed ? new VpnHealthTracker(agent.state).downSeconds(agent.serverNow()) : 0;
-        return SignalEvents.vpnBlock(route.toLowerCase(java.util.Locale.ROOT), installed, st, down);
+        return SignalEvents.vpnBlock(route.toLowerCase(java.util.Locale.ROOT), installed, st, down, installed ? vpnAppVersion() : null);
+    }
+
+    /** Версия установленного приложения VPN; не установлено или ошибка — null (поле не посылается). */
+    private String vpnAppVersion() {
+        try {
+            return c.getPackageManager().getPackageInfo(org.ry007.agent.core.VpnApp.PACKAGE, 0).versionName;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Владелец ли устройства наш агент; нет менеджера политик или ошибка — null («неизвестно»). */
+    private Boolean deviceOwner() {
+        try {
+            android.app.admin.DevicePolicyManager dpm = (android.app.admin.DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE);
+            return dpm == null ? null : Boolean.valueOf(dpm.isDeviceOwnerApp(c.getPackageName()));
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private String network() {
