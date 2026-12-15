@@ -78,6 +78,9 @@ func (h *ctlHandler) Dispatch(ctx context.Context, link *transport.Link) {
 	if d.Shaper != nil {
 		link = &transport.Link{Reader: &shapedReader{r: link.Reader, s: d.Shaper}, Writer: &shapedWriter{w: link.Writer, s: d.Shaper}}
 	}
+	if nc := h.c.NetOpen(conn); nc != nil { // сбор сети по приложениям (ADR-017 п. 3); выключен — обёртки нет
+		link = &transport.Link{Reader: &meterReader{r: link.Reader, n: nc}, Writer: &meterWriter{w: link.Writer, n: nc}}
+	}
 	if d.Exit == ctl.ExitDirect {
 		ob.Target = ob.OriginalTarget // идём на тот адрес, который выбрало приложение, как без VPN
 		h.next(tagDirect).Dispatch(ctx, link)
@@ -188,6 +191,52 @@ func (s *shapedWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
 }
 func (s *shapedWriter) Interrupt()   { common.Interrupt(s.w) }
 func (s *shapedWriter) Close() error { return common.Close(s.w) }
+
+// ---- счёт байтов (ADR-017 п. 3) ----
+
+// meterReader считает байты «приложение -> сеть»; считаются те, что действительно прошли (после замедления).
+type meterReader struct {
+	r buf.Reader
+	n *ctl.NetConn
+}
+
+func (m *meterReader) ReadMultiBuffer() (buf.MultiBuffer, error) {
+	mb, err := m.r.ReadMultiBuffer()
+	if !mb.IsEmpty() {
+		m.n.Add(ctl.DirUp, int(mb.Len()))
+	}
+	return mb, err
+}
+
+// ReadMultiBufferTimeout нужен Vision, как и у shapedReader.
+func (m *meterReader) ReadMultiBufferTimeout(d time.Duration) (buf.MultiBuffer, error) {
+	tr, ok := m.r.(buf.TimeoutReader)
+	if !ok {
+		return m.ReadMultiBuffer()
+	}
+	mb, err := tr.ReadMultiBufferTimeout(d)
+	if !mb.IsEmpty() {
+		m.n.Add(ctl.DirUp, int(mb.Len()))
+	}
+	return mb, err
+}
+func (m *meterReader) Interrupt()   { common.Interrupt(m.r) }
+func (m *meterReader) Close() error { return common.Close(m.r) }
+
+// meterWriter считает байты «сеть -> приложение».
+type meterWriter struct {
+	w buf.Writer
+	n *ctl.NetConn
+}
+
+func (m *meterWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
+	if !mb.IsEmpty() {
+		m.n.Add(ctl.DirDown, int(mb.Len()))
+	}
+	return m.w.WriteMultiBuffer(mb)
+}
+func (m *meterWriter) Interrupt()   { common.Interrupt(m.w) }
+func (m *meterWriter) Close() error { return common.Close(m.w) }
 
 // ---- владелец соединения ----
 

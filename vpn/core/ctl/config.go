@@ -56,6 +56,9 @@ type Config struct {
 	BlockSites []BlockSite
 	Slowdowns  []Slowdown
 	CloseQUIC  bool
+	// CollectDomains — сбор сети по приложениям и часам (ADR-017 п. 3), по умолчанию выключен.
+	CollectDomains bool
+	collectSet     bool // поле было в JSON; нет поля — при смене конфигурации остаётся прежнее значение
 }
 
 type rawConfig struct {
@@ -82,7 +85,8 @@ type rawConfig struct {
 			ExpiresMs int64  `json:"expires_ms"`
 		} `json:"slowdowns"`
 	} `json:"controls"`
-	CloseQUIC *bool `json:"close_quic"`
+	CloseQUIC      *bool `json:"close_quic"`
+	CollectDomains *bool `json:"collect_domains"`
 }
 
 const (
@@ -105,6 +109,9 @@ func ParseConfig(data []byte) (*Config, error) {
 	c := &Config{CloseQUIC: defaultQUIC}
 	if r.CloseQUIC != nil {
 		c.CloseQUIC = *r.CloseQUIC
+	}
+	if r.CollectDomains != nil {
+		c.CollectDomains, c.collectSet = *r.CollectDomains, true
 	}
 	switch r.Split.Mode {
 	case "", SplitOff:

@@ -97,6 +97,24 @@ func ControlStats() string {
 	return string(b)
 }
 
+// SetCollectDomains включает и выключает учёт сети по приложениям и часам (флаг передаёт агент по своей политике
+// device.collect.domains). Выключение стирает накопленное.
+func SetCollectDomains(on bool) { control.SetCollectDomains(on) }
+
+// TakeNetUsage отдаёт и удаляет итоги закрытых часов одним JSON-массивом (формат ctl.HourStat); открытый час не
+// отдаётся. Пусто или выключено — "[]". Ошибка разбора невозможна, но на случай — тоже "[]".
+func TakeNetUsage() string {
+	h := control.TakeNetUsage()
+	if h == nil {
+		h = []ctl.HourStat{}
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
 // Start запускает ядро. paramsJSON — Params; пустой адрес — режим «только меры». tunFd > 0: вход tun читает этот
 // дескриптор (создала служба VpnService и остаётся его владельцем, закрывает после Stop).
 func Start(paramsJSON string, tunFd int) error {
