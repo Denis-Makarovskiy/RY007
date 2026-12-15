@@ -43,6 +43,7 @@ public final class Boot {
     /** Минутный тик: истечение мер, смена часов, доступ к статистике, пора ли синхронизироваться. */
     public static void tick(Context context) {
         Agent agent = Agent.get(context);
+        org.ry007.agent.signals.LifecycleRecorder.markAlive(agent, false);   // ADR-017: «жив» для last_alive_at
         try {
             checkClockJump(agent);
             checkUsageAccess(agent);

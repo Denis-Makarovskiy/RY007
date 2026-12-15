@@ -10,6 +10,8 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationManager;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -23,6 +25,10 @@ import org.json.JSONObject;
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.AccessGuard;
+import org.ry007.agent.core.CollectPolicy;
+import org.ry007.agent.core.DeviceExtras;
+import org.ry007.agent.core.SessionsFromEvents;
+import org.ry007.agent.core.SystemApps;
 import org.ry007.agent.core.FrpDecision;
 import org.ry007.agent.core.InstallDiff;
 import org.ry007.agent.core.KeyRotation;
@@ -56,6 +62,7 @@ public final class SignalCollector {
     private static final long USAGE_EVERY_MS = 60 * 60_000L;
     private static final long STATE_EVERY_MS = 15 * 60_000L;
     private static final long STATS_EVERY_MS = 60 * 60_000L;
+    private static final long SESSIONS_EVERY_MS = 15 * 60_000L;
     private static final long MAX_BACK_MS = 24 * 3600_000L;
 
     private final Agent agent;
@@ -73,14 +80,23 @@ public final class SignalCollector {
                 == AppOpsManager.MODE_ALLOWED;
     }
 
-    /** Один проход по всем видам сигналов; каждый вид сам решает, пора ли. Исключения вида не мешают остальным. */
+    /**
+     * Один проход по всем видам сигналов; каждый вид сам решает, пора ли. Исключения вида не мешают остальным.
+     * Весь проход под одной блокировкой на процесс (ADR-017): два одновременных прохода (периодический и немедленный запуск
+     * SyncWorker) раньше оба успевали пройти проверку курсора и ставили одни и те же события дважды. Курсоры сдвигаются в этой
+     * же критической секции до постановки событий.
+     */
     public void collectAll() {
-        long now = System.currentTimeMillis();
-        safely("device_state", () -> collectDeviceState(now));
-        safely("installs", this::collectInstalls);
-        safely("usage", () -> collectUsage(now));
-        safely("location", () -> collectLocation(now));
-        safely("stats", () -> flushStats(now));
+        synchronized (SignalCollector.class) {
+            long now = System.currentTimeMillis();
+            LifecycleRecorder.markAlive(agent, true);   // «жив»: по нему сервер понимает, когда агент точно работал
+            safely("device_state", () -> collectDeviceState(now));
+            safely("installs", this::collectInstallsLocked);
+            safely("usage", () -> collectUsage(now));
+            safely("sessions", () -> collectSessions(now));
+            safely("location", () -> collectLocation(now));
+            safely("stats", () -> flushStats(now));
+        }
     }
 
     private void safely(String what, Runnable r) {
@@ -98,16 +114,22 @@ public final class SignalCollector {
         Intent bat = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         int level = 0;
         boolean charging = false;
+        int plugged = -1;
         if (bat != null) {
+            plugged = bat.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
             int l = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
             int s = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
             level = l < 0 || s <= 0 ? 0 : l * 100 / s;
             int st = bat.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
             charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL;
         }
+        LifecycleRecorder.checkBatteryLow(agent, bat == null ? -1 : level, charging);
         JSONObject ds = SignalEvents.deviceState(agent.eventTime(), level, charging, network(), agent.state.getLong("last_policy_at_ms", 0),
                 agent.state.get("last_policy_version"), agent.versionName(), agent.guard.isSafe(), vpnBlock());
         SignalEvents.withDeviceOwner(ds, deviceOwner());   // null — проверка не удалась: «неизвестно», а не «нет»
+        // ADR-017: часовой пояс, источник зарядки, наушники, что применено из выключателей сбора. comms (права на звонки и SMS) здесь не заполняется.
+        SignalEvents.withDeviceExtras(ds, java.util.TimeZone.getDefault().getID(), DeviceExtras.chargingSource(plugged), headphones(),
+                agent.revoked() ? CollectPolicy.OFF : CollectPolicy.current(agent.state));
         withLocationBlock(ds);   // ADR-015: период, права и службы (без координат)
         SignalEvents.withFrp(ds, FrpDecision.report(agent.state));   // ADR-010: защита от сброса, без ID
         org.ry007.agent.core.AccessCode ac = AccessGuard.current(agent.state);   // ADR-012: только состояние и метка, без кода и хеша
@@ -158,6 +180,20 @@ public final class SignalCollector {
         }
     }
 
+    /** wired | bluetooth | none | unknown по выходным аудиоустройствам. */
+    private String headphones() {
+        try {
+            AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return "unknown";
+            AudioDeviceInfo[] devs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            int[] types = new int[devs.length];
+            for (int i = 0; i < devs.length; i++) types[i] = devs[i].getType();
+            return DeviceExtras.headphones(types);
+        } catch (RuntimeException e) {
+            return "unknown";
+        }
+    }
+
     private String network() {
         ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
         if (cm == null) return "unknown";
@@ -173,7 +209,7 @@ public final class SignalCollector {
     // --- установленные приложения ----------------------------------------------------------------------------------
     /** Вызывается и при PACKAGE_ADDED (сразу), и в общем проходе. */
     public void collectInstalls() {
-        synchronized (SignalCollector.class) {
+        synchronized (SignalCollector.class) {   // тот же замок, что у collectAll (замок повторно входимый)
             collectInstallsLocked();
         }
     }
@@ -222,17 +258,99 @@ public final class SignalCollector {
         UsageFromEvents.Result r = calc.finish(now);
         List<UsageAggregator.Entry> raw = new ArrayList<>();
         for (Map.Entry<String, Long> en : r.foregroundMs.entrySet()) raw.add(new UsageAggregator.Entry(en.getKey(), en.getValue()));
-        PackageManager pm = c.getPackageManager();
-        long at = agent.eventTime();
-        for (UsageAggregator.Entry en : UsageAggregator.select(raw, c.getPackageName())) {
-            agent.queue.enqueue(SignalEvents.appUsage(at, en.pkg, label(pm, en.pkg), (int) (en.foregroundMs / 1000)));
-        }
+        // Курсор и открытый отрезок сдвигаются ДО постановки событий (ADR-017): сбой посередине теряет часовой итог, но не дублирует его.
         agent.state.putLong("usage_cursor_ms", now);
         if (r.openPkg != null) {
             agent.state.put("usage_open_pkg", r.openPkg);
             agent.state.putLong("usage_open_since", r.openSinceMs);
         } else {
             agent.state.remove("usage_open_pkg");
+        }
+        PackageManager pm = c.getPackageManager();
+        long at = agent.eventTime();
+        for (UsageAggregator.Entry en : UsageAggregator.select(raw, c.getPackageName())) {
+            agent.queue.enqueue(SignalEvents.appUsage(at, en.pkg, label(pm, en.pkg), (int) (en.foregroundMs / 1000)));
+        }
+    }
+
+    // --- сеансы приложений и экран (ADR-017) -----------------------------------------------------------------------
+    /**
+     * Раз в 15 минут: сеансы (app_session) и события экрана (screen) из UsageEvents. Открытый сеанс хранится между проходами и уходит,
+     * когда закончится; сеансы короче 3 с не шлются. Состояние и курсор пишутся до постановки событий.
+     */
+    void collectSessions(long now) {
+        long last = agent.state.getLong("sess_cursor_ms", 0);
+        if (last != 0 && now >= last && now - last < SESSIONS_EVERY_MS) return;
+        if (!usageAccessGranted(c)) {
+            agent.eventThrottled("collect_failed", "no_usage_access", 6 * 3_600_000L);
+            return;
+        }
+        UsageStatsManager usm = (UsageStatsManager) c.getSystemService(Context.USAGE_STATS_SERVICE);
+        UsageEvents ev = null;
+        boolean fresh = last == 0 || now < last || now - last > MAX_BACK_MS;   // курсор негоден: открытый сеанс прошлого не продолжаем
+        long begin = fresh ? now - SESSIONS_EVERY_MS : last;
+        try {
+            if (usm != null) ev = usm.queryEvents(begin, now);
+        } catch (RuntimeException e) {
+            AgentLog.e("sessions query", e);
+        }
+        if (ev == null) {
+            agent.eventThrottled("collect_failed", "query_failed", 6 * 3_600_000L);
+            return;
+        }
+        SessionsFromEvents calc = fresh ? new SessionsFromEvents() : SessionsFromEvents.restore(agent.state.get("sess_state"));
+        UsageEvents.Event e = new UsageEvents.Event();
+        while (ev.hasNextEvent()) {
+            ev.getNextEvent(e);
+            calc.add(e.getEventType(), e.getPackageName(), e.getTimeStamp());
+        }
+        calc.finish(now);
+        agent.state.put("sess_state", calc.save());
+        agent.state.putLong("sess_cursor_ms", now);
+        List<SessionsFromEvents.Session> sessions = calc.takeSessions();
+        List<SessionsFromEvents.Screen> screens = calc.takeScreens();
+        if (sessions.isEmpty() && screens.isEmpty()) return;
+        // Время событий телефона приводим к серверному сдвигом «сервер минус стенные часы»: часам телефона не доверяем.
+        long server = agent.serverNow();
+        long shift = server > 0 ? server - now : 0;
+        PackageManager pm = c.getPackageManager();
+        Set<String> launcherIcons = launcherPackages(pm);
+        String home = defaultLauncher(pm);
+        for (SessionsFromEvents.Session s : sessions) {
+            boolean system = SystemApps.isSystem(s.pkg, c.getPackageName(), isFlagSystem(pm, s.pkg), launcherIcons.contains(s.pkg), s.pkg.equals(home));
+            agent.queue.enqueue(SignalEvents.appSession(s.pkg, label(pm, s.pkg), s.startMs + shift, s.endMs + shift, system));
+        }
+        for (SessionsFromEvents.Screen sc : screens) agent.queue.enqueue(SignalEvents.screen(sc.atMs + shift, sc.kind));
+    }
+
+    private static boolean isFlagSystem(PackageManager pm, String pkg) {
+        try {
+            return (pm.getApplicationInfo(pkg, 0).flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;   // удалено после сеанса: обычное
+        }
+    }
+
+    /** Пакеты, у которых есть значок в лаунчере. */
+    private static Set<String> launcherPackages(PackageManager pm) {
+        Set<String> out = new TreeSet<>();
+        try {
+            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(i, 0)) out.add(ri.activityInfo.packageName);
+        } catch (RuntimeException e) {
+            AgentLog.e("launcher packages", e);
+        }
+        return out;
+    }
+
+    /** Лаунчер по умолчанию или null. */
+    private static String defaultLauncher(PackageManager pm) {
+        try {
+            android.content.pm.ResolveInfo ri = pm.resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                    PackageManager.MATCH_DEFAULT_ONLY);
+            return ri == null || ri.activityInfo == null ? null : ri.activityInfo.packageName;
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

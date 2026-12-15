@@ -171,6 +171,15 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- ADR-017 п. 4: выключение и режим полёта (низкий заряд регистрируется динамически из WatchService). Системные рассылки, снаружи недоступны. -->
+        <receiver
+            android:name=".sched.LifecycleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.ACTION_SHUTDOWN" />
+                <action android:name="android.intent.action.AIRPLANE_MODE" />
+            </intent-filter>
+        </receiver>
         <!-- Итог установки APK (PackageInstaller): система шлёт его в явно названный приёмник, снаружи он недоступен. -->
         <receiver
             android:name=".dpc.ApkInstallReceiver"
