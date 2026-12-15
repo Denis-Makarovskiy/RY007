@@ -195,3 +195,29 @@ export function osmUrl(lat, lon) {
   const a = Number(lat).toFixed(5), b = Number(lon).toFixed(5);
   return `https://www.openstreetmap.org/?mlat=${a}&mlon=${b}#map=16/${a}/${b}`;
 }
+
+// --- экран «День» (ADR-017) ---
+export const SILENCE_REASONS = {
+  powered_off: 'выключен', battery_dead: 'сел', airplane: 'режим полёта', no_network: 'нет сети',
+  agent_stopped: 'агент выгружен системой', unknown: 'неизвестно',
+};
+export const silenceReasonText = (r) => SILENCE_REASONS[r] || SILENCE_REASONS.unknown;
+
+/** Причина неполного дня («coverage.reasons») по-русски; неизвестная причина показывается как есть, но не скрывается. */
+export function coverageReasonText(r) {
+  if (r === 'no_usage_access') return 'Нет доступа к истории использования на телефоне: приложения и экранное время неизвестны.';
+  if (r === 'old_agent') return 'Старая версия агента не присылает сеансы приложений: обновите агент на телефоне.';
+  if (r === 'collect_off:domains') return 'Сбор сайтов и трафика выключен родителем.';
+  if (r === 'collect_off:comms') return 'Сбор звонков и SMS выключен родителем.';
+  if (r === 'no_data') return 'За этот день с телефона ничего не пришло.';
+  const m = /^silence_minutes:(\d+)$/.exec(r);
+  if (m) return `Телефон молчал ${m[1]} мин: что было в это время, неизвестно.`;
+  return `Другая причина: ${r}`;
+}
+
+export const DIRECTIONS = { in: 'входящий', out: 'исходящий', missed: 'пропущенный', rejected: 'отклонённый' };
+export const SMS_DIRECTIONS = { in: 'входящее', out: 'исходящее' };
+export const COMMS_STATUS_TEXT = { no_permission: 'нет доступа на телефоне', off: 'выключено вами', unknown: 'нет данных' };
+export const CHARGING_SOURCES = { ac: 'от сети', usb: 'по USB', wireless: 'беспроводная', none: 'не заряжается' };
+export const HEADPHONES = { wired: 'проводные', bluetooth: 'Bluetooth', none: 'нет' };
+export const commsStatusText = (st) => (st === 'ok' ? 'работает' : COMMS_STATUS_TEXT[st] || 'неизвестно');

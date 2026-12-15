@@ -1,7 +1,7 @@
 import { h, uuid, fmtDateTime, fmtAge } from '../util.js';
 import { openExternal } from '../telegram.js';
 import { api } from '../api.js';
-import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText, redFlagsText, RED_FLAGS_NOTIF_HELP, redFlagsNeedsNotifHelp, CONTACT_TOPICS, locationText, osmUrl } from '../labels.js';
+import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText, redFlagsText, RED_FLAGS_NOTIF_HELP, redFlagsNeedsNotifHelp, CONTACT_TOPICS, locationText, osmUrl, silenceReasonText, commsStatusText, CHARGING_SOURCES, HEADPHONES } from '../labels.js';
 import { statusBadge } from './home.js';
 import { track } from '../events.js';
 
@@ -63,7 +63,7 @@ function kv(label, value, id) {
 }
 
 /** Состояние телефона. Нет данных от телефона — «неизвестно», никогда не «в порядке». */
-export function phoneStateBlock(d, st, tz) {
+export function phoneStateBlock(d, st, tz, familyTz) {
   const ph = (st && st.phone) || {};
   const box = h('div', { class: 'card', id: 'phone-state' });
   const contact = d.last_contact_at && d.last_contact_age_seconds != null ? fmtAge(d.last_contact_age_seconds) : 'неизвестно';
@@ -77,6 +77,21 @@ export function phoneStateBlock(d, st, tz) {
     kv('Защита от сброса', frpStatusText(ph.frp), 'frp'),
     kv('Красные флажки в переписке', redFlagsText(ph.red_flags), 'red_flags'),
     kv('Геолокация', locationText(ph.location, fmtAge), 'location'));
+  // ADR-017: причина молчания, пояс телефона, зарядка, наушники, звонки и SMS. Нет данных — «неизвестно».
+  const sil = st && st.silence;
+  if (sil) {
+    box.append(kv('Телефон молчит', `с ${fmtDateTime(sil.since, tz)}: ${silenceReasonText(sil.reason)}`, 'silence'));
+    box.append(h('p', { class: 'small', 'data-silence-note': '' }, 'Причина определена по последним сигналам перед тишиной; «неизвестно» значит, что понять не удалось.'));
+  }
+  box.append(
+    kv('Часовой пояс телефона', ph.timezone || 'неизвестно', 'phone_tz'),
+    kv('Зарядка', ph.charging_source ? (CHARGING_SOURCES[ph.charging_source] || 'неизвестно') : 'неизвестно', 'charging'),
+    kv('Наушники', ph.headphones ? (HEADPHONES[ph.headphones] || 'неизвестно') : 'неизвестно', 'headphones'),
+    kv('Звонки', ph.comms && ph.comms.calls ? commsStatusText(ph.comms.calls) : 'неизвестно', 'comms_calls'),
+    kv('SMS', ph.comms && ph.comms.sms ? commsStatusText(ph.comms.sms) : 'неизвестно', 'comms_sms'));
+  if (ph.timezone_differs === true) {
+    box.append(h('div', { class: 'note warn', 'data-tz-warning': '' }, `Часовой пояс телефона (${ph.timezone}) отличается от пояса семьи${familyTz ? ` (${familyTz})` : ''}. Отчёты по дням и ночь считаются по поясу семьи.`));
+  }
   if (redFlagsNeedsNotifHelp(ph.red_flags)) {
     box.append(h('details', { id: 'red-flags-notif-help' }, h('summary', {}, RED_FLAGS_NOTIF_HELP.title),
       ...RED_FLAGS_NOTIF_HELP.lines.map((t) => h('p', { class: 'small' }, t))));
@@ -182,8 +197,11 @@ export async function render(root, ctx, deviceId) {
     : 'Условия приняты: неизвестно';
   root.append(h('div', { class: 'small', 'data-terms': '' }, terms));
 
-  root.append(h('h2', {}, 'Состояние телефона'), phoneStateBlock(d, st, tz));
+  root.append(h('h2', {}, 'Состояние телефона'), phoneStateBlock(d, st, tz, ctx.me.family.timezone));
   root.append(h('h2', {}, 'Где телефон'), locationBlock(st, tz));
+  if (d.status !== 'revoked') {
+    root.append(h('a', { class: 'btn block', id: 'open-day', href: `#/device/${encodeURIComponent(deviceId)}/day` }, 'День подробно'));
+  }
 
   if (d.status !== 'revoked') {
     root.append(h('a', { class: 'btn primary block', href: `#/device/${encodeURIComponent(deviceId)}/new` }, 'Новая мера'));

@@ -1,0 +1,289 @@
+{
+ "source": "sessions",
+ "timeline": [
+  {
+   "kind": "session",
+   "at": "@00:20",
+   "end": "@00:50",
+   "seconds": 1800,
+   "system": false,
+   "untrusted_package": "org.example.chat",
+   "untrusted_app_label": "Чатик"
+  },
+  {
+   "kind": "screen",
+   "at": "@00:20",
+   "screen": "unlock"
+  },
+  {
+   "kind": "session",
+   "at": "@08:10",
+   "end": "@08:40",
+   "seconds": 1800,
+   "system": false,
+   "untrusted_package": "org.example.chat",
+   "untrusted_app_label": "Чатик"
+  },
+  {
+   "kind": "screen",
+   "at": "@08:10",
+   "screen": "unlock"
+  },
+  {
+   "kind": "session",
+   "at": "@09:00",
+   "end": "@09:10",
+   "seconds": 600,
+   "system": true,
+   "untrusted_package": "android.system.ui",
+   "untrusted_app_label": "Система"
+  },
+  {
+   "kind": "screen",
+   "at": "@12:30",
+   "screen": "unlock"
+  },
+  {
+   "kind": "call",
+   "at": "@13:05",
+   "direction": "in",
+   "seconds": 240,
+   "known_contact": true,
+   "untrusted_contact_name": "Мама (мок)",
+   "number_masked": "+7•••••12"
+  },
+  {
+   "kind": "session",
+   "at": "@15:00",
+   "end": "@16:30",
+   "seconds": 5400,
+   "system": false,
+   "untrusted_package": "org.example.video",
+   "untrusted_app_label": "Видеоплеер"
+  },
+  {
+   "kind": "screen",
+   "at": "@15:00",
+   "screen": "unlock"
+  },
+  {
+   "kind": "sms",
+   "at": "@16:00",
+   "direction": "in",
+   "known_contact": false,
+   "untrusted_contact_name": null,
+   "number_masked": "+7•••••88"
+  },
+  {
+   "kind": "call",
+   "at": "@18:20",
+   "direction": "missed",
+   "seconds": 0,
+   "known_contact": false,
+   "untrusted_contact_name": "<i>Незнакомец</i>",
+   "number_masked": "+7•••••45"
+  },
+  {
+   "kind": "session",
+   "at": "@21:00",
+   "end": "@22:10",
+   "seconds": 4200,
+   "system": false,
+   "untrusted_package": "org.example.game",
+   "untrusted_app_label": "Игра Квадраты"
+  },
+  {
+   "kind": "screen",
+   "at": "@21:00",
+   "screen": "unlock"
+  },
+  {
+   "kind": "session",
+   "at": "@23:20",
+   "end": "@23:40",
+   "seconds": 1200,
+   "system": false,
+   "untrusted_package": "org.example.chat",
+   "untrusted_app_label": "Чатик"
+  },
+  {
+   "kind": "screen",
+   "at": "@23:20",
+   "screen": "unlock"
+  }
+ ],
+ "timeline_truncated": false,
+ "totals": {
+  "screen_time_s": 15000,
+  "system_s": 600,
+  "by_app": [
+   {
+    "untrusted_package": "org.example.video",
+    "untrusted_app_label": "Видеоплеер",
+    "seconds": 5400,
+    "sessions": 1
+   },
+   {
+    "untrusted_package": "org.example.chat",
+    "untrusted_app_label": "Чатик",
+    "seconds": 4800,
+    "sessions": 3
+   },
+   {
+    "untrusted_package": "org.example.game",
+    "untrusted_app_label": "Игра Квадраты",
+    "seconds": 4200,
+    "sessions": 1
+   },
+   {
+    "untrusted_package": "org.example.notes",
+    "untrusted_app_label": "<b>Заметки</b>",
+    "seconds": 600,
+    "sessions": 2
+   }
+  ],
+  "unlocks": 6,
+  "first_activity": "@00:20",
+  "last_activity": "@23:40"
+ },
+ "night": {
+  "window": {
+   "start": "23:00",
+   "end": "07:00"
+  },
+  "segments": [
+   {
+    "kind": "started_yesterday",
+    "start": "@-1 23:00",
+    "end": "@07:00",
+    "status": "done",
+    "seconds": 2400,
+    "unlocks": 3,
+    "sessions": [
+     {
+      "untrusted_package": "org.example.chat",
+      "untrusted_app_label": "Чатик",
+      "started_at": "@-1 23:40",
+      "seconds": 600
+     },
+     {
+      "untrusted_package": "org.example.chat",
+      "untrusted_app_label": "Чатик",
+      "started_at": "@00:20",
+      "seconds": 1800
+     }
+    ],
+    "silent_minutes": 0
+   },
+   {
+    "kind": "starts_today",
+    "start": "@23:00",
+    "end": "@+1 07:00",
+    "status": "done",
+    "seconds": 1200,
+    "unlocks": 1,
+    "sessions": [
+     {
+      "untrusted_package": "org.example.chat",
+      "untrusted_app_label": "Чатик",
+      "started_at": "@23:20",
+      "seconds": 1200
+     }
+    ],
+    "silent_minutes": 0
+   }
+  ],
+  "seconds": 3600,
+  "unlocks": 4,
+  "active": true
+ },
+ "net": {
+  "total_up": 3145728,
+  "total_down": 1610612736,
+  "apps": [
+   {
+    "untrusted_package": "org.example.video",
+    "bytes_up": 1048576,
+    "bytes_down": 1468006400,
+    "connections": 120,
+    "bytes": 1469054976
+   },
+   {
+    "untrusted_package": "org.example.chat",
+    "bytes_up": 2097152,
+    "bytes_down": 125829120,
+    "connections": 900,
+    "bytes": 127926272
+   },
+   {
+    "untrusted_package": "org.example.notes",
+    "bytes_up": 0,
+    "bytes_down": 307200,
+    "connections": 3,
+    "bytes": 307200
+   }
+  ],
+  "domains": [
+   {
+    "untrusted_domain": "video.example.invalid",
+    "bytes": 1363148800,
+    "connections": 80
+   },
+   {
+    "untrusted_domain": "cdn.example.invalid",
+    "bytes": 104857600,
+    "connections": 40
+   },
+   {
+    "untrusted_domain": "<u>tracker.example.invalid</u>",
+    "bytes": 512,
+    "connections": 2
+   }
+  ]
+ },
+ "comms": {
+  "calls": {
+   "status": "ok",
+   "total": 2,
+   "in": 1,
+   "out": 0,
+   "missed": 1,
+   "rejected": 0,
+   "seconds": 240
+  },
+  "sms": {
+   "status": "ok",
+   "total": 1,
+   "in": 1,
+   "out": 0
+  },
+  "unknown_contacts": [
+   {
+    "kind": "sms",
+    "at": "@16:00",
+    "direction": "in",
+    "number_masked": "+7•••••88",
+    "untrusted_contact_name": null
+   },
+   {
+    "kind": "call",
+    "at": "@18:20",
+    "direction": "missed",
+    "number_masked": "+7•••••45",
+    "untrusted_contact_name": "<i>Незнакомец</i>"
+   }
+  ],
+  "messengers": [
+   {
+    "untrusted_package": "org.example.chat",
+    "incoming": 42,
+    "conversations": 5,
+    "unknown_senders": 2
+   }
+  ]
+ },
+ "coverage": {
+  "status": "complete",
+  "reasons": []
+ }
+}

@@ -6,7 +6,11 @@
   "timezone": "Europe/Belgrade",
   "show_reasons_to_teen": true,
   "red_flags_enabled": true,
-  "location_interval_min": 30
+  "location_interval_min": 30,
+  "collect_domains": true,
+  "collect_comms": true,
+  "night_start": "23:00",
+  "night_end": "07:00"
  },
  "teens": [
   {

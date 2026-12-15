@@ -1,0 +1,70 @@
+{
+ "source": null,
+ "timeline": [],
+ "timeline_truncated": false,
+ "totals": {
+  "screen_time_s": null,
+  "system_s": null,
+  "by_app": null,
+  "unlocks": null,
+  "first_activity": null,
+  "last_activity": null
+ },
+ "night": {
+  "window": {
+   "start": "23:00",
+   "end": "07:00"
+  },
+  "segments": [
+   {
+    "kind": "started_yesterday",
+    "start": "@-1 23:00",
+    "end": "@07:00",
+    "status": "done",
+    "seconds": null,
+    "unlocks": null,
+    "sessions": [],
+    "silent_minutes": null
+   },
+   {
+    "kind": "starts_today",
+    "start": "@23:00",
+    "end": "@+1 07:00",
+    "status": "done",
+    "seconds": null,
+    "unlocks": null,
+    "sessions": [],
+    "silent_minutes": null
+   }
+  ],
+  "seconds": null,
+  "unlocks": null,
+  "active": null
+ },
+ "net": null,
+ "comms": {
+  "calls": {
+   "status": "unknown",
+   "total": null,
+   "in": null,
+   "out": null,
+   "missed": null,
+   "rejected": null,
+   "seconds": null
+  },
+  "sms": {
+   "status": "unknown",
+   "total": null,
+   "in": null,
+   "out": null
+  },
+  "unknown_contacts": [],
+  "messengers": null
+ },
+ "coverage": {
+  "status": "partial",
+  "reasons": [
+   "no_data"
+  ]
+ }
+}
