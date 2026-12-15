@@ -278,6 +278,73 @@ function locationCard(ctx, states, reload) {
     h('p', { class: 'small' }, 'Телефон проверяет период при связи с сервером (раз в 15 минут и чаще), поэтому реже чем раз в 15 минут точки приходить не будут. Последняя точка и ссылка на карту: на экране телефона.'));
 }
 
+/** Сбор данных (ADR-017): два выключателя семьи и ночное окно для суточного отчёта. */
+function collectCard(ctx, states, reload) {
+  const fam = ctx.me.family;
+  const err = h('p', { class: 'error', role: 'alert', hidden: true });
+  const sw = (id, field, title, help) => {
+    const input = h('input', { type: 'checkbox', role: 'switch', id, class: 'switch' });
+    input.checked = fam[field] !== false;
+    input.addEventListener('change', async () => {
+      const want = input.checked;
+      input.disabled = true; err.hidden = true;
+      const key = field === 'collect_domains' ? 'domains' : 'comms';
+      try {
+        const r = await api.setCollect({ [key]: want }, uuid());
+        fam.collect_domains = r.collect_domains; fam.collect_comms = r.collect_comms;
+        track('collect_toggled', 'settings', `${key}_${want ? 'on' : 'off'}`);
+        ctx.flash(want ? 'Сбор включён. Телефон узнает при ближайшей связи.' : 'Сбор выключен. Сервер перестал сохранять такие данные, телефон узнает при ближайшей связи.');
+        await reload();
+      } catch (e) {
+        input.checked = !want;
+        track('error', 'settings', e.code);
+        err.hidden = false; err.textContent = errText(e);
+        input.disabled = false;
+      }
+    });
+    return h('label', { class: 'row', for: id }, h('span', { class: 'grow' }, h('strong', {}, title), h('span', { class: 'small block-text' }, help)), input);
+  };
+  const start = h('input', { type: 'time', id: 'night-start', value: fam.night_start || '23:00', required: true });
+  const end = h('input', { type: 'time', id: 'night-end', value: fam.night_end || '07:00', required: true });
+  const nerr = h('p', { class: 'error', role: 'alert', hidden: true });
+  const save = h('button', { class: 'btn block', type: 'button', id: 'night-save' }, 'Сохранить ночное окно');
+  save.addEventListener('click', async () => {
+    nerr.hidden = true;
+    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(start.value) || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(end.value)) { nerr.hidden = false; nerr.textContent = 'Укажите время начала и конца ночи.'; return; }
+    if (start.value === end.value) { nerr.hidden = false; nerr.textContent = 'Начало и конец ночи не должны совпадать.'; return; }
+    save.disabled = true;
+    try {
+      const r = await api.setNight(start.value, end.value, uuid());
+      fam.night_start = r.night_start; fam.night_end = r.night_end;
+      track('night_window_set', 'settings');
+      ctx.flash('Ночное окно сохранено.');
+      await reload();
+    } catch (e) {
+      track('error', 'settings', e.code);
+      nerr.hidden = false; nerr.textContent = errText(e); save.disabled = false;
+    }
+  });
+  const applied = (ph) => {
+    const c = ph.collect;
+    if (!c) return { text: 'неизвестно', unknown: true };
+    return { text: `сайты и трафик: ${c.domains ? 'включено' : 'выключено'}; звонки и SMS: ${c.comms ? 'включено' : 'выключено'}`, unknown: false };
+  };
+  return h('div', { class: 'card', id: 'collect-card' },
+    h('strong', {}, 'Что собирает телефон'),
+    h('p', { class: 'small' }, 'Подросток согласился с этим при первом запуске. Выключили: сервер сразу перестаёт сохранять такие данные, а телефон перестаёт их собирать, когда получит новые настройки. Уже сохранённое остаётся. Включено по умолчанию.'),
+    sw('collect-domains', 'collect_domains', 'Сайты и трафик по приложениям', 'Какие сайты (домены) открывали и сколько данных потратило каждое приложение. Содержимое страниц не собирается.'),
+    sw('collect-comms', 'collect_comms', 'Звонки и SMS (кто и когда, без текста)', 'Направление, время и длительность звонков, номера с маской, SMS без текста, счётчики входящих в мессенджерах. Текста разговоров и сообщений нет.'),
+    err,
+    h('h3', {}, 'На телефонах'),
+    phoneList(states, applied, 'collect'),
+    h('h3', {}, 'Ночное окно'),
+    h('p', { class: 'small' }, 'Время по поясу семьи. Окно может переходить через полночь. По нему экран «День» показывает, что делал телефон ночью.'),
+    h('div', { class: 'row' },
+      h('label', { class: 'field grow', for: 'night-start' }, h('span', { class: 'label' }, 'С'), start),
+      h('label', { class: 'field grow', for: 'night-end' }, h('span', { class: 'label' }, 'До'), end)),
+    nerr, save);
+}
+
 export async function render(root, ctx) {
   const err = h('p', { class: 'error', role: 'alert', hidden: true });
   const input = h('input', { type: 'checkbox', role: 'switch', id: 'show-reasons', class: 'switch' });
@@ -310,7 +377,7 @@ export async function render(root, ctx) {
   const [protResult, states] = await Promise.all([
     api.protection().then((p) => ({ p }), (e) => { track('error', 'settings', e.code); return { e }; }), phoneStates()]);
   const reloadRf = () => ctx.rerender();
-  root.append(locationCard(ctx, states, reloadRf), redFlagsCard(ctx, states, reloadRf));
+  root.append(locationCard(ctx, states, reloadRf), redFlagsCard(ctx, states, reloadRf), collectCard(ctx, states, reloadRf));
   if (protResult.e) {
     root.append(h('div', { class: 'card', id: 'protection-error' }, h('p', { class: 'error', role: 'alert' }, errText(protResult.e)),
       h('p', { class: 'small' }, 'Код доступа и защита от сброса: неизвестно, не удалось получить настройки.')));

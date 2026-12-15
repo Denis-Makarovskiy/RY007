@@ -1,6 +1,7 @@
 // Мок-режим (только localhost и ?mock=1): данные из mock/*.json, изменения живут в памяти страницы.
 // Все имена, пакеты и тексты выдуманы. ?mock_net_fail=1 — первый POST /measures обрывается сетью (проверка повтора с тем же ключом).
 import { params } from './telegram.js';
+import { tzOffsetMs, localDateStr, addDays, serverNow } from './util.js';
 
 let state = null;
 const seen = new Map();   // Idempotency-Key -> ответ
@@ -21,7 +22,7 @@ let netFailLeft = params.get('mock_net_fail') === '1' ? 1 : 0;
 
 async function load() {
   if (state) return state;
-  const names = ['me', 'devices', 'measures', 'signals', 'red_flags', 'device_state', 'principles', 'precedents', 'advice'];
+  const names = ['me', 'devices', 'measures', 'signals', 'red_flags', 'device_state', 'principles', 'precedents', 'advice', 'day_full', 'day_complete', 'day_partial', 'day_empty'];
   const parts = await Promise.all(names.map((n) => fetch(`mock/${n}.json`).then((r) => r.json())));
   state = Object.fromEntries(names.map((n, i) => [n, parts[i]]));
   state.ui = [];
@@ -32,6 +33,49 @@ async function load() {
     }
   }
   return state;
+}
+
+// --- суточный отчёт (ADR-017 п. 7). Времена в фикстурах: «@ЧЧ:ММ», «@-1 ЧЧ:ММ», «@+1 ЧЧ:ММ» — местные для выбранной даты. ---
+function localToIso(dateStr, dayShift, hh, mm, tz) {
+  const [y, m, d] = addDays(dateStr, dayShift).split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d, hh, mm, 0);
+  return new Date(guess - tzOffsetMs(tz, new Date(guess))).toISOString().replace(/\.\d+Z$/, 'Z');
+}
+function resolveTimes(v, dateStr, tz) {
+  if (typeof v === 'string') {
+    const m = /^@(?:([+-]\d) )?(\d\d):(\d\d)$/.exec(v);
+    return m ? localToIso(dateStr, m[1] ? +m[1] : 0, +m[2], +m[3], tz) : v;
+  }
+  if (Array.isArray(v)) return v.map((x) => resolveTimes(x, dateStr, tz));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, resolveTimes(x, dateStr, tz)]));
+  return v;
+}
+function mockDay(s, deviceId, dateParam) {
+  const tz = s.me.family.timezone;
+  const today = localDateStr(tz, serverNow());
+  const date = dateParam || today;
+  if (date > today) throw err(422, 'validation_error', 'Эта дата ещё не наступила.');
+  if (date < addDays(today, -31)) throw err(422, 'validation_error', 'Отчёт доступен за последние 31 суток.');
+  const offset = Math.round((Date.parse(today) - Date.parse(date)) / 86400000);
+  // d-1: сегодня полный день с паузами, вчера неполный, позавчера «нет данных», дальше полный без пауз. Остальные телефоны: нет данных.
+  const kind = deviceId !== 'd-1' ? 'empty' : offset === 0 ? 'full' : offset === 1 ? 'partial' : offset === 2 ? 'empty' : 'complete';
+  const day = resolveTimes(structuredClone(s[`day_${kind}`]), date, tz);
+  const now = serverNow().getTime();
+  for (const sg of day.night.segments) {
+    const a = Date.parse(sg.start); const b = Date.parse(sg.end);
+    sg.status = b <= now ? 'done' : a <= now ? 'ongoing' : 'pending';
+    if (sg.status === 'pending') Object.assign(sg, { seconds: null, unlocks: null, sessions: [], silent_minutes: null });
+  }
+  const fam = s.me.family;
+  if (fam.collect_domains === false) { day.net = null; if (!day.coverage.reasons.includes('collect_off:domains')) day.coverage.reasons.push('collect_off:domains'); }
+  if (fam.collect_comms === false) {
+    for (const k of ['calls', 'sms']) day.comms[k] = { ...day.comms[k], status: 'off', total: null };
+    day.comms.messengers = null;
+    if (!day.coverage.reasons.includes('collect_off:comms')) day.coverage.reasons.push('collect_off:comms');
+  }
+  if (day.coverage.reasons.length) day.coverage.status = 'partial';
+  const ds = localToIso(date, 0, 0, 0, tz); const de = localToIso(date, 1, 0, 0, tz);
+  return { device_id: deviceId, date, timezone: tz, day_start: ds, day_end: de, day_complete: Date.parse(de) <= now, generated_at: new Date(now).toISOString().replace(/\.\d+Z$/, 'Z'), ...day };
 }
 
 function err(status, code, detail) {
@@ -66,6 +110,12 @@ async function handle(method, path, body, key) {
   }
   if (method === 'GET' && route === '/install-qr') {
     return QR_OFF ? { ready: false, reason: 'no_apk_url', png_data_url: null } : { ready: true, reason: null, png_data_url: TINY_PNG };
+  }
+  const daym = route.match(/^\/devices\/([^/]+)\/day$/);
+  if (method === 'GET' && daym) {
+    const d = s.devices.devices.find((x) => x.device_id === daym[1]);
+    if (!d) throw err(404, 'not_found', 'Устройство не найдено.');
+    return mockDay(s, d.device_id, q.get('date'));
   }
   const stm = route.match(/^\/devices\/([^/]+)\/state$/);
   if (method === 'GET' && stm) {
@@ -205,6 +255,16 @@ async function handle(method, path, body, key) {
     } else if (route === '/family/frp-accounts/clear') {
       mockProt.frp = [];
       out = { count: 0 };
+    } else if (route === '/family/collect') {
+      if (typeof body.domains !== 'boolean' && typeof body.comms !== 'boolean') throw err(422, 'validation_error', 'Запрос не прошёл проверку.');
+      if (typeof body.domains === 'boolean') s.me.family.collect_domains = body.domains;
+      if (typeof body.comms === 'boolean') s.me.family.collect_comms = body.comms;
+      out = { collect_domains: s.me.family.collect_domains, collect_comms: s.me.family.collect_comms };
+    } else if (route === '/family/night') {
+      const ok = (v) => /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v || '');
+      if (!ok(body.start) || !ok(body.end) || body.start === body.end) throw err(422, 'validation_error', 'Ночь: время «ЧЧ:ММ», начало и конец не совпадают.');
+      s.me.family.night_start = body.start; s.me.family.night_end = body.end;
+      out = { night_start: body.start, night_end: body.end };
     } else if (route === '/ui-events') {
       s.ui.push(...body.events);
       return { accepted: body.events.length };

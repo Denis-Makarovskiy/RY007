@@ -595,6 +595,205 @@ async function main() {
     await ready('home');
     await page.screenshot({ path: path.join(SHOTS, 'home_dark.png') });
 
+    {
+    // 8б. «День», выключатели сбора, ночное окно, поля устройства (ADR-017)
+    const pday = await ctx.newPage();
+    pday.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    pday.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });
+    const nav = async (hash, screen) => { await pday.evaluate((x) => { location.hash = x; }, hash); await pday.waitForFunction((sc) => document.body.dataset.ready === sc, screen); };
+    const kvText = async (id) => (await pday.locator(`[data-kv="${id}"]`).innerText()).replace(/\s+/g, ' ');
+    const shift = (d, n) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Belgrade' }).format(new Date());
+    const onDay = (d) => pday.waitForFunction((x) => { const e = document.getElementById('day-date'); return e && e.dataset.date === x; }, d);
+    await pday.goto(`${base}/app/?mock=1&theme=light#/device/d-1`);
+    await pday.waitForSelector('body[data-ready="device"]');
+    // поля устройства: пояс (и предупреждение), зарядка, наушники, звонки и SMS
+    assert.equal(await kvText('phone_tz'), 'Часовой пояс телефона Asia/Tokyo');
+    assert.match(await pday.locator('[data-tz-warning]').innerText(), /отличается от пояса семьи \(Europe\/Belgrade\)/);
+    assert.match(await kvText('charging'), /по USB/);
+    assert.match(await kvText('headphones'), /Bluetooth/);
+    assert.match(await kvText('comms_calls'), /работает/);
+    assert.match(await kvText('comms_sms'), /нет доступа на телефоне/);
+    assert.equal(await pday.locator('[data-kv="silence"]').count(), 0);
+    await nav('#/device/d-2', 'device');
+    assert.match(await kvText('silence'), /выключен/);
+    assert.match(await kvText('phone_tz'), /неизвестно/);
+    assert.match(await kvText('charging'), /неизвестно/);
+    assert.equal(await pday.locator('[data-tz-warning]').count(), 0);
+    await nav('#/device/d-3', 'device');
+    assert.equal(await pday.locator('[data-kv="silence"]').count(), 0);
+    assert.match(await kvText('comms_sms'), /неизвестно/);
+    step('устройство: причина молчания, пояс телефона и предупреждение, зарядка, наушники, звонки и SMS');
+
+    await nav('#/device/d-1', 'device');
+    await pday.locator('#open-day').click();
+    await pday.waitForFunction(() => document.body.dataset.ready === 'day');
+    await onDay(today);
+    // сегодня: неполный день из-за пауз, итоги в поясе семьи
+    assert.equal(await pday.locator('#day-coverage').getAttribute('data-status'), 'partial');
+    assert.match(await pday.locator('[data-reason="silence_minutes:75"]').innerText(), /молчал 75 мин/);
+    assert.match(await kvText('screen_time'), /4 ч 10 мин/);
+    assert.match(await kvText('system'), /10 мин/);
+    assert.match(await kvText('unlocks'), /6$/);
+    assert.match(await kvText('first'), /00:20$/);
+    assert.match(await kvText('last'), /23:40$/);
+    step('День: итоги (экранное время без системных, система отдельно, разблокировки, первая и последняя активность)');
+    // таймлайн по часам
+    const rowsN = await pday.locator('#day-timeline .hr').count();
+    assert.ok(rowsN >= 23 && rowsN <= 25, `часов ${rowsN}`);
+    const hr = (h) => pday.locator(`#day-timeline .hr[data-hour="${h}"]`);
+    assert.match(await hr(8).locator('.seg[data-kind="session"]').first().getAttribute('title'), /Чатик 08:10–08:40/);
+    assert.equal(await hr(15).locator('.seg[data-kind="session"]').count(), 1);
+    assert.equal(await hr(16).locator('.seg[data-kind="session"]').count(), 1);   // сеанс 15:00–16:30 разрезан по часам
+    assert.equal(await hr(9).locator('.seg.sys').count(), 1);
+    assert.equal(await hr(0).locator('.mark[data-kind="unlock"]').count(), 1);
+    assert.equal(await hr(13).locator('.mark[data-kind="call"]').count(), 1);
+    assert.equal(await hr(16).locator('.mark[data-kind="sms"]').count(), 1);
+    assert.equal(await hr(10).locator('.seg[data-kind="silence"]').getAttribute('data-reason'), 'no_network');
+    assert.equal(await hr(3).locator('.seg[data-kind="silence"]').getAttribute('data-reason'), 'powered_off');
+    assert.match(await pday.locator('#day-legend').innerText(), /Видеоплеер/);
+    assert.match(await pday.locator('#day-silence').innerText(), /нет сети/);
+    assert.match(await pday.locator('#day-silence').innerText(), /выключен/);
+    step('День: таймлайн по часам (сеансы, разрез по часам, разблокировки, звонки и SMS, паузы с причиной)');
+    // ночь через полночь
+    for (const [x, night] of [[23, '1'], [2, '1'], [6, '1'], [7, '0'], [12, '0'], [22, '0']]) assert.equal(await hr(x).getAttribute('data-night'), night, `час ${x}`);
+    const seg1 = pday.locator('[data-seg="started_yesterday"]');
+    assert.match((await seg1.innerText()).replace(/\s+/g, ' '), /23:00–07:00/);
+    assert.match((await seg1.locator('[data-kv="night_seconds"]').innerText()).replace(/\s+/g, ' '), /40 мин/);
+    assert.match((await seg1.locator('[data-kv="night_unlocks"]').innerText()).replace(/\s+/g, ' '), /3$/);
+    assert.match((await seg1.locator('[data-kv="night_silent"]').innerText()).replace(/\s+/g, ' '), /30 мин/);
+    assert.match(await seg1.locator('[data-night-apps]').innerText(), /23:40 Чатик/);
+    assert.equal(await pday.locator('#night-summary').getAttribute('data-active'), 'true');
+    assert.equal(await pday.locator('[data-seg]').count(), 2);
+    step('День: ночное окно выделено, блок «Ночь» (отрезки через полночь, минуты, разблокировки, приложения)');
+    // топ приложений, сеть, связь; данные с телефона только текстом
+    assert.match((await pday.locator('#day-apps [data-pkg="org.example.video"]').innerText()).replace(/\s+/g, ' '), /1 ч 30 мин/);
+    assert.match(await pday.locator('#day-apps').innerText(), /<b>Заметки<\/b>/);
+    assert.equal(await pday.locator('#day-apps b').count(), 0);
+    assert.match(await kvText('net_up'), /3 МБ/);
+    assert.match(await kvText('net_down'), /1,5 ГБ/);
+    assert.match(await pday.locator('#day-net').innerText(), /video\.example\.invalid: 1,3 ГБ/);
+    assert.match(await pday.locator('#day-net').innerText(), /<u>tracker\.example\.invalid<\/u>: 512 Б/);
+    assert.equal(await pday.locator('#day-net u').count(), 0);
+    const callsTxt = await kvText('calls');
+    assert.match(callsTxt, /всего 2.*входящих 1.*пропущенных 1/);
+    assert.match(await kvText('sms'), /всего 1, входящих 1/);
+    assert.match(await pday.locator('[data-unknown-contacts]').innerText(), /\+7•••••45/);
+    assert.match(await pday.locator('[data-unknown-contacts]').innerText(), /<i>Незнакомец<\/i>/);
+    assert.equal(await pday.locator('#day-comms i').count(), 0);
+    assert.match(await pday.locator('[data-messengers="list"]').innerText(), /Чатик: входящих 42, бесед 5, от незнакомых 2/);
+    await pday.screenshot({ path: path.join(SHOTS, 'day.png'), fullPage: true });
+    step('День: топ приложений, сеть (МБ, ГБ), связь (звонки, SMS, незнакомые номера, мессенджеры); данные с телефона текстом');
+
+    // переключение даты: вчера (неполный день, нет данных не 0)
+    const yest = shift(today, -1);
+    assert.equal(await pday.locator('#day-next').getAttribute('aria-disabled'), 'true');
+    await pday.locator('#day-yesterday').click();
+    await onDay(yest);
+    const reasonTxt = (await pday.locator('#day-coverage').innerText()).replace(/\s+/g, ' ');
+    assert.match(reasonTxt, /Нет доступа к истории использования/);
+    assert.match(reasonTxt, /Старая версия агента/);
+    assert.match(reasonTxt, /молчал 45 мин/);
+    assert.match(reasonTxt, /Сбор сайтов и трафика выключен родителем/);
+    for (const id of ['screen_time', 'system', 'unlocks', 'first', 'last']) assert.match(await kvText(id), /нет данных$/, id);
+    assert.doesNotMatch(await pday.locator('#day-totals').innerText(), /(^|\s)0(\s|$)/);
+    assert.match(await pday.locator('#day-apps').innerText(), /нет данных/);
+    assert.match(await pday.locator('[data-net]').innerText(), /Сбор выключен вами/);
+    assert.match(await kvText('sms'), /нет доступа на телефоне/);
+    assert.match(await pday.locator('[data-messengers]').innerText(), /Нет данных/);
+    assert.match(await pday.locator('[data-seg="starts_today"] [data-kv="night_seconds"]').innerText(), /нет данных/);
+    assert.match(await pday.locator('#day-silence').innerText(), /агент выгружен системой/);
+    step('День: вчера (partial): причины по-русски, «нет данных» вместо 0, статусы связи');
+    // позавчера: совсем нет данных
+    await pday.locator('#day-prev').click();
+    await onDay(shift(today, -2));
+    assert.match(await pday.locator('#day-empty').innerText(), /Нет данных за этот день/);
+    assert.match(await pday.locator('#day-coverage').innerText(), /ничего не пришло/);
+    assert.match(await kvText('screen_time'), /нет данных$/);
+    assert.equal(await pday.locator('#day-timeline').count(), 0);
+    assert.match(await kvText('calls'), /нет данных$/);
+    step('День: день без данных не показывает нули');
+    // три дня назад: полный день, покрытие complete: ничего не показываем
+    await pday.locator('#day-prev').click();
+    await onDay(shift(today, -3));
+    assert.equal(await pday.locator('#day-coverage').getAttribute('data-status'), 'complete');
+    assert.equal((await pday.locator('#day-coverage').innerText()).trim(), '');
+    assert.equal(await pday.locator('.seg[data-kind="silence"]').count(), 0);
+    step('День: полный день (complete) без шапки покрытия');
+    // пределы: 31 день назад — стрелка «назад» выключена, дальше и в будущее — сообщение
+    await nav(`#/device/d-1/day/${shift(today, -31)}`, 'day');
+    assert.equal(await pday.locator('#day-prev').getAttribute('aria-disabled'), 'true');
+    await nav(`#/device/d-1/day/${shift(today, -40)}`, 'day');
+    assert.equal(await pday.locator('[data-day-error]').count(), 1);
+    await nav(`#/device/d-1/day/${shift(today, 1)}`, 'day');
+    assert.equal(await pday.locator('[data-day-error]').count(), 1);
+    step('День: не раньше 31 дня назад, будущее отклоняется');
+
+    // настройки: выключатели сбора и ночное окно
+    await nav('#/settings', 'settings');
+    assert.equal(await pday.locator('#collect-domains').isChecked(), true);
+    assert.equal(await pday.locator('#collect-comms').isChecked(), true);
+    assert.match((await pday.locator('[data-phones="collect"] [data-phone="d-1"]').innerText()).replace(/\s+/g, ' '), /сайты и трафик: включено; звонки и SMS: включено/);
+    assert.match((await pday.locator('[data-phones="collect"] [data-phone="d-2"]').innerText()).replace(/\s+/g, ' '), /неизвестно/);
+    assert.match(await pday.locator('#collect-card').innerText(), /без текста/);
+    const posts = (route) => pday.evaluate((r) => window.__mockLog.filter((l) => l.route === r), route);
+    await pday.locator('#collect-domains').click();
+    await pday.waitForSelector('.flash');
+    let cp = await posts('/family/collect');
+    assert.equal(cp.length, 1);
+    assert.deepEqual(cp[0].body, { domains: false });
+    assert.match(cp[0].key, /^[0-9a-f-]{36}$/);
+    assert.equal(await pday.locator('#collect-domains').isChecked(), false);
+    await pday.locator('#collect-comms').click();
+    await pday.waitForFunction(() => window.__mockLog.filter((l) => l.route === '/family/collect').length === 2);
+    assert.deepEqual((await posts('/family/collect'))[1].body, { comms: false });
+    await nav(`#/device/d-1/day`, 'day');
+    await onDay(today);
+    assert.match(await pday.locator('[data-net]').innerText(), /Сбор выключен вами/);
+    assert.match(await pday.locator('#day-coverage').innerText(), /Сбор сайтов и трафика выключен родителем/);
+    assert.match(await pday.locator('#day-coverage').innerText(), /Сбор звонков и SMS выключен родителем/);
+    assert.match(await kvText('calls'), /выключено вами$/);
+    assert.match(await pday.locator('[data-messengers]').innerText(), /Выключено вами/);
+    step('Настройки: выключатели сбора (Idempotency-Key), «День» показывает «сбор выключен»');
+    await nav('#/settings', 'settings');
+    await pday.locator('#collect-domains').click();
+    await pday.waitForFunction(() => window.__mockLog.filter((l) => l.route === '/family/collect').length === 3);
+    await pday.waitForSelector('.flash');
+    await pday.locator('#collect-comms').click();
+    await pday.waitForFunction(() => window.__mockLog.filter((l) => l.route === '/family/collect').length === 4);
+    assert.deepEqual((await posts('/family/collect')).slice(2).map((l) => l.body), [{ domains: true }, { comms: true }]);
+    // ночное окно
+    await pday.waitForSelector('#night-start');
+    assert.equal(await pday.locator('#night-start').inputValue(), '23:00');
+    assert.equal(await pday.locator('#night-end').inputValue(), '07:00');
+    await pday.locator('#night-end').fill('23:00');
+    await pday.locator('#night-save').click();
+    assert.match(await pday.locator('#collect-card .error:not([hidden])').innerText(), /не должны совпадать/);
+    assert.equal((await posts('/family/night')).length, 0);
+    await pday.locator('#night-start').fill('22:00');
+    await pday.locator('#night-end').fill('06:30');
+    await pday.locator('#night-save').click();
+    await pday.waitForFunction(() => window.__mockLog.some((l) => l.route === '/family/night'));
+    const np = await posts('/family/night');
+    assert.deepEqual(np[0].body, { start: '22:00', end: '06:30' });
+    assert.match(np[0].key, /^[0-9a-f-]{36}$/);
+    await pday.waitForFunction(() => document.getElementById('night-start') && document.getElementById('night-start').value === '22:00');
+    step('Настройки: ночное окно (проверка ввода, Idempotency-Key, значение сохранено)');
+    // события петли обратной связи только из белого списка
+    const WL = ['screen_opened', 'measure_created', 'measure_revoked', 'enroll_code_shown', 'settings_changed', 'form_abandoned', 'error', 'install_qr_shown',
+      'install_qr_unavailable', 'device_revoked', 'access_code_set', 'access_code_removed', 'frp_accounts_set', 'frp_accounts_cleared', 'frp_google_opened',
+      'red_flags_enabled', 'red_flags_disabled', 'location_interval_set', 'location_map_opened', 'principle_added', 'principle_updated', 'principle_disabled',
+      'principle_enabled', 'precedent_deleted', 'advice_draft_opened', 'advice_draft_sent', 'day_opened', 'day_date_changed', 'collect_toggled', 'night_window_set'];
+    await pday.waitForFunction(() => { const n = window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events).map((e) => e.name); return n.includes('night_window_set') && n.includes('collect_toggled'); }, null, { timeout: 8000 });
+    const dayEv = await pday.evaluate(() => window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events));
+    for (const n of ['day_opened', 'day_date_changed', 'collect_toggled', 'night_window_set']) assert.ok(dayEv.some((e) => e.name === n), n);
+    assert.ok(dayEv.every((e) => WL.includes(e.name) && Object.keys(e).every((k) => ['name', 'screen', 'code'].includes(k)) && (!e.screen || ['home', 'device', 'new_measure', 'confirm', 'add_phone', 'settings', 'principles', 'precedents', 'day'].includes(e.screen))));
+    assert.equal(dayEv.filter((e) => e.name === 'day_opened').length, 3);   // три захода на экран (кнопка, граница 31 дня, из настроек); стрелки и «Вчера» не считаются
+    assert.equal(dayEv.filter((e) => e.name === 'day_date_changed').length, 3);   // «Вчера», «назад», «назад»
+    step('«День»: события интерфейса только из белого списка');
+    await pday.close();
+    }
+
     // 9. CSP и ошибки консоли
     assert.deepEqual(problems.filter((p) => !/telegram\.org/.test(p)), [], 'в консоли ошибки/предупреждения (включая нарушения CSP)');
     step('нет ошибок консоли и нарушений CSP');

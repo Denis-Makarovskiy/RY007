@@ -38,8 +38,21 @@
      "age_seconds": 600
     },
     "reason": null
+   },
+   "timezone": "Asia/Tokyo",
+   "timezone_differs": true,
+   "charging_source": "usb",
+   "headphones": "bluetooth",
+   "comms": {
+    "calls": "ok",
+    "sms": "no_permission"
+   },
+   "collect": {
+    "domains": true,
+    "comms": true
    }
-  }
+  },
+  "silence": null
  },
  "d-2": {
   "phone": {
@@ -52,6 +65,10 @@
     "missing": [],
     "reported_at": null
    }
+  },
+  "silence": {
+   "since": "2026-12-08T18:00:00Z",
+   "reason": "powered_off"
   }
  },
  "d-3": {
