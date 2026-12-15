@@ -380,7 +380,10 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # ADR-015: период геолокации принят из политики (причина: минуты); службы геолокации включены владельцем устройства
                      "location_policy_applied", "location_services_enabled", "location_policy_invalid",
                      # ADR-015: точка получена (причина: fused | network | gps | last) - какой источник работает indoors
-                     "location_fix")
+                     "location_fix",
+                     # ADR-017: применённые выключатели сбора (причина d1c0: domains, comms), сбой сбора (no_usage_access | query_failed),
+                     # сеть по приложениям из приложения VPN: переполнение лимитов (count) и недоступные итоги (причина: код сбоя)
+                     "collect_policy_applied", "collect_failed", "vpn_net_overflow", "vpn_stats_unavailable")
 
 
 class AgentEvent(_Event):

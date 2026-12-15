@@ -132,7 +132,8 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
 # встала), сбои vpn_install_failed / agent_update_failed идут как сбой с причиной (digest_mismatch, cert_mismatch, install_blocked...).
 _AGENT_OK = {"access_code_applied", "policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches",
              "vpn_config_applied", "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_install_ok", "agent_update_ok",
-             "key_rotated", "server_moved", "frp_applied", "location_policy_applied", "location_services_enabled"}   # ADR-009: смена ключа подписи и адреса сервера (причина: planned_N | failover_N)
+             "key_rotated", "server_moved", "frp_applied", "location_policy_applied", "location_services_enabled",
+             "collect_policy_applied"}   # ADR-009: смена ключа подписи и адреса сервера (причина: planned_N | failover_N)
 # не сбой и не успех работы: measure_deferred (мера принята, применить нечем, ADR-006), vpn_route (смена пути VPN: app | local | none),
 # vpn_name_unknown и vpn_uid_unknown (доля соединений, которым не нашли имя или владельца: меры обходятся или не видны)
 _AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unknown",
@@ -143,8 +144,10 @@ _AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unk
                # ADR-005 п. 12: выдача права агенту; поток каждые 15 минут значит, что выдача не держится
                "permission_grant_applied",
                # ADR-015: какой источник дал точку (fused | network | gps | last); не сбой и не «успех функции»
-               "location_fix"}
-_AGENT_REASON_KEPT = {"vpn_route", "vpn_config_applied", "vpn_install_ok", "agent_update_ok", "server_moved"}   # успех, у которого причина — часть смысла: name:reason
+               "location_fix",
+               # ADR-017: сколько соединений не уложилось в лимиты учёта сети (данные неполные, но это не сбой)
+               "vpn_net_overflow"}
+_AGENT_REASON_KEPT = {"collect_policy_applied", "vpn_route", "vpn_config_applied", "vpn_install_ok", "agent_update_ok", "server_moved"}   # успех, у которого причина — часть смысла: name:reason
 # vpn_state: переход состояния приложения VPN; эти причины — «работает» (туннель, только меры, сервер лёг но меры идут), остальные — сбой
 VPN_STATE_OK = {"up", "controls_only", "open"}
 

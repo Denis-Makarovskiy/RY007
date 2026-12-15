@@ -712,3 +712,10 @@ def test_no_flag_silence_unknown_when_reasons_found(env, device):
         ing(env, device, [life(iso(t - timedelta(minutes=30)), kind), state(iso(t))], at=iso(t))
     with clock.frozen("2026-12-09T10:05:00Z"), rd(env) as con:
         assert "collect_silence_unknown" not in health.flags(con)
+
+
+def test_agent_events_adr017_accepted():
+    """Имена событий работы агента из ADR-017 принимаются схемой (иначе пачка телефона получит 422)."""
+    from ry007.schemas import AGENT_EVENT_NAMES
+    for name in ("collect_policy_applied", "collect_failed", "vpn_net_overflow", "vpn_stats_unavailable"):
+        assert name in AGENT_EVENT_NAMES
