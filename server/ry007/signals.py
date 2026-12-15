@@ -6,17 +6,46 @@ import json
 import sqlite3
 import uuid
 
-from . import access_code, clock, health, location, redflags
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+
+from . import access_code, clock, collect, health, location, redflags, silence
 from .notify import outbox
 from .schemas import AgentEvent, AppealEvent, DeviceStateEvent, RedFlagEvent, SignalEvent, TamperEvent
 
 LIST_LIMIT_MAX = 200
 
 
+_TIME_KEYS = ("started_at", "ended_at", "hour_start", "last_alive_at")   # времена в payload храним в UTC, как и остальные
+_LATE = timedelta(hours=1)   # событие старше часа к моменту приёма — «поздняя» очередь: кэш суточных итогов тех дней сбрасываем
+
+
+def known_event_ids(con: sqlite3.Connection, device_id: str, events: list[SignalEvent]) -> set[str]:
+    """id событий из пачки, которые у устройства уже приняты (для аудита без повторов)."""
+    ids = [e.event_id for e in events if e.event_id]
+    if not ids:
+        return set()
+    marks = ",".join("?" for _ in ids)
+    return {r[0] for r in con.execute(f"SELECT event_id FROM signal WHERE device_id=? AND event_id IN ({marks})", (device_id, *ids))}
+
+
+def _family_tz(con: sqlite3.Connection, family_id: str) -> ZoneInfo:
+    r = con.execute("SELECT timezone FROM family WHERE id=?", (family_id,)).fetchone()
+    try:
+        return ZoneInfo(r["timezone"]) if r else ZoneInfo("UTC")
+    except Exception:  # noqa: BLE001
+        return ZoneInfo("UTC")
+
+
 def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: list[SignalEvent]) -> dict:
     received = clock.iso(clock.now())
     flags = 0
     rf_on: bool | None = None
+    cf: dict | None = None
+    ok_kinds: dict[str, int] = {}
+    dropped: dict[str, int] = {}
+    dupes = 0
+    late_times: list[str] = []
     for ev in events:
         if isinstance(ev, RedFlagEvent):
             # Семья выключила распознавание, а телефон ещё не получил политику: флажок не сохраняем и родителей не уведомляем
@@ -26,13 +55,32 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
             if not rf_on:
                 health.record(con, "red_flags", "success", reason="dropped_disabled", family_id=family_id, device_id=device_id)
                 continue
+        if ev.type in collect.DOMAINS_TYPES or ev.type in collect.COMMS_TYPES:   # ADR-017: выключатели сбора, как у красных флажков
+            if cf is None:
+                cf = collect.flags(con, family_id)
+            if not cf["domains" if ev.type in collect.DOMAINS_TYPES else "comms"]:
+                dropped[ev.type] = dropped.get(ev.type, 0) + 1
+                continue
         sid = str(uuid.uuid4())
         phone_time = clock.iso(ev.occurred_at)
-        payload = ev.model_dump(mode="json", exclude={"type", "occurred_at"})
+        payload = ev.model_dump(mode="json", exclude={"type", "occurred_at", "event_id"})
+        for k in _TIME_KEYS:
+            if payload.get(k):
+                payload[k] = clock.iso(clock.parse_iso(payload[k]))
         fragment = payload.pop("untrusted_fragment", None) if isinstance(ev, RedFlagEvent) else None   # фрагмент лежит только в red_flag
-        con.execute(
-            "INSERT INTO signal(id, family_id, device_id, type, phone_occurred_at, received_at, payload_json) VALUES(?,?,?,?,?,?,?)",
-            (sid, family_id, device_id, ev.type, phone_time, received, json.dumps(payload, ensure_ascii=False, sort_keys=True)))
+        cur = con.execute(   # OR IGNORE только при event_id: без него молчаливый пропуск скрыл бы настоящую ошибку ограничений
+            ("INSERT OR IGNORE" if ev.event_id else "INSERT") + " INTO signal(id, family_id, device_id, type, phone_occurred_at, received_at, payload_json, event_id) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (sid, family_id, device_id, ev.type, phone_time, received, json.dumps(payload, ensure_ascii=False, sort_keys=True), ev.event_id))
+        if cur.rowcount == 0:   # тот же event_id уже принят: повтор очереди, не ошибка и не побочных эффектов (уведомлений, флажков)
+            dupes += 1
+            continue
+        if ev.type in collect.KIND:
+            ok_kinds[collect.KIND[ev.type]] = ok_kinds.get(collect.KIND[ev.type], 0) + 1
+        if ev.type in collect.DETAIL_TYPES or ev.type == "location":
+            t = min([phone_time] + [payload[k] for k in ("started_at", "hour_start") if payload.get(k)])
+            if t < clock.iso(clock.parse_iso(received) - _LATE):
+                late_times.append(t)
         if isinstance(ev, RedFlagEvent):
             flag_id = str(uuid.uuid4())
             con.execute(
@@ -62,6 +110,18 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
             redflags.remind_setup(con, family_id=family_id, device_id=device_id,
                                   block=ev.red_flags.model_dump(mode="json") if ev.red_flags else None)
     health.record(con, "signals", "success", family_id=family_id, device_id=device_id, count=len(events))
+    if dupes:
+        health.record(con, "signals", "success", reason="duplicate_dropped", family_id=family_id, device_id=device_id, count=dupes)
+    for kind, n in ok_kinds.items():   # ADR-017: признак работы по видам
+        health.record(con, "collect", "success", reason=kind, family_id=family_id, device_id=device_id, count=n)
+    for typ, n in dropped.items():
+        health.record(con, "collect", "success", reason=f"dropped_disabled:{typ}", family_id=family_id, device_id=device_id, count=n)
+    if late_times:   # поздние события меняют уже посчитанные дни (и ночи, которые их касаются): сбрасываем кэш на три дня вокруг
+        tz = _family_tz(con, family_id)
+        days = [clock.parse_iso(t).astimezone(tz).date() for t in late_times]
+        collect.drop_cache(con, family_id, device_id, ((min(days) - timedelta(days=1)).isoformat(), (max(days) + timedelta(days=1)).isoformat()))
+    if any(e.type in collect.DETAIL_TYPES for e in events):
+        collect.cleanup_if_due(con, family_id)
     return {"accepted": len(events), "red_flags": flags, "server_time": received}
 
 
@@ -170,6 +230,18 @@ def list_red_flags(con: sqlite3.Connection, family_id: str, *, device_id: str | 
              "conversation_ref": r["conversation_ref"], "phone_occurred_at": r["phone_occurred_at"], "received_at": r["received_at"]} for r in rows]
 
 
+def _tz_differs(con: sqlite3.Connection, family_id: str, phone_tz: str | None, now) -> bool | None:  # noqa: ANN001
+    """Часовой пояс телефона отличается от пояса семьи по смещению на текущий момент. Нет данных или пояс неизвестен — None."""
+    if not phone_tz:
+        return None
+    try:
+        phone = ZoneInfo(phone_tz).utcoffset(now)
+        fam = _family_tz(con, family_id).utcoffset(now)
+    except Exception:  # noqa: BLE001
+        return None
+    return phone != fam
+
+
 def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknown_after_seconds: int) -> dict | None:
     """Состояние устройства для родителя. Нет данных или они старше порога — "unknown", а не "ok"."""
     dev = con.execute("SELECT id, status, last_seen_at, terms_version, terms_accepted_at, agent_version FROM device WHERE id=? AND family_id=?",
@@ -205,7 +277,15 @@ def device_state(con: sqlite3.Connection, family_id: str, device_id: str, unknow
     # Сводка «состояние телефона» для экрана родителя. Нет данных — None (в интерфейсе «неизвестно»), а не «хорошо».
     fresh = out["device_state"] if out["device_state"].get("status") == "ok" else {}
     vpn_block = fresh.get("vpn") if isinstance(fresh.get("vpn"), dict) else None
+    out["silence"] = silence.current(con, device_id, clock.iso(now)) if dev["status"] != "revoked" else None   # ADR-017: {since, reason} или None
+    tz_name = fresh.get("timezone")
     out["phone"] = {
+        "timezone": tz_name,                                                  # IANA-пояс телефона; нет данных — None («неизвестно»)
+        "timezone_differs": _tz_differs(con, family_id, tz_name, now),        # True/False; нет данных — None
+        "charging_source": fresh.get("charging_source"),                      # ac | usb | wireless | none | None
+        "headphones": fresh.get("headphones"),                                # wired | bluetooth | none | unknown | None
+        "comms": fresh.get("comms") if isinstance(fresh.get("comms"), dict) else None,       # {calls, sms}: ok | no_permission | off
+        "collect": fresh.get("collect") if isinstance(fresh.get("collect"), dict) else None,   # что телефон применил: {domains, comms}
         "agent_version": fresh.get("agent_version") or dev["agent_version"] or None,
         "vpn_app_version": (vpn_block or {}).get("app_version"),
         "device_owner": fresh.get("device_owner"),

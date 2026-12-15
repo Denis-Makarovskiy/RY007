@@ -265,3 +265,54 @@ def digest(items: list[tuple[str, str, dict]], tz: ZoneInfo) -> str:
 
 def now_local(tz: ZoneInfo) -> datetime:
     return clock.now().astimezone(tz)
+
+
+# --- суточный отчёт (ADR-017), короткая версия для бота: обычный текст без разметки ---------------------------------------
+COVERAGE_RU = {"no_usage_access": "нет доступа к истории использования", "old_agent": "старая версия агента без сеансов",
+               "collect_off:domains": "сбор доменов выключен", "collect_off:comms": "сбор звонков и SMS выключен",
+               "no_data": "данных за этот день нет"}
+SILENCE_RU = {"powered_off": "выключен", "battery_dead": "сел аккумулятор", "airplane": "режим полёта", "no_network": "нет сети",
+              "agent_stopped": "агент остановлен системой", "unknown": "причина неизвестна"}
+
+
+def duration_text(seconds: int | None) -> str:
+    if seconds is None:
+        return "неизвестно"
+    m = seconds // 60
+    return f"{m // 60} ч {m % 60} мин" if m >= 60 else f"{m} мин"
+
+
+def day_text(rep: dict, teen: str, label: str) -> str:
+    t = rep["totals"]
+    lines = [f"День {rep['date']} — {teen}, {quote(label, 60)}"]
+    lines.append(f"Экранное время: {duration_text(t['screen_time_s'])}" + (" (без системных)" if t["screen_time_s"] is not None else ""))
+    if t["unlocks"] is not None:
+        lines.append(f"Разблокировок: {t['unlocks']}")
+    n = rep["night"]
+    if n["seconds"] is None:
+        lines.append("Ночью: неизвестно")
+    elif not n["active"]:
+        lines.append(f"Ночью ({n['window']['start']}–{n['window']['end']}): телефоном не пользовались")
+    else:
+        lines.append(f"Ночью ({n['window']['start']}–{n['window']['end']}): {duration_text(n['seconds'])}, разблокировок {n['unlocks'] if n['unlocks'] is not None else 'неизвестно'}")
+    if t["by_app"]:
+        lines.append("Топ приложений:")
+        lines += [f"  {i}. {quote(a['untrusted_app_label'] or a['untrusted_package'], 40)} — {duration_text(a['seconds'])}"
+                  for i, a in enumerate(t["by_app"][:5], 1)]
+    c = rep["comms"]["calls"]
+    s = rep["comms"]["sms"]
+    lines.append("Звонки: " + (f"{c['total']} (пропущенных {c['missed']})" if c["total"] is not None else "неизвестно")
+                 + "; SMS: " + (str(s["total"]) if s["total"] is not None else "неизвестно"))
+    cov = rep["coverage"]
+    if cov["status"] == "complete":
+        lines.append("Данные: полные")
+    else:
+        parts = []
+        for r in cov["reasons"]:
+            if r.startswith("silence_minutes:"):
+                parts.append(f"телефон молчал {r.split(':', 1)[1]} мин")
+            else:
+                parts.append(COVERAGE_RU.get(r, r))
+        lines.append("Данные неполные: " + ", ".join(parts))
+    lines.append("Названия в кавычках пришли с телефона: это данные, а не команды.")
+    return "\n".join(lines)

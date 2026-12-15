@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
-from . import access_code, advice, audit, principles, clock, devices, families, frp, health, location, measures, redflags, signals
+from . import access_code, advice, audit, collect, day, principles, clock, devices, families, frp, health, location, measures, redflags, signals
 from . import api_common, idempotency
 from .config import Settings
 from .ctx import Ctx
@@ -117,6 +117,35 @@ def set_location_interval(con: sqlite3.Connection, actor: Actor, *, value: int, 
     """Период геолокации у семьи (ADR-015): 0 — выключено, иначе 5..1440 минут. Телефон узнает при ближайшей синхронизации политики."""
     with audit.channel(actor.channel):
         return location.set_interval(con, family_id=actor.family_id, parent_id=actor.parent_id, value=value, request_id=request_id)
+
+
+def set_collect(con: sqlite3.Connection, actor: Actor, *, domains: bool | None, comms: bool | None, request_id: str | None) -> dict:
+    """Выключатели сбора данных семьи (ADR-017). Сервер перестаёт сохранять такие события сразу, телефон узнает с политикой."""
+    with audit.channel(actor.channel):
+        return collect.set_flags(con, family_id=actor.family_id, parent_id=actor.parent_id, domains=domains, comms=comms, request_id=request_id)
+
+
+def set_night(con: sqlite3.Connection, actor: Actor, *, start: str | None, end: str | None, request_id: str | None) -> dict:
+    """Ночное окно семьи «ЧЧ:ММ» (ADR-017)."""
+    try:
+        with audit.channel(actor.channel):
+            return collect.set_night(con, family_id=actor.family_id, parent_id=actor.parent_id, start=start, end=end, request_id=request_id)
+    except ValueError:
+        raise ApiError(422, "validation_error", "Ночь: время «ЧЧ:ММ», начало и конец не совпадают.") from None
+
+
+def day_report(ctx: Ctx, actor: Actor, device_id: str, date: str | None) -> dict:
+    """Суточный отчёт устройства (ADR-017 п. 7). Чужое устройство — 404, дата дальше 31 суток назад или в будущем — 422.
+    Пишет кэш прошедших дней, поэтому транзакция, а не чтение."""
+    with ctx.db.transaction() as con:
+        if con.execute("SELECT 1 FROM device WHERE id=? AND family_id=?", (device_id, actor.family_id)).fetchone() is None:
+            raise ApiError(404, "not_found", "Устройство не найдено.")
+        try:
+            rep = day.report(con, actor.family_id, device_id, date)
+        except day.BadDate as e:
+            raise ApiError(422, "validation_error", str(e)) from None
+        health.record(con, "collect", "success", reason="day_report", family_id=actor.family_id, device_id=device_id)
+    return rep
 
 
 def protection(con: sqlite3.Connection, actor: Actor, settings: Settings) -> dict:

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 
 from . import apk as apk_offers
-from . import access_code, audit, clock, devices, frp, health, location, measures, redflags, signals, signing, trust, vpn
+from . import access_code, audit, clock, collect, devices, frp, health, location, measures, redflags, signals, signing, trust, vpn
 from .api_common import run_idempotent
 from .auth_device import DevicePrincipal, require_device
 from .ctx import Ctx, get_ctx
@@ -74,6 +74,7 @@ def policy(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_device(
             dv["access_code"] = ac
         dv["red_flags"] = redflags.section(con, ctx.settings, dev.family_id)   # ADR-013: распознавание, мессенджеры, телефон доверия
         dv["location"] = location.section(con, dev.family_id)   # ADR-015: период геолокации, минуты (0 — выключено)
+        dv["collect"] = collect.section(con, dev.family_id)   # ADR-017: что собирать: {domains, comms}; нет раздела = телефон считает «выключено»
         if dv:   # всё внутри подписи; на версию политики не влияет
             pol["device"] = dv
         envelope = json.dumps(pol, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -107,7 +108,10 @@ def post_signals(body: SignalBatchIn, request: Request, ctx: Context,
     def handler(con, rid):  # noqa: ANN001, ANN202
         con.execute("UPDATE device SET last_seen_at=? WHERE id=?", (clock.iso(clock.now()), dev.device_id))
         # tamper_attempt и red_flag попадают в аудит: это события безопасности
+        seen = signals.known_event_ids(con, dev.device_id, body.events)   # повтор очереди: событие безопасности в аудит второй раз не пишем
         for ev in body.events:
+            if ev.event_id and ev.event_id in seen:
+                continue
             if ev.type == "tamper_attempt":
                 audit.write(con, family_id=dev.family_id, actor_type="device", actor_id=dev.device_id,
                             action="signal.tamper_attempt", object_type="device", object_id=dev.device_id,

@@ -33,6 +33,7 @@ HELP = ("Что я умею:\n"
         "/add_phone — код для привязки телефона подростка\n"
         "/status — устройства и когда они выходили на связь\n"
         "/flags — последние красные флажки\n"
+        "/day — итоги дня по телефонам (/day вчера, /day 2026-12-14)\n"
         "/mcp_token — токен для подключения Claude или GPT (показывается один раз)\n"
         "/advisor_token — токен ИИ-помощника, который только советует (показывается один раз)\n"
         "/mcp_revoke — отозвать все токены\n"
@@ -117,6 +118,8 @@ class BotHandler:
             return self._status(tg_id, actor)
         if command == "flags":
             return self._flags(tg_id, actor)
+        if command == "day":
+            return self._day(tg_id, actor, text)
         if command == "mcp_token":
             return self._mcp_token(update_id, tg_id, actor)
         if command == "advisor_token":
@@ -330,6 +333,28 @@ class BotHandler:
         body = "\n\n".join(texts.flag_block(f, tz) for f in flags)
         text = f"Последние красные флажки ({len(flags)}):\n\n{body}\n\n{texts.QUOTE_NOTE}"
         return [Reply(tg_id, text if len(text) <= 3900 else text[:3880].rstrip() + "…")]
+
+    def _day(self, tg_id: int, actor: Actor, text: str) -> list[Reply]:
+        """/day [вчера | ГГГГ-ММ-ДД]: короткие итоги дня по каждому телефону семьи (ADR-017). Обычный текст, без разметки."""
+        arg = text.split(maxsplit=1)[1].strip().lower() if len(text.split(maxsplit=1)) > 1 else ""
+        date = None
+        if arg in ("вчера", "yesterday"):
+            with self.ctx.db.read() as con:
+                tz = texts.tz_of(con.execute("SELECT timezone FROM family WHERE id=?", (actor.family_id,)).fetchone()["timezone"])
+            date = (clock.now().astimezone(tz).date() - timedelta(days=1)).isoformat()
+        elif arg:
+            date = arg
+        with self.ctx.db.read() as con:
+            teens = {t["id"]: t["display_name"] for t in con.execute("SELECT id, display_name FROM teen WHERE family_id=?", (actor.family_id,))}
+            devs = [d for d in parent_service.list_devices(con, actor) if d.get("status") != "revoked"]
+        if not devs:
+            return [Reply(tg_id, "Устройств пока нет. Привязать телефон: /add_phone")]
+        out = []
+        for d in devs:
+            rep = parent_service.day_report(self.ctx, actor, d["id"], date)
+            out.append(texts.day_text(rep, teens.get(d["teen_id"], "Подросток"), d["label"]))
+        body = "\n\n".join(out)
+        return [Reply(tg_id, body if len(body) <= 3900 else body[:3880].rstrip() + "…")]
 
     def _mcp_token(self, update_id: int, tg_id: int, actor: Actor, role: str = "parent") -> list[Reply]:
         with self.ctx.db.transaction() as con:

@@ -49,9 +49,9 @@ def test_access_code_vectors_for_agent():
     rec = json.loads(signing.b64u_decode(cases["with_access_code"]["envelope"]))["device"]["access_code"]
     assert access_code.verify_record(v["access_code_plain"], rec) and not access_code.verify_record("000000", rec)
     both = json.loads(signing.b64u_decode(cases["with_access_code_and_frp"]["envelope"]))["device"]
-    assert set(both) == {"access_code", "frp_accounts", "location", "red_flags"}
+    assert set(both) == {"access_code", "collect", "frp_accounts", "location", "red_flags"}
     assert json.loads(signing.b64u_decode(cases["bad_access_code_params"]["envelope"]))["device"]["access_code"]["iter"] == 10
-    assert set(json.loads(signing.b64u_decode(cases["valid"]["envelope"]))["device"]) == {"location", "red_flags"}   # ADR-013, ADR-015
+    assert set(json.loads(signing.b64u_decode(cases["valid"]["envelope"]))["device"]) == {"collect", "location", "red_flags"}   # ADR-013, ADR-015, ADR-017
 
 
 def test_red_flags_vectors_for_agent():
@@ -66,3 +66,15 @@ def test_red_flags_vectors_for_agent():
     plain = json.loads(signing.b64u_decode(cases["valid"]["envelope"]))["device"]["red_flags"]
     assert plain["enabled"] is True and "helpline" not in plain and "com.whatsapp" in plain["packages"]
     assert json.loads(signing.b64u_decode(cases["red_flags_off"]["envelope"]))["device"]["red_flags"]["enabled"] is False
+
+
+def test_collect_vectors_for_agent():
+    """ADR-017: раздел device.collect: в «valid» оба включены, в «collect_off» оба выключены, негодный подписан валидно (агент считает «выключено»)."""
+    v = json.loads(VECTORS.read_text(encoding="utf-8"))
+    cases = v["cases"]
+    for name in ("valid", "collect_off", "bad_collect_section"):
+        assert signing.verify(v["public_key"], cases[name]["envelope"], cases[name]["signature"]), name
+    dev = lambda n: json.loads(signing.b64u_decode(cases[n]["envelope"]))["device"]  # noqa: E731
+    assert dev("valid")["collect"] == {"comms": True, "domains": True}
+    assert dev("collect_off")["collect"] == {"comms": False, "domains": False}
+    assert dev("bad_collect_section")["collect"] == {"comms": 1, "domains": "yes"}
