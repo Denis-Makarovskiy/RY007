@@ -31,7 +31,7 @@ public final class RedFlagEngine {
     public static final int SUICIDE_DAILY_CAP = 100;
     /** Один и тот же текст в одной беседе не разбирается повторно в течение этого времени (уведомления обновляются и дублируются). */
     public static final long SEEN_MS = 10 * 60_000L;
-    private static final int MAX_SEEN = 256, MAX_COOL = 200, MAX_ACC = 100, MAX_SENDERS = 500, MAX_GROUPS = 200, MAX_NAME = 80;
+    private static final int MAX_SEEN = 512, MAX_COOL = 200, MAX_ACC = 100, MAX_SENDERS = 500, MAX_GROUPS = 200, MAX_NAME = 80;
 
     public static final String SUICIDE = "suicide_selfharm";
     public static final String UNKNOWN_CONTACT = "unknown_contact";
@@ -68,6 +68,7 @@ public final class RedFlagEngine {
     private final KeyValueStore store;
     private final FlagDictionary dict;
     private final Map<String, Long> seen = new LinkedHashMap<>();
+    private final Map<String, String> seenSource = new java.util.HashMap<>();   // источник последнего показа текста (для дублей между источниками)
     private JSONObject state;
     private boolean dirty;
 
@@ -86,10 +87,19 @@ public final class RedFlagEngine {
      * @param senderUnknown отправитель точно не из контактов (понижает порог накопления у тем, где так задано)
      */
     public synchronized Result onText(RedFlagsPolicy policy, String app, String convKey, boolean senderUnknown, String text, long nowMs) {
+        return onText(policy, app, convKey, senderUnknown, text, nowMs, "");
+    }
+
+    /**
+     * @param source откуда текст (notif | a11y_notif | screen ...): один и тот же текст от другого источника за 10 минут это дубль,
+     *               даже если название беседы у источников записано по-разному (уведомление и экран одного чата)
+     */
+    public synchronized Result onText(RedFlagsPolicy policy, String app, String convKey, boolean senderUnknown, String text, long nowMs,
+                                      String source) {
         Result res = new Result();
         if (policy == null || !policy.watches(app) || text == null || text.trim().length() < 3) return res;
         String conv = convKey == null ? "" : convKey;
-        if (alreadySeen(app, conv, text, nowMs)) return res;
+        if (alreadySeen(app, conv, text, nowMs, source == null ? "" : source)) return res;
         List<RedFlagMatcher.Hit> hits = RedFlagMatcher.scan(text, dict);
         if (hits.isEmpty()) return res;
         JSONObject st = load(nowMs);
@@ -196,18 +206,32 @@ public final class RedFlagEngine {
     }
 
     // --- состояние -------------------------------------------------------------------------------------------------
-    private boolean alreadySeen(String app, String conv, String text, long nowMs) {
+    private boolean alreadySeen(String app, String conv, String text, long nowMs, String source) {
         String k = hash(app + "|" + conv + "|" + text);
+        String ka = hash("any|" + app + "|" + text);   // тот же текст без беседы: ловит дубль от другого источника
         Long prev = seen.get(k);
-        if (prev != null && nowMs >= prev && nowMs - prev < SEEN_MS) return true;
+        boolean dup = prev != null && nowMs >= prev && nowMs - prev < SEEN_MS;
+        if (!dup) {
+            Long prevAny = seen.get(ka);
+            String prevSrc = seenSource.get(ka);
+            dup = prevAny != null && prevSrc != null && !prevSrc.equals(source) && nowMs >= prevAny && nowMs - prevAny < SEEN_MS;
+        }
+        if (dup) return true;
+        remember(k, nowMs);
+        remember(ka, nowMs);
+        seenSource.put(ka, source);
+        return false;
+    }
+
+    private void remember(String k, long nowMs) {
         seen.remove(k);
         seen.put(k, nowMs);
         if (seen.size() > MAX_SEEN) {
             Iterator<String> it = seen.keySet().iterator();
-            it.next();
+            String old = it.next();
             it.remove();
+            seenSource.remove(old);
         }
-        return false;
     }
 
     private JSONObject load(long nowMs) {

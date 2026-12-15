@@ -21,6 +21,7 @@
    "red_flags": {
     "status": "partial",
     "missing": [
+     "notification_access",
      "accessibility"
     ],
     "dict_version": 1,

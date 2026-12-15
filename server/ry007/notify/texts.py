@@ -119,6 +119,43 @@ def access_code_lockout(teen: str, device_label: str, wrong: int, when: str, tz:
             "Приложение подождёт и даст попробовать снова. Меры не менялись. Код можно сменить или убрать в Mini App, «Настройки».")
 
 
+# RY007-ASSUMPTION: названия пунктов настроек Xiaomi/HyperOS взяты из общих знаний и не проверены на устройстве; у разных версий
+# прошивки они отличаются. Текст поэтому даёт и общий путь для других Android.
+SETUP_STEPS = (
+    "Как включить (это можно сделать только на самом телефоне подростка, удалённо нельзя).\n"
+    "Xiaomi, HyperOS:\n"
+    "1. Настройки, Приложения, Управление приложениями, RY007. Нажмите меню с тремя точками (⋮) и выберите «Разрешить ограниченные "
+    "настройки» (Android 13 и новее; нужно, если пункт ниже серый).\n"
+    "2. Настройки, Конфиденциальность (или «Защита конфиденциальности»), Специальные разрешения, Доступ к уведомлениям, RY007: включить.\n"
+    "Другие Android: Настройки, Уведомления, Доступ к уведомлениям, RY007.\n"
+    "Для службы специальных возможностей: Настройки, Специальные возможности, RY007, включить (там же при необходимости "
+    "«Разрешить ограниченные настройки»)."
+)
+
+
+def red_flags_setup(teen: str, device_label: str, missing: str, a11y_notifications: bool | None = None) -> str:
+    """Родителю: на телефоне не выданы доступы красным флажкам. missing: notification_access | accessibility | both.
+    Говорим, что именно выключено и что это значит. Подпись устройства с телефона идёт через quote()."""
+    head = f"Красные флажки на телефоне работают не полностью: {teen}\nУстройство: {quote(device_label, 60)}\n\n"
+    if missing == "both":
+        what = ("Выключены доступ к уведомлениям и служба специальных возможностей RY007.\n"
+                "Что это значит: красные флажки сейчас не работают, тревожные темы в переписке мы не увидим.")
+    elif missing == "accessibility":
+        what = ("Выключена служба специальных возможностей RY007; доступ к уведомлениям включён.\n"
+                "Что это значит: флажки работают только по входящим уведомлениям. Переписку, которую подросток пишет и читает на экране, "
+                "мы не видим.")
+    elif a11y_notifications:
+        what = ("Выключен доступ к уведомлениям, служба специальных возможностей включена.\n"
+                "Что это значит: входящие уведомления тоже читаются через специальные возможности, покрытие почти полное. "
+                "Но для надёжности включите доступ к уведомлениям.")
+    else:
+        what = ("Выключен доступ к уведомлениям, служба специальных возможностей включена.\n"
+                "Что это значит: флажки работают по тексту на экране мессенджера. Входящие, которые подросток не открыл, "
+                "могут пройти мимо.")
+    return (f"{head}{what}\n\n{SETUP_STEPS}\n\n"
+            "Когда всё включено, это сообщение больше не придёт. Состояние телефона всегда можно посмотреть командой /status.")
+
+
 MEASURE_RU = {
     "warn": "предупреждение",
     "pause_before_launch": "пауза перед запуском",
@@ -148,6 +185,72 @@ def appeal(teen: str, device_label: str, measure: dict | None, appeal_text: str,
             "Меры сами не менялись: решаете вы. Посмотреть меру и снять её можно в Mini App (устройство, «Действующие меры») "
             "или командой /status.\n"
             f"{QUOTE_NOTE}")
+
+
+ADVICE_STATUS_RU = {"pending": "ждёт ответа", "accepted": "принято", "rejected": "отклонено", "changed": "родитель создал другую меру",
+                    "expired": "срок ответа истёк"}
+CARD_LIMIT = 3900
+
+
+def minutes_text(minutes: int) -> str:
+    if minutes % 1440 == 0:
+        return f"{minutes // 1440} сут"
+    if minutes % 60 == 0:
+        return f"{minutes // 60} ч"
+    return f"{minutes} мин"
+
+
+def params_text(kind: str, params: dict) -> str:
+    """Параметры меры словами (для карточки и ответов бота). Пустая строка, если параметров нет."""
+    if kind == "pause_before_launch":
+        return f"пауза {params.get('wait_seconds', '?')} с"
+    if kind == "app_slowdown":
+        mode = params.get("mode")
+        if mode == "windows":
+            return f"окна связи: сеть работает {params.get('window_seconds')} с раз в {params.get('period_minutes')} мин"
+        if mode == "bandwidth":
+            return f"медленная сеть: {params.get('kbps')} кбит/с"
+        if mode == "latency":
+            return f"задержка запросов: {params.get('delay_ms')} мс"
+    return ""
+
+
+def measure_words(kind: str, target_kind: str, target: str, params: dict) -> str:
+    what = MEASURE_RU.get(kind, kind)
+    tgt = "" if target_kind == "device" else f", {quote(target, 100)}"
+    ptxt = params_text(kind, params)
+    return what + tgt + (f" ({ptxt})" if ptxt else "")
+
+
+def advice_card(*, teen: str, device_label: str, adv: dict, evidence_lines: list[str], tz: ZoneInfo) -> str:
+    """Карточка предложения ИИ (ADR-016 п.4). Факты (мера, срок, причина, принцип) собирает сервер из структурных полей;
+    текст ИИ (situation, why, consequences) идёт отдельным блоком «Мнение помощника» только через quote(); цитаты evidence
+    сервер берёт из своих таблиц. Без разметки Telegram."""
+    facts = [f"Предложение помощника: {teen}",
+             f"Устройство: {quote(device_label, 60)}", "",
+             "Что предлагается:",
+             f"Мера: {measure_words(adv['kind'], adv['target_kind'], adv['target'], adv['params'])}",
+             f"Срок: {minutes_text(adv['duration_minutes'])} с момента вашего «Да»",
+             f"Причина, которую увидит подросток: {quote(adv['reason'], 500)}",
+             f"Принцип семьи: {quote(adv['principle_text'], 500)}"]
+    if adv["skipped_soft"]:
+        facts.append("Внимание: пропущены мягкие шаги. За последние 7 суток по этой цели не было более мягкой меры.")
+    if adv["status"] != "pending":
+        facts.append(f"Статус предложения: {ADVICE_STATUS_RU.get(adv['status'], adv['status'])}.")
+    opinion = ["", "Мнение помощника (это не факт, а оценка ИИ):",
+               f"Что происходит: {quote(adv['situation'], 600)}",
+               f"Почему: {quote(adv['why'], 300)}",
+               f"Что будет, если не реагировать: {quote(adv['consequences'], 300)}"]
+    tail = ["", QUOTE_NOTE, "Реагируем?" if adv["status"] == "pending" else ""]
+    head = "\n".join(facts + opinion)
+    foot = "\n".join(tail).rstrip()
+    ev = ""
+    if evidence_lines:
+        ev = "\n\nОснования (данные с телефона):\n" + "\n".join(evidence_lines)
+    room = CARD_LIMIT - len(head) - len(foot) - 2
+    if len(ev) > room:
+        ev = ev[:max(room - 1, 0)].rstrip() + "…" if room > 40 else ""
+    return head + ev + "\n" + foot
 
 
 def digest(items: list[tuple[str, str, dict]], tz: ZoneInfo) -> str:

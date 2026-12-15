@@ -1,8 +1,5 @@
 package org.ry007.agent.redflags;
 
-import android.app.Notification;
-import android.os.Bundle;
-import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
@@ -41,41 +38,13 @@ public class RedFlagNotificationService extends NotificationListenerService {
         }
     }
 
-    @SuppressWarnings("deprecation")
     private void handle(StatusBarNotification sbn) {
         if (sbn == null) return;
         String pkg = sbn.getPackageName();
         RedFlagRuntime rt = RedFlagRuntime.get(this);
         if (!rt.watches(pkg)) return;   // чужие уведомления не читаем вовсе
-        Notification n = sbn.getNotification();
-        if (n == null || n.extras == null) return;
-        if ((n.flags & (Notification.FLAG_GROUP_SUMMARY | Notification.FLAG_ONGOING_EVENT)) != 0) return;   // сводки и «идёт звонок»
-        Bundle ex = n.extras;
-        RedFlagRuntime.Notice notice = new RedFlagRuntime.Notice(pkg, str(ex, Notification.EXTRA_TITLE), str(ex, Notification.EXTRA_TEXT),
-                str(ex, Notification.EXTRA_BIG_TEXT), str(ex, Notification.EXTRA_CONVERSATION_TITLE),
-                ex.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false));
-        Parcelable[] msgs = ex.getParcelableArray(Notification.EXTRA_MESSAGES);
-        if (msgs != null) {
-            for (Parcelable p : msgs) {
-                if (!(p instanceof Bundle)) continue;
-                Bundle m = (Bundle) p;
-                CharSequence text = m.getCharSequence("text");
-                if (text != null) notice.messageTexts.add(text.toString());
-                String sender = null;
-                Parcelable person = m.getParcelable("sender_person");
-                if (person instanceof android.app.Person && ((android.app.Person) person).getName() != null) {
-                    sender = ((android.app.Person) person).getName().toString();
-                } else if (m.getCharSequence("sender") != null) {
-                    sender = m.getCharSequence("sender").toString();
-                }
-                if (sender != null && !sender.trim().isEmpty()) notice.messageSenders.add(sender);
-            }
-        }
+        RedFlagRuntime.Notice notice = NoticeExtract.fromNotification(pkg, sbn.getNotification(), "notif");
+        if (notice == null) return;
         rt.onNotice(notice);
-    }
-
-    private static String str(Bundle b, String key) {
-        CharSequence cs = b.getCharSequence(key);
-        return cs == null ? null : cs.toString();
     }
 }

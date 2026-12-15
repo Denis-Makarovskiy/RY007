@@ -9,6 +9,9 @@ import * as device from './screens/device.js';
 import * as newMeasure from './screens/newmeasure.js';
 import * as addPhone from './screens/addphone.js';
 import * as settings from './screens/settings.js';
+import * as principles from './screens/principles.js';
+import * as precedents from './screens/precedents.js';
+import { params } from './telegram.js';
 
 const app = document.getElementById('app');
 const tabs = document.getElementById('tabs');
@@ -16,12 +19,17 @@ const ctx = { me: null, flash, rerender: () => route(), };
 let flashText = null;
 let prev = null;   // { screen, deviceId } предыдущего экрана: чтобы заметить брошенную форму
 let seq = 0;
+let adviceOpened = false;   // ссылка из бота ?advice=<id> обрабатывается один раз
 
 function flash(text) { flashText = text; }
 
 function parseRoute() {
   const parts = decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/').filter(Boolean);
-  if (!parts.length) return { screen: 'home' };
+  if (!parts.length) {
+    const adv = params.get('advice');
+    if (adv && !adviceOpened) { adviceOpened = true; return { screen: 'advice', adviceId: adv }; }
+    return { screen: 'home' };
+  }
   if (parts[0] === 'device' && parts[1]) {
     if (parts[2] === 'new') return { screen: 'new_measure', deviceId: parts[1] };
     if (parts[2] === 'confirm') return { screen: 'confirm', deviceId: parts[1] };
@@ -29,12 +37,15 @@ function parseRoute() {
   }
   if (parts[0] === 'add-phone') return { screen: 'add_phone' };
   if (parts[0] === 'settings') return { screen: 'settings' };
+  if (parts[0] === 'principles') return { screen: 'principles' };
+  if (parts[0] === 'precedents') return { screen: 'precedents' };
   return { screen: 'home' };
 }
 
 function drawTabs(screen) {
   const items = [['home', '#/', 'Главная'], ['add_phone', '#/add-phone', 'Добавить телефон'], ['settings', '#/settings', 'Настройки']];
-  const active = screen === 'device' || screen === 'new_measure' || screen === 'confirm' ? 'home' : screen;
+  const active = screen === 'device' || screen === 'new_measure' || screen === 'confirm' || screen === 'advice' ? 'home'
+    : screen === 'principles' || screen === 'precedents' ? 'settings' : screen;
   tabs.replaceChildren(...items.map(([id, href, label]) => h('a', { href, class: id === active ? 'tab active' : 'tab', 'aria-current': id === active ? 'page' : null }, label)));
 }
 
@@ -66,6 +77,12 @@ async function route() {
     else if (r.screen === 'confirm') await newMeasure.renderConfirm(root, ctx, r.deviceId);
     else if (r.screen === 'add_phone') await addPhone.render(root, ctx);
     else if (r.screen === 'settings') await settings.render(root, ctx);
+    else if (r.screen === 'principles') await principles.render(root, ctx);
+    else if (r.screen === 'precedents') await precedents.render(root, ctx);
+    else if (r.screen === 'advice') {
+      const target = await newMeasure.openAdvice(root, ctx, r.adviceId);
+      if (target) { location.replace(`#/device/${encodeURIComponent(target)}/new`); return; }   // hashchange откроет заполненную форму
+    }
   } catch (e) {
     if (my !== seq) return;
     ctx.me = ctx.me || null;
@@ -78,7 +95,7 @@ async function route() {
   if (flashText) { root.prepend(h('div', { class: 'flash', role: 'status' }, flashText)); flashText = null; }
   app.append(root);
   window.scrollTo(0, 0);
-  track('screen_opened', r.screen);
+  track('screen_opened', r.screen === 'advice' ? 'new_measure' : r.screen);
   document.body.dataset.ready = r.screen;
 }
 

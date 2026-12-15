@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
-from . import access_code, audit, clock, devices, families, frp, health, location, measures, redflags, signals
+from . import access_code, advice, audit, principles, clock, devices, families, frp, health, location, measures, redflags, signals
 from . import api_common, idempotency
 from .config import Settings
 from .ctx import Ctx
@@ -183,13 +183,20 @@ def revoke_device(con: sqlite3.Connection, actor: Actor, *, device_id: str, reas
 def create_measure(con: sqlite3.Connection, actor: Actor, settings: Settings, *, device_id: str, target_kind: str,
                    target: str, kind: str, params: dict, reason: str, expires_at: datetime,
                    principle_ref: str | None = None, request_id: str | None = None,
-                   reject_duplicate: bool = False) -> dict:
-    """`reject_duplicate`: такая же действующая мера на том же устройстве — 409 (страховка от двойного вызова)."""
+                   reject_duplicate: bool = False, principle_id: str | None = None, advice_id: str | None = None) -> dict:
+    """`reject_duplicate`: такая же действующая мера на том же устройстве — 409 (страховка от двойного вызова).
+    `advice_id` (ADR-016): родитель создаёт другую меру вместо предложенной; в той же транзакции предложение становится `changed`."""
+    if advice_id is not None:
+        advice.require_pending(con, actor.family_id, advice_id)   # 404 / 409 до создания меры
     with audit.channel(actor.channel):
         created = measures.create(
             con, family_id=actor.family_id, device_id=device_id, target_kind=target_kind, target=target, kind=kind,
             params=params, reason=reason, expires_at=expires_at, created_by="parent", created_by_id=actor.parent_id,
-            max_days=settings.measure_max_days, principle_ref=principle_ref, request_id=request_id)
+            max_days=settings.measure_max_days, principle_ref=principle_ref, request_id=request_id,
+            principle_id=principle_id, advice_id=advice_id)
+        if advice_id is not None:
+            advice.finish_changed(con, family_id=actor.family_id, parent_id=actor.parent_id, channel=actor.channel,
+                                  advice_id=advice_id, measure_id=created["id"], request_id=request_id)
     if reject_duplicate:
         same = [m for m in measures.list_active(con, actor.family_id, device_id)
                 if m["id"] != created["id"] and m["kind"] == created["kind"] and m["target"] == created["target"]
@@ -203,6 +210,37 @@ def revoke_measure(con: sqlite3.Connection, actor: Actor, *, measure_id: str, re
     with audit.channel(actor.channel):
         return measures.revoke(con, family_id=actor.family_id, measure_id=measure_id, actor_type="parent",
                                actor_id=actor.parent_id, reason=reason, request_id=request_id)
+
+
+# --- принципы, предложения, прецеденты (ADR-016) ----------------------------------------------------------------------
+def list_principles(con: sqlite3.Connection, actor: Actor, include_inactive: bool = False) -> list[dict]:
+    return principles.list_(con, actor.family_id, include_inactive)
+
+
+def add_principle(con: sqlite3.Connection, actor: Actor, *, text: str, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return principles.add(con, family_id=actor.family_id, parent_id=actor.parent_id, text=text, request_id=request_id)
+
+
+def update_principle(con: sqlite3.Connection, actor: Actor, *, principle_id: str, text: str | None, active: bool | None,
+                     request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return principles.update(con, family_id=actor.family_id, parent_id=actor.parent_id, principle_id=principle_id,
+                                 text=text, active=active, request_id=request_id)
+
+
+def list_precedents(con: sqlite3.Connection, actor: Actor, **kw: Any) -> list[dict]:
+    return advice.list_precedents(con, actor.family_id, **kw)
+
+
+def delete_precedent(con: sqlite3.Connection, actor: Actor, *, precedent_id: str, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return advice.delete_precedent(con, family_id=actor.family_id, parent_id=actor.parent_id, precedent_id=precedent_id,
+                                       request_id=request_id)
+
+
+def advice_draft(con: sqlite3.Connection, actor: Actor, advice_id: str) -> dict:
+    return advice.draft(con, actor.family_id, advice_id)
 
 
 def derived_key(*parts: Any) -> str:

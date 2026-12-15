@@ -7,12 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
 
-from . import access_code, clock, health, parent_service, provisioning, signals
+from . import access_code, advice_limits, clock, health, parent_service, provisioning, signals
 from .api_common import run_idempotent
 from .auth_parent import ParentPrincipal, require_parent
 from .ctx import Ctx, get_ctx
 from .errors import ApiError
-from .schemas import (AccessCodeIn, EnrollCodeIn, FrpAccountsIn, FamilySettingsIn, LocationSettingsIn, MeasureIn, RedFlagsSettingsIn, RevokeIn,
+from .schemas import (AccessCodeIn, EnrollCodeIn, FrpAccountsIn, FamilySettingsIn, LocationSettingsIn, MeasureIn, PrincipleIn, PrincipleUpdateIn, RedFlagsSettingsIn, RevokeIn,
                       UiEventsIn)
 
 router = APIRouter(prefix="/v1/parent", tags=["parent"])
@@ -156,7 +156,8 @@ def create_measure(body: MeasureIn, request: Request, ctx: Context, p: Parent, k
         handler=lambda con, rid: (201, parent_service.create_measure(
             con, _actor(p), ctx.settings, device_id=body.device_id, target_kind=body.target_kind, target=body.target,
             kind=body.kind, params=body.params, reason=body.reason, expires_at=body.expires_at,
-            principle_ref=body.principle_ref, request_id=rid)))
+            principle_ref=body.principle_ref, principle_id=body.principle_id, advice_id=body.advice_id,
+            request_id=rid)))
 
 
 @router.get("/measures")
@@ -170,6 +171,50 @@ def revoke_measure(measure_id: str, body: RevokeIn, request: Request, ctx: Conte
     return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
                           handler=lambda con, rid: (200, parent_service.revoke_measure(
                               con, _actor(p), measure_id=measure_id, reason=body.reason, request_id=rid)))
+
+
+# --- принципы, предложения ИИ, прецеденты (ADR-016) -------------------------------------------------------------------
+@router.get("/principles")
+def list_principles(ctx: Context, p: Parent, include_inactive: bool = False) -> dict:
+    with ctx.db.read() as con:
+        return {"principles": parent_service.list_principles(con, _actor(p), include_inactive),
+                "max_active": advice_limits.MAX_ACTIVE_PRINCIPLES}
+
+
+@router.post("/principles")
+def add_principle(body: PrincipleIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
+                          handler=lambda con, rid: (201, parent_service.add_principle(con, _actor(p), text=body.text, request_id=rid)))
+
+
+@router.post("/principles/{principle_id}")
+def update_principle(principle_id: str, body: PrincipleUpdateIn, request: Request, ctx: Context, p: Parent,
+                     key: IdemKey = None) -> JSONResponse:
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key,
+                          body={"id": principle_id, **body.model_dump(mode="json")},
+                          handler=lambda con, rid: (200, parent_service.update_principle(
+                              con, _actor(p), principle_id=principle_id, text=body.text, active=body.active, request_id=rid)))
+
+
+@router.get("/precedents")
+def list_precedents(ctx: Context, p: Parent, principle_id: str | None = None, target: str | None = None,
+                    limit: Annotated[int, Query(ge=1, le=advice_limits.LIST_LIMIT_MAX)] = advice_limits.LIST_LIMIT_MAX) -> dict:
+    with ctx.db.read() as con:
+        return {"precedents": parent_service.list_precedents(con, _actor(p), principle_id=principle_id, target=target, limit=limit)}
+
+
+@router.post("/precedents/{precedent_id}/delete")
+def delete_precedent(precedent_id: str, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body={"id": precedent_id},
+                          handler=lambda con, rid: (200, parent_service.delete_precedent(
+                              con, _actor(p), precedent_id=precedent_id, request_id=rid)))
+
+
+@router.get("/advice/{advice_id}")
+def advice_draft(advice_id: str, ctx: Context, p: Parent) -> dict:
+    """Черновик меры из предложения ИИ для формы Mini App («Другая мера»). Читает и лениво переводит просроченные в expired."""
+    with ctx.db.transaction() as con:
+        return parent_service.advice_draft(con, _actor(p), advice_id)
 
 
 # --- сигналы ----------------------------------------------------------------------------------------------------------

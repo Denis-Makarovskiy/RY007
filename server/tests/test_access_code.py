@@ -89,7 +89,9 @@ def test_bad_codes_rejected_without_echo(env):
     for bad in ("123", "123456789", "12ab56", "", " 1234", "١٢٣٤"):
         r, _ = _set(env, bad)
         assert r.status_code == 422, bad
-        assert bad.strip() == "" or bad not in r.text
+        body = r.json()
+        body.pop("request_id", None)   # случайный id запроса может содержать «123»: проверяем только ответ без него
+        assert bad.strip() == "" or bad not in str(body)
     with env.ctx.db.read() as con:
         assert access_code.get(con, env.family_id) is None
 

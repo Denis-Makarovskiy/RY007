@@ -84,3 +84,8 @@ textarea { resize: vertical; }
 
 details { margin: 8px 0; }
 summary { cursor: pointer; font-size: 14px; }
+.counter { display: block; text-align: right; }
+.card.principle.off { opacity: .75; }
+.principle-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.card.precedent .quote { font-style: normal; }
+a.card { display: block; }

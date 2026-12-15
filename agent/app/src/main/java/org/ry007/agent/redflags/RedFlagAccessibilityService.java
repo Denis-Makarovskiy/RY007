@@ -16,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Читает текст в окнах мессенджеров (ADR-013), только из приложений списка политики и только при смене содержимого, не чаще раза
+ * Читает текст в окнах мессенджеров и их уведомления (событие TYPE_NOTIFICATION_STATE_CHANGED, ADR-013 изменение 14.12.2026), только из приложений списка политики и только при смене содержимого, не чаще раза
  * в 1,5 секунды на приложение. Поля пароля пропускаются целиком. Остальной экран (другие приложения) не читается: список пакетов
  * задаётся службе динамически и сверяется ещё раз в коде. Включает службу человек в настройках специальных возможностей.
  * RY007-ASSUMPTION: DevicePolicyManager.setPermittedAccessibilityServices не используем: он только ограничивает другие службы и
@@ -25,6 +25,7 @@ import java.util.List;
 public class RedFlagAccessibilityService extends AccessibilityService {
     static volatile boolean connected;
     private static volatile WeakReference<RedFlagAccessibilityService> self = new WeakReference<>(null);
+    static final String SOURCE_NOTICE = "a11y_notif";
     private static final long THROTTLE_MS = 1500L;
     private static final int MAX_NODES = 500, MAX_DEPTH = 30, MAX_TEXT = 500;
 
@@ -80,6 +81,10 @@ public class RedFlagAccessibilityService extends AccessibilityService {
             if (event == null || event.getPackageName() == null) return;
             final String pkg = event.getPackageName().toString();
             if (!RedFlagRuntime.get(this).watches(pkg)) return;
+            if (event.getEventType() == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+                onNotificationEvent(pkg, event);   // не экран: без троттлинга и без getRootInActiveWindow
+                return;
+            }
             long now = android.os.SystemClock.elapsedRealtime();
             Long last = lastScan.get(pkg);
             if (last != null && now >= last && now - last < THROTTLE_MS) {
@@ -95,6 +100,33 @@ public class RedFlagAccessibilityService extends AccessibilityService {
         } catch (RuntimeException e) {
             AgentLog.e("a11y event", e);
         }
+    }
+
+    /** Уведомление, показанное системой: если в событии есть Notification, читаем его так же, как служба уведомлений; иначе берём text события. */
+    private void onNotificationEvent(String pkg, AccessibilityEvent event) {
+        RedFlagRuntime rt = RedFlagRuntime.get(this);
+        android.os.Parcelable data = event.getParcelableData();
+        RedFlagRuntime.Notice notice = null;
+        if (data instanceof android.app.Notification) {
+            android.app.Notification n = (android.app.Notification) data;
+            if ((n.flags & (android.app.Notification.FLAG_GROUP_SUMMARY | android.app.Notification.FLAG_ONGOING_EVENT)) != 0) return;
+            notice = NoticeExtract.fromNotification(pkg, n, SOURCE_NOTICE);
+        }
+        if (notice == null) {
+            List<CharSequence> texts = event.getText();
+            StringBuilder sb = new StringBuilder();
+            if (texts != null) {
+                for (CharSequence t : texts) {
+                    if (t == null || t.length() == 0) continue;
+                    if (sb.length() > 0) sb.append(' ');
+                    sb.append(t.length() > MAX_TEXT ? t.subSequence(0, MAX_TEXT) : t);
+                }
+            }
+            if (sb.length() < 3) return;
+            notice = new RedFlagRuntime.Notice(pkg, null, sb.toString(), null, null, false);
+            notice.source = SOURCE_NOTICE;
+        }
+        rt.onNotice(notice);
     }
 
     private void scan(String pkg) {
@@ -123,9 +155,16 @@ public class RedFlagAccessibilityService extends AccessibilityService {
         if (node == null || depth > MAX_DEPTH || budget[0]-- <= 0) return;
         if (node.isPassword()) return;   // поле пароля: ни текста, ни детей
         CharSequence t = node.getText();
+        String text = null;
         if (t != null && t.length() >= 3) {
-            String s = t.length() > MAX_TEXT ? t.subSequence(0, MAX_TEXT).toString() : t.toString();
-            out.add(s);
+            text = t.length() > MAX_TEXT ? t.subSequence(0, MAX_TEXT).toString() : t.toString();
+            out.add(text);
+        }
+        // Telegram и др. кладут текст сообщения в описание, а не в text; одинаковое с text не дублируем
+        CharSequence d = node.getContentDescription();
+        if (d != null && d.length() >= 3) {
+            String ds = d.length() > MAX_TEXT ? d.subSequence(0, MAX_TEXT).toString() : d.toString();
+            if (!ds.equals(text)) out.add(ds);
         }
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);

@@ -158,6 +158,28 @@ def test_phone_status_unknown_on_partial_off(env, device):
     assert _state(env, device)["phone"]["red_flags"]["status"] == "off"
 
 
+def test_partial_covered_by_a11y_notifications(env, device):
+    """Нет доступа к уведомлениям, но служба специальных возможностей читает их: статус partial, но с признаком покрытия."""
+    _post(env, device, [_state_event(_rf(notification_access=False, a11y_notifications=True))])
+    st = _state(env, device)["phone"]["red_flags"]
+    assert st["status"] == "partial" and st["missing"] == ["notification_access"] and st["covered_by_a11y"] is True
+    _post(env, device, [_state_event(_rf(notification_access=False))])               # старый агент: поля нет
+    st = _state(env, device)["phone"]["red_flags"]
+    assert st["status"] == "partial" and "covered_by_a11y" not in st
+    _post(env, device, [_state_event(_rf(notification_access=False, accessibility=False, a11y_notifications=False))])
+    assert "covered_by_a11y" not in _state(env, device)["phone"]["red_flags"]
+    _post(env, device, [_state_event(_rf(a11y_notifications=True))])                 # всё выдано: признак не нужен
+    assert _state(env, device)["phone"]["red_flags"]["status"] == "on"
+    assert "covered_by_a11y" not in _state(env, device)["phone"]["red_flags"]
+
+
+def test_scan_stats_a11y_notif_reason_accepted(env, device):
+    r = _post(env, device, [{"type": "agent_event", "occurred_at": T0, "name": "rf_scan_stats", "reason": "a11y_notif", "count": 7}])
+    assert r.status_code == 202
+    with env.ctx.db.read() as con:
+        assert health.summary(con)["red_flags"]["success_reasons"]["rf_scan_stats:a11y_notif"] == 7
+
+
 def test_setup_incomplete_codes_for_new_items_fit(env, device):
     code = "usage_battery_notif_loc_nacc_a11y_cont"
     assert len(code) <= 40

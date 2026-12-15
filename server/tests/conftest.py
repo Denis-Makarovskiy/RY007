@@ -104,12 +104,14 @@ class FakeSender:
 
     def __init__(self) -> None:
         self.sent: list[tuple[int, str]] = []
+        self.keyboards: list = []
         self.fail: list[Exception] = []
 
-    async def send(self, chat_id: int, text: str, *, button=None) -> None:  # noqa: ANN001
+    async def send(self, chat_id: int, text: str, *, button=None, buttons=None) -> None:  # noqa: ANN001
         if self.fail:
             raise self.fail.pop(0)
         self.sent.append((chat_id, text))
+        self.keyboards.append(buttons)
 
 
 def tg_update(update_id: int, user_id: int, text: str, *, chat_type: str = "private", is_bot: bool = False,

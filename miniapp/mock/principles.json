@@ -1,0 +1,8 @@
+{
+ "principles": [
+  {"id": "pr-1", "text": "В будни учёба важнее игр", "active": true, "created_at": "2026-12-01T08:00:00Z", "updated_at": "2026-12-01T08:00:00Z"},
+  {"id": "pr-2", "text": "Ночью телефон для сна", "active": true, "created_at": "2026-12-02T08:00:00Z", "updated_at": "2026-12-02T08:00:00Z"},
+  {"id": "pr-3", "text": "Старое правило про планшет <b>не нужно</b>", "active": false, "created_at": "2026-11-20T08:00:00Z", "updated_at": "2026-12-05T08:00:00Z"}
+ ],
+ "max_active": 20
+}

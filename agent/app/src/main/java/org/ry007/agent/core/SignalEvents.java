@@ -51,6 +51,14 @@ public final class SignalEvents {
      * посылается; 0 — исправно). status null — приложение не установлено или не опрошено: состояние {@code unknown}.
      */
     public static JSONObject vpnBlock(String route, boolean appInstalled, VpnStatus status, long downSeconds) {
+        return vpnBlock(route, appInstalled, status, downSeconds, null);
+    }
+
+    /**
+     * То же и версия приложения VPN (versionName). Пустая, негодная (не из букв, цифр и {@code . _ + -}) или неизвестная версия
+     * (null) не посылается: сервер покажет «неизвестно». Длинная обрезается до 40 знаков.
+     */
+    public static JSONObject vpnBlock(String route, boolean appInstalled, VpnStatus status, long downSeconds, String appVersion) {
         try {
             VpnStatus st = status == null ? VpnStatus.unknown() : status;
             JSONObject o = new JSONObject().put("route", route).put("app_installed", appInstalled).put("state", st.state)
@@ -58,6 +66,8 @@ public final class SignalEvents {
             if (!st.reason.isEmpty()) o.put("reason", st.reason);
             if (!st.configVersion.isEmpty()) o.put("config_version", st.configVersion);
             if (downSeconds >= 0) o.put("down_seconds", Math.min(downSeconds, 31_536_000L));
+            String v = cut(appVersion, 40);
+            if (appInstalled && v.matches("^[A-Za-z0-9._+-]+$")) o.put("app_version", v);
             return o;
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
@@ -86,6 +96,14 @@ public final class SignalEvents {
             if (agentVersion != null && !agentVersion.isEmpty()) o.put("agent_version", cut(agentVersion, 40));
             if (vpn != null) o.put("vpn", vpn);
             return o;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** Является ли агент владельцем устройства. owner null — проверка не удалась: поле не посылается («неизвестно», а не «нет»). */
+    public static JSONObject withDeviceOwner(JSONObject deviceState, Boolean owner) {
+        try {
+            if (owner != null) deviceState.put("device_owner", owner.booleanValue());
+            return deviceState;
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
@@ -133,9 +151,18 @@ public final class SignalEvents {
      */
     public static JSONObject withRedFlags(JSONObject deviceState, boolean enabled, boolean notificationAccess, boolean accessibility,
                                           boolean contacts, int dictVersion, long lastTextAtMs) {
+        return withRedFlags(deviceState, enabled, notificationAccess, accessibility, contacts, dictVersion, lastTextAtMs, accessibility);
+    }
+
+    /**
+     * a11yNotifications: служба специальных возможностей включена и эта версия агента умеет через неё получать уведомления
+     * (поле a11y_notifications; старый агент его не шлёт).
+     */
+    public static JSONObject withRedFlags(JSONObject deviceState, boolean enabled, boolean notificationAccess, boolean accessibility,
+                                          boolean contacts, int dictVersion, long lastTextAtMs, boolean a11yNotifications) {
         try {
             JSONObject b = new JSONObject().put("enabled", enabled).put("notification_access", notificationAccess)
-                    .put("accessibility", accessibility).put("contacts", contacts);
+                    .put("accessibility", accessibility).put("contacts", contacts).put("a11y_notifications", a11yNotifications);
             if (dictVersion >= 0 && dictVersion <= 100000) b.put("dict_version", dictVersion);
             if (lastTextAtMs > 0) b.put("last_text_at", Iso.format(lastTextAtMs));
             deviceState.put("red_flags", b);

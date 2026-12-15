@@ -129,6 +129,18 @@ public class RedFlagEngineTest {
     }
 
     @Test
+    public void sameTextFromOtherSourceWithin10MinutesIsDuplicateEvenIfConversationNameDiffers() {
+        assertEquals(1, engine.onText(policy, TG, "Иван Петров", false, "не говори родителям", T0, "notif").detections.size());
+        // то же уведомление пришло ещё и через службу специальных возможностей, заголовок беседы записан иначе
+        assertTrue(engine.onText(policy, TG, "", false, "не говори родителям", T0 + 2_000L, "a11y_notif").detections.isEmpty());
+        // и строка того же текста на экране
+        assertTrue(engine.onText(policy, TG, "Чат", false, "не говори родителям", T0 + 5_000L, "screen").detections.isEmpty());
+        // разные беседы одного источника по-прежнему раздельны, а через 10 минут текст снова считается
+        assertEquals(1, engine.onText(policy, TG, "Другой", false, "не говори родителям", T0 + 6_000L, "notif").detections.size());
+        assertEquals(1, engine.onText(policy, WA, "c", false, "не говори родителям", T0 + 11 * MIN, "a11y_notif").detections.size());
+    }
+
+    @Test
     public void sameTopicSameConversationWaitsCooldown() {
         assertEquals(1, text(TG, "c", "не говори родителям", T0).detections.size());
         RedFlagEngine.Result r = text(TG, "c", "удали переписку пожалуйста", T0 + HOUR);   // тот же чат, другой текст, но пауза 6 часов

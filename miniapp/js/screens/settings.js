@@ -297,6 +297,10 @@ export async function render(root, ctx) {
     } finally { input.disabled = false; }
   });
   root.append(h('h1', {}, 'Настройки'),
+    h('a', { class: 'card', id: 'link-principles', href: '#/principles' }, h('strong', {}, 'Принципы семьи'),
+      h('span', { class: 'small block-text' }, 'Ваши правила обычными словами: на них опирается ИИ-помощник.')),
+    h('a', { class: 'card', id: 'link-precedents', href: '#/precedents' }, h('strong', {}, 'Решения по советам помощника'),
+      h('span', { class: 'small block-text' }, 'Как вы отвечали на советы. Лишнее можно удалить.')),
     h('div', { class: 'card' },
       h('label', { class: 'row', for: 'show-reasons' },
         h('span', { class: 'grow' }, h('strong', {}, 'Показывать подростку причину мер'),

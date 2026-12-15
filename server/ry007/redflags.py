@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import timedelta
 
 from . import audit, clock, health
 from .config import Settings
@@ -26,6 +27,8 @@ TOPICS = ("suicide_selfharm", "drugs", "alcohol", "obsession", "bullying", "adul
 CONTACT_TOPICS = ("unknown_contact", "new_group")
 UNKNOWN_DAILY_CAP = 5            # не больше 5 сигналов «незнакомый контакт или группа» в сутки на телефон (по серверной политике)
 STATE_FRESH_HOURS = 2            # свежее device_state: старее - «неизвестно»
+SETUP_FIRST_DELAY = timedelta(hours=1)    # первое напоминание не раньше часа после того, как недостача замечена (телефон могут ещё настраивать)
+SETUP_REPEAT = timedelta(days=3)          # повтор для того же устройства и вида недостачи не чаще
 NO_TEXT_DAYS = 3                 # телефон не видел ни одного текста мессенджера 3 суток при включённом распознавании -> «неизвестно», флажок нам
 
 
@@ -67,8 +70,12 @@ def device_status(family_enabled: bool, fresh: dict) -> dict:
         return {"status": "unknown", "missing": []}
     missing = [k for k, name in (("notification_access", "notification_access"), ("accessibility", "accessibility"),
                                  ("contacts", "contacts")) if block.get(k) is not True]
-    return {"status": "partial" if missing else "on", "missing": missing, "dict_version": block.get("dict_version"),
-            "last_text_at": block.get("last_text_at")}
+    out = {"status": "partial" if missing else "on", "missing": missing, "dict_version": block.get("dict_version"),
+           "last_text_at": block.get("last_text_at")}
+    # уведомления читаются через службу специальных возможностей, хотя доступа к уведомлениям нет: статус остаётся partial, но видно покрытие
+    if "notification_access" in missing and block.get("accessibility") is True and block.get("a11y_notifications") is True:
+        out["covered_by_a11y"] = True
+    return out
 
 
 def blind_devices(con: sqlite3.Connection) -> tuple[int, int]:
@@ -110,3 +117,52 @@ def fleet(con: sqlite3.Connection) -> dict:
         counts[device_status(enabled(con, d["family_id"]), fresh)["status"]] += 1
     topics = {r["topic"]: r["n"] for r in con.execute("SELECT topic, COUNT(*) AS n FROM red_flag GROUP BY topic")}
     return {"devices": counts, "flags_by_topic": topics}
+
+
+def _setup_missing(block: dict) -> str | None:
+    n, a = block.get("notification_access") is True, block.get("accessibility") is True
+    return None if n and a else "both" if not n and not a else "accessibility" if n else "notification_access"
+
+
+def remind_setup(con: sqlite3.Connection, *, family_id: str, device_id: str, block: dict | None) -> str | None:
+    """Вызывается при приёме device_state (уже записанного в signal). Родителям уходит напоминание, если семья включила распознавание,
+    телефон его включил (`enabled`), а доступа к уведомлениям или службы специальных возможностей нет. Не раньше часа после того, как
+    недостача замечена (начало текущей серии device_state с недостачей за сутки: без новой таблицы), и не чаще раза в 3 суток на
+    устройство и вид недостачи. Когда всё выдано после напоминания — один раз пишем успех `setup_fixed_after_reminder`.
+    Нет блока или `enabled` не true — «неизвестно», ничего не делаем. Возвращает "sent" | "fixed" | None.
+    RY007-ASSUMPTION: поле `a11y_notifications` (служба сама читает уведомления) необязательное, читаем осторожно."""
+    from .notify import outbox
+    if not enabled(con, family_id) or not isinstance(block, dict) or block.get("enabled") is not True:
+        return None
+    now = clock.now()
+    missing = _setup_missing(block)
+    reminded = con.execute(
+        "SELECT MAX(created_at) FROM notification_outbox WHERE family_id=? AND kind='tamper' AND dedup_key LIKE ?",
+        (family_id, f"red_flags_setup:{device_id}:%")).fetchone()[0]
+    if missing is None:
+        if reminded and not con.execute(
+                "SELECT 1 FROM feature_event WHERE feature='red_flags' AND reason='setup_fixed_after_reminder' AND device_id=? "
+                "AND created_at>=? LIMIT 1", (device_id, reminded)).fetchone():
+            health.record(con, "red_flags", "success", reason="setup_fixed_after_reminder", family_id=family_id, device_id=device_id)
+            return "fixed"
+        return None
+    day_ago = clock.iso(now - timedelta(days=1))
+    healthy = ("json_extract(payload_json,'$.red_flags.notification_access')=1 AND json_extract(payload_json,'$.red_flags.accessibility')=1")
+    since = con.execute(
+        f"SELECT MIN(received_at) FROM signal WHERE device_id=? AND type='device_state' AND received_at>=? AND received_at>"
+        f"COALESCE((SELECT MAX(received_at) FROM signal WHERE device_id=? AND type='device_state' AND {healthy}), '') "
+        f"AND json_extract(payload_json,'$.red_flags.enabled')=1", (device_id, day_ago, device_id)).fetchone()[0]
+    if since is None or now - clock.parse_iso(since) < SETUP_FIRST_DELAY:
+        return None
+    last_same = con.execute(
+        "SELECT MAX(created_at) FROM notification_outbox WHERE family_id=? AND kind='tamper' AND dedup_key LIKE ?",
+        (family_id, f"red_flags_setup:{device_id}:{missing}:%")).fetchone()[0]
+    if last_same and now - clock.parse_iso(last_same) < SETUP_REPEAT:
+        return None
+    a11y_n = block.get("a11y_notifications")
+    n = outbox.enqueue_red_flags_setup(con, family_id=family_id, device_id=device_id, missing=missing,
+                                       a11y_notifications=a11y_n if isinstance(a11y_n, bool) else None, stamp=clock.iso(now))
+    if n:
+        health.record(con, "red_flags", "success", reason=f"setup_reminder:{missing}", family_id=family_id, device_id=device_id)
+        return "sent"
+    return None

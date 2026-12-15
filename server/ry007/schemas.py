@@ -31,6 +31,8 @@ class MeasureIn(Strict):
     params: dict[str, Any] = Field(default_factory=dict)
     reason: Text(500, 1)
     principle_ref: Text(200) | None = None
+    principle_id: Text(64, 1) | None = None
+    advice_id: Text(64, 1) | None = None
     expires_at: AwareDatetime
 
 
@@ -72,8 +74,10 @@ class UiEventIn(Strict):
     name: Literal["screen_opened", "measure_created", "measure_revoked", "enroll_code_shown", "settings_changed",
                   "form_abandoned", "error", "install_qr_shown", "install_qr_unavailable", "device_revoked",
                   "access_code_set", "access_code_removed", "frp_accounts_set", "frp_accounts_cleared", "frp_google_opened",
-                  "red_flags_enabled", "red_flags_disabled", "location_interval_set", "location_map_opened"]
-    screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings"] | None = None
+                  "red_flags_enabled", "red_flags_disabled", "location_interval_set", "location_map_opened",
+                  "principle_added", "principle_updated", "principle_disabled", "principle_enabled", "precedent_deleted",
+                  "advice_draft_opened", "advice_draft_sent"]
+    screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings", "principles", "precedents"] | None = None
     code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
 
 
@@ -151,6 +155,8 @@ class RedFlagsStateBlock(Strict):
     contacts: bool                      # выдано чтение контактов (без него «незнакомый контакт» не работает)
     dict_version: int | None = Field(default=None, ge=0, le=100000)   # версия словаря на телефоне
     last_text_at: AwareDatetime | None = None                       # когда телефон последний раз видел текст мессенджера (серверное время агента)
+    # служба специальных возможностей включена и эта версия агента получает через неё уведомления; старый агент поле не шлёт
+    a11y_notifications: bool | None = None
 
 
 class LocationStateBlock(Strict):
@@ -232,7 +238,7 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      "frp_applied", "frp_unsupported", "frp_failed",
                      # ADR-012: код доступа к приложению; код в событиях нет, count у lockout - число неверных вводов подряд
                      "access_code_ok", "access_code_lockout", "access_code_applied", "access_code_bad_params",
-                     # ADR-013: красные флажки на телефоне. rf_scan_stats: count текстов просмотрено за час (причина notif | a11y);
+                     # ADR-013: красные флажки на телефоне. rf_scan_stats: count текстов просмотрено за час (причина notif | a11y | a11y_notif);
                      # rf_flag_capped: сработал суточный потолок (причина-тема); остальные - сбои с причиной
                      "rf_scan_stats", "rf_flag_capped", "rf_support_shown", "rf_dict_bad", "rf_contacts_unreadable",
                      "rf_support_failed", "rf_listener_down", "rf_a11y_down",
@@ -261,3 +267,12 @@ SignalEvent = Annotated[
 
 class SignalBatchIn(Strict):
     events: list[SignalEvent] = Field(min_length=1, max_length=100)
+
+
+class PrincipleIn(Strict):
+    text: Text(500, 1)
+
+
+class PrincipleUpdateIn(Strict):
+    text: Text(500, 1) | None = None
+    active: bool | None = None

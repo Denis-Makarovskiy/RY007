@@ -1,0 +1,16 @@
+{
+ "precedents": [
+  {"id": "pc-1", "advice_id": "adv-old1", "measure_id": "m-a", "device_id": "d-1", "principle_id": "pr-2", "principle_text": "Ночью телефон для сна",
+   "untrusted_situation": "Подросток каждую ночь после полуночи сидит в <img src=x onerror=alert(1)> приложении коротких видео.",
+   "decision": "accepted", "measure_kind": "app_slowdown", "target_kind": "app", "target": "com.example.shortvideo",
+   "parent_reason": "Согласна, ночью пусть спит", "outcome": "unknown", "created_at": "2026-12-10T21:00:00Z"},
+  {"id": "pc-2", "advice_id": "adv-old2", "measure_id": null, "device_id": "d-1", "principle_id": "pr-1", "principle_text": "В будни учёба важнее игр",
+   "untrusted_situation": "Игра открывалась 4 часа подряд в будний день.",
+   "decision": "rejected", "measure_kind": "block_app", "target_kind": "app", "target": "com.example.game",
+   "parent_reason": null, "outcome": "unknown", "created_at": "2026-12-08T15:30:00Z"},
+  {"id": "pc-3", "advice_id": "adv-old3", "measure_id": "m-b", "device_id": "d-1", "principle_id": null, "principle_text": null,
+   "untrusted_situation": "Сайт открывался во время урока.",
+   "decision": "changed", "measure_kind": "block_site", "target_kind": "site", "target": "games.example.org",
+   "parent_reason": "Лучше сайт, а не всё приложение", "outcome": "unknown", "created_at": "2026-12-07T10:00:00Z"}
+ ]
+}

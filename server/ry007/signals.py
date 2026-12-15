@@ -57,6 +57,10 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
         elif isinstance(ev, TamperEvent):
             outbox.enqueue_tamper(con, family_id=family_id, device_id=device_id, signal_id=sid, kind=ev.kind,
                                   occurred_at=phone_time)
+    for ev in events:   # ADR-013: напоминание родителю о невыданных доступах (после записи device_state)
+        if isinstance(ev, DeviceStateEvent):
+            redflags.remind_setup(con, family_id=family_id, device_id=device_id,
+                                  block=ev.red_flags.model_dump(mode="json") if ev.red_flags else None)
     health.record(con, "signals", "success", family_id=family_id, device_id=device_id, count=len(events))
     return {"accepted": len(events), "red_flags": flags, "server_time": received}
 

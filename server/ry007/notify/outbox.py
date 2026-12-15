@@ -15,7 +15,7 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Protocol
+from typing import Protocol, Sequence
 
 from .. import clock, health
 from ..db import Database
@@ -27,8 +27,20 @@ BACKOFF_BASE_SECONDS = 60
 BACKOFF_MAX_SECONDS = 3600
 
 
+@dataclass(frozen=True)
+class Button:
+    """Инлайн-кнопка: либо `callback_data` (до 64 байт), либо `web_app_url` (Mini App)."""
+    text: str
+    callback_data: str | None = None
+    web_app_url: str | None = None
+
+
+Keyboard = Sequence[Sequence[Button]]
+
+
 class Sender(Protocol):
-    async def send(self, chat_id: int, text: str, *, button: tuple[str, str] | None = None) -> None: ...
+    async def send(self, chat_id: int, text: str, *, button: tuple[str, str] | None = None,
+                   buttons: Keyboard | None = None) -> None: ...
 
 
 @dataclass
@@ -85,6 +97,19 @@ def enqueue_code_lockout(con: sqlite3.Connection, *, family_id: str, device_id: 
                for pid in _parents(con, family_id))
 
 
+def enqueue_red_flags_setup(con: sqlite3.Connection, *, family_id: str, device_id: str, missing: str,
+                            a11y_notifications: bool | None, stamp: str) -> int:
+    """Напоминание родителям: на телефоне не выданы доступы красным флажкам (ADR-013, изменение 14.12.2026). Вид `tamper` с видом
+    `red_flags_setup` (как access_code_lockout): новая миграция не нужна. `stamp` (серверное время) делает ключ новым для каждой
+    отправки; «не чаще раза в 3 суток» решает вызывающий (`redflags.remind_setup`)."""
+    now = clock.iso(clock.now())
+    return sum(_insert(con, family_id=family_id, parent_id=pid, kind="tamper", status="pending",
+                       dedup_key=f"red_flags_setup:{device_id}:{missing}:{stamp}",
+                       payload={"device_id": device_id, "kind": "red_flags_setup", "occurred_at": now, "missing": missing,
+                                "a11y_notifications": a11y_notifications}, now=now)
+               for pid in _parents(con, family_id))
+
+
 def enqueue_appeal(con: sqlite3.Connection, *, family_id: str, device_id: str, signal_id: str, measure_id: str) -> int:
     """Оспаривание меры: сразу и не срочно (обычное сообщение). Оспаривания редки, а мера, пока родитель не посмотрел, действует.
     Текст подростка в очередь не копируется: он лежит в `signal`, а в сообщение попадает при сборке."""
@@ -92,6 +117,14 @@ def enqueue_appeal(con: sqlite3.Connection, *, family_id: str, device_id: str, s
     return sum(_insert(con, family_id=family_id, parent_id=pid, kind="appeal", status="pending",
                        dedup_key=f"appeal:{signal_id}",
                        payload={"device_id": device_id, "signal_id": signal_id, "measure_id": measure_id}, now=now)
+               for pid in _parents(con, family_id))
+
+
+def enqueue_advice(con: sqlite3.Connection, *, family_id: str, advice_id: str) -> int:
+    """Карточка предложения ИИ каждому родителю семьи (ADR-016). Текст собирается при отправке, в очереди только id."""
+    now = clock.iso(clock.now())
+    return sum(_insert(con, family_id=family_id, parent_id=pid, kind="advice", status="pending", dedup_key=f"advice:{advice_id}",
+                       payload={"advice_id": advice_id}, now=now)
                for pid in _parents(con, family_id))
 
 
@@ -120,8 +153,59 @@ def _render_appeal(con: sqlite3.Connection, payload: dict) -> str:
                         texts.tz_of(dev["tz"]))
 
 
+def webapp_link(base: str, advice_id: str) -> str:
+    return f"{base}{'&' if '?' in base else '?'}advice={advice_id}"
+
+
+def _render_advice(con: sqlite3.Connection, payload: dict, miniapp_url: str) -> tuple[str, list[list[Button]]]:
+    a = con.execute("SELECT a.*, d.label AS dlabel, t.display_name AS tname, f.timezone AS tz FROM advice a "
+                    "JOIN device d ON d.id=a.device_id JOIN teen t ON t.id=d.teen_id JOIN family f ON f.id=a.family_id WHERE a.id=?",
+                    (payload["advice_id"],)).fetchone()
+    if a is None:
+        return "Помощник прислал предложение, подробности недоступны.", []
+    tz = texts.tz_of(a["tz"])
+    adv = {"kind": a["kind"], "target_kind": a["target_kind"], "target": a["target"], "params": json.loads(a["params_json"]),
+           "duration_minutes": a["duration_minutes"], "reason": a["reason"], "principle_text": a["principle_text"],
+           "skipped_soft": bool(a["skipped_soft"]), "status": a["status"], "situation": a["situation"], "why": a["why"],
+           "consequences": a["consequences"]}
+    lines: list[str] = []
+    for e in json.loads(a["evidence_json"]):
+        if e["type"] == "red_flag":
+            f = con.execute("SELECT * FROM red_flag WHERE id=? AND family_id=?", (e["id"], a["family_id"])).fetchone()
+            if f:
+                lines.append(f"• флажок: {texts.TOPIC_RU.get(f['topic'], f['topic'])}, серьёзность {texts.SEVERITY_RU.get(f['severity'], f['severity'])}, "
+                             f"{texts.fmt_time(f['phone_occurred_at'], tz)}, приложение {texts.quote(f['untrusted_app'], 60)}, "
+                             f"{texts.quote(f['untrusted_fragment'], 160)}")
+        else:
+            sg = con.execute("SELECT type, phone_occurred_at, payload_json FROM signal WHERE id=? AND family_id=?",
+                             (e["id"], a["family_id"])).fetchone()
+            if sg:
+                pl = json.loads(sg["payload_json"])
+                quoted = ", ".join(f"{k[len('untrusted_'):]}: {texts.quote(str(v), 80)}" for k, v in sorted(pl.items())
+                                   if k.startswith("untrusted_") and isinstance(v, (str, int, float)))
+                lines.append(f"• сигнал {sg['type']}, {texts.fmt_time(sg['phone_occurred_at'], tz)}" + (f", {quoted}" if quoted else ""))
+    text = texts.advice_card(teen=a["tname"], device_label=a["dlabel"], adv=adv, evidence_lines=lines, tz=tz)
+    if a["status"] != "pending":
+        return text, []
+    row2 = [Button("Другая мера", web_app_url=webapp_link(miniapp_url, a["id"]))] if miniapp_url else []
+    return text, [[Button("Да", callback_data=f"adv:y:{a['id']}"), Button("Нет", callback_data=f"adv:n:{a['id']}")]] + ([row2] if row2 else [])
+
+
 def render(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
     """(chat_id, текст) для строки очереди. Нет данных — нейтральный текст, а не молчание."""
+    chat_id, text, _ = render_full(con, row)
+    return chat_id, text
+
+
+def render_full(con: sqlite3.Connection, row: sqlite3.Row, miniapp_url: str = "") -> tuple[int, str, list[list[Button]]]:
+    if row["kind"] == "advice":
+        parent = con.execute("SELECT telegram_user_id FROM parent WHERE id=?", (row["parent_id"],)).fetchone()
+        text, rows = _render_advice(con, json.loads(row["payload_json"]), miniapp_url)
+        return int(parent["telegram_user_id"]), text, rows
+    return (*_render_plain(con, row), [])
+
+
+def _render_plain(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
     parent = con.execute("SELECT telegram_user_id FROM parent WHERE id=?", (row["parent_id"],)).fetchone()
     chat_id = int(parent["telegram_user_id"])
     payload = json.loads(row["payload_json"])
@@ -140,6 +224,8 @@ def render(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
         if payload["kind"] == "access_code_lockout":
             return chat_id, texts.access_code_lockout(dev["tname"], dev["label"], int(payload.get("count", 0)), payload["occurred_at"],
                                                       texts.tz_of(dev["tz"]))
+        if payload["kind"] == "red_flags_setup":
+            return chat_id, texts.red_flags_setup(dev["tname"], dev["label"], payload.get("missing", "both"), payload.get("a11y_notifications"))
         return chat_id, texts.tamper(dev["tname"], dev["label"], payload["kind"], payload["occurred_at"], texts.tz_of(dev["tz"]))
     if kind == "appeal":
         return chat_id, _render_appeal(con, payload)
@@ -185,29 +271,33 @@ def _reset_stale(con: sqlite3.Connection) -> None:
     con.execute("UPDATE notification_outbox SET status='pending' WHERE status='sending' AND claimed_at<?", (cut,))
 
 
-def _claim(con: sqlite3.Connection, limit: int) -> list[tuple[str, int, str, str]]:
-    """Забирает готовые к отправке строки и собирает тексты. (id, chat_id, text, kind)."""
+def _claim(con: sqlite3.Connection, limit: int, miniapp_url: str = "") -> list[tuple[str, int, str, str, list[list[Button]]]]:
+    """Забирает готовые к отправке строки и собирает тексты. (id, chat_id, text, kind, кнопки)."""
     now = clock.iso(clock.now())
     rows = con.execute("SELECT * FROM notification_outbox WHERE status='pending' AND next_attempt_at<=? "
                        "ORDER BY (kind='red_flag_urgent') DESC, created_at, id LIMIT ?", (now, limit)).fetchall()
     out = []
     for r in rows:
-        chat_id, text = render(con, r)
+        chat_id, text, rows_ = render_full(con, r, miniapp_url)
         con.execute("UPDATE notification_outbox SET status='sending', claimed_at=? WHERE id=? AND status='pending'", (now, r["id"]))
-        out.append((r["id"], chat_id, text, r["kind"]))
+        out.append((r["id"], chat_id, text, r["kind"], rows_))
     return out
 
 
-async def flush(db: Database, sender: Sender, *, digest_window_seconds: int = 1800, limit: int = 50) -> FlushResult:
+async def flush(db: Database, sender: Sender, *, digest_window_seconds: int = 1800, limit: int = 50,
+                miniapp_url: str = "") -> FlushResult:
     res = FlushResult()
     with db.transaction() as con:
         _reset_stale(con)
         res.digests_made = merge_digests(con, digest_window_seconds)
     with db.transaction() as con:
-        batch = _claim(con, limit)
-    for nid, chat_id, text, kind in batch:
+        batch = _claim(con, limit, miniapp_url)
+    for nid, chat_id, text, kind, keyboard in batch:
         try:
-            await sender.send(chat_id, text)
+            if keyboard:
+                await sender.send(chat_id, text, buttons=keyboard)
+            else:
+                await sender.send(chat_id, text)
         except Exception as e:  # noqa: BLE001 — любой сбой транспорта: пишем только имя класса (в тексте может быть адрес с токеном)
             reason = type(e).__name__
             with db.transaction() as con:
@@ -227,5 +317,7 @@ async def flush(db: Database, sender: Sender, *, digest_window_seconds: int = 18
                             "WHERE id=?", (clock.iso(clock.now()), nid))
                 fam = con.execute("SELECT family_id FROM notification_outbox WHERE id=?", (nid,)).fetchone()["family_id"]
                 health.record(con, "notify", "success", reason=kind, family_id=fam)
+                if kind == "advice":
+                    health.record(con, "advice", "success", reason="delivered", family_id=fam)
             res.sent += 1
     return res
