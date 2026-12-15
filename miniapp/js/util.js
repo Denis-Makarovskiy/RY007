@@ -81,3 +81,53 @@ export function nextMorning(tz, now) {
   }
   return new Date(now.getTime() + 8 * 3600000);
 }
+
+export { tzOffsetMs };
+
+// --- день, байты, время суток (для экрана «День») ----------------------------------------------------------------------
+/** Время суток «ЧЧ:ММ» в часовом поясе tz. */
+export function fmtHM(iso, tz) {
+  if (!iso) return '—';
+  try {
+    return new Intl.DateTimeFormat('ru-RU', { timeZone: tz || undefined, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
+  } catch { return String(iso); }
+}
+
+/** Календарная дата «ГГГГ-ММ-ДД» момента `date` в часовом поясе tz. */
+export function localDateStr(tz, date) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(date).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/** Сдвиг календарной даты «ГГГГ-ММ-ДД» на n суток (без часовых поясов). */
+export function addDays(dateStr, n) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+export function fmtDateLong(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'long' }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+/** Секунды как «2 ч 05 мин», «12 мин», «меньше минуты». null — «нет данных», не 0. */
+export function fmtSeconds(s) {
+  if (s == null) return 'нет данных';
+  const min = Math.round(s / 60);
+  if (min < 1) return s > 0 ? 'меньше минуты' : '0 мин';
+  if (min < 60) return `${min} мин`;
+  const hh = Math.floor(min / 60);
+  const mm = min % 60;
+  return mm ? `${hh} ч ${String(mm).padStart(2, '0')} мин` : `${hh} ч`;
+}
+
+/** Байты: КБ, МБ, ГБ (по 1024). null — «нет данных». */
+export function fmtBytes(b) {
+  if (b == null) return 'нет данных';
+  const f = (v) => v.toLocaleString('ru-RU', { maximumFractionDigits: 1 });
+  if (b < 1024) return `${b} Б`;
+  if (b < 1024 * 1024) return `${f(b / 1024)} КБ`;
+  if (b < 1024 ** 3) return `${f(b / 1024 ** 2)} МБ`;
+  return `${f(b / 1024 ** 3)} ГБ`;
+}

@@ -38,6 +38,9 @@ public class WatchService extends Service {
 
     private Agent agent;
     private HandlerThread thread;
+    private final BroadcastReceiver lifecycleReceiver = new org.ry007.agent.sched.LifecycleReceiver();
+    private NetworkWatcher networkWatcher;
+    private CallStateWatcher callWatcher;
     private Handler handler;
     private long cursor;
     private boolean screenOn = true;
@@ -54,6 +57,7 @@ public class WatchService extends Service {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             Boot.tick(getApplicationContext());
+            if (callWatcher != null) callWatcher.ensure();   // ADR-017 п. 5: запасной путь звонков, если сбор связи включён
             handler.postDelayed(this, TICK_MS);
         }
     };
@@ -133,6 +137,18 @@ public class WatchService extends Service {
         IntentFilter pf = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
         pf.addDataScheme("package");
         registerReceiver(receiver, pf);
+        // ADR-017 п. 4: выключение, режим полёта, низкий заряд (динамически: BATTERY_LOW в манифест не попадает) и сеть
+        IntentFilter lf = new IntentFilter(Intent.ACTION_SHUTDOWN);
+        lf.addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED);
+        lf.addAction(Intent.ACTION_BATTERY_LOW);
+        try {
+            registerReceiver(lifecycleReceiver, lf);
+        } catch (RuntimeException e) {
+            AgentLog.e("register lifecycle receiver", e);
+        }
+        networkWatcher = new NetworkWatcher(agent, handler);
+        networkWatcher.start();
+        callWatcher = new CallStateWatcher(agent, handler);
         handler.post(tick);
         if (screenOn) handler.post(poll);
     }
@@ -184,6 +200,11 @@ public class WatchService extends Service {
         try {
             unregisterReceiver(receiver);
         } catch (RuntimeException ignored) { /* не был зарегистрирован */ }
+        try {
+            unregisterReceiver(lifecycleReceiver);
+        } catch (RuntimeException ignored) { /* не был зарегистрирован */ }
+        if (networkWatcher != null) networkWatcher.stop();
+        if (callWatcher != null) handler.post(callWatcher::stop);
         if (thread != null) thread.quitSafely();
         super.onDestroy();
     }

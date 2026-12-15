@@ -107,7 +107,18 @@ public final class SignalQueue {
         }
     }
 
+    /**
+     * Ставит событие в очередь и сразу пишет очередь на диск. Событию без {@code event_id} выдаётся UUID v4 (ADR-017): он остаётся
+     * в записи, так что повторная отправка той же записи (та же пачка, сбой сети) несёт тот же id и сервер её отсекает.
+     */
     public synchronized void enqueue(JSONObject event) {
+        if (!event.has("event_id")) {
+            try {
+                event.put("event_id", UUID.randomUUID().toString());
+            } catch (JSONException e) {
+                throw new IllegalStateException(e);
+            }
+        }
         ids.add(nextId++);
         events.add(event);
         trim();

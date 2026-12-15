@@ -79,6 +79,7 @@ type Controller struct {
 	buckets map[string]*Bucket // ключ: пакет|up|down
 
 	reg   registry
+	nu    netUsage
 	Stats Counters
 }
 
@@ -110,6 +111,9 @@ func (c *Controller) SetConfig(cfg *Config) {
 				nb[k] = NewBucket(s.Kbps)
 			}
 		}
+	}
+	if !cfg.collectSet && c.cfg != nil { // флаг сбора приходит отдельно от агента: конфигурация без поля его не сбрасывает
+		cfg.CollectDomains = c.cfg.CollectDomains
 	}
 	c.cfg, c.buckets = cfg, nb
 	c.mu.Unlock()
@@ -402,6 +406,7 @@ func (c *Controller) Snapshot() map[string]int64 {
 		"dns_blocked": s.DNSBlocked.Load(), "shaped": s.Shaped.Load(), "uid_unknown": s.UIDUnknown.Load(),
 		"name_unknown": s.NameUnknown.Load(), "server_down_open": s.ServerDownOpen.Load(),
 		"internal_errors": s.InternalErrors.Load(), "swept": s.Swept.Load(),
+		"net_overflow": c.nu.overflow.Load(), "net_no_time": c.nu.noTime.Load(),
 	}
 	return m
 }

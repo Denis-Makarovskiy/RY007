@@ -148,7 +148,7 @@ jobs:
             mkdir -p /tmp/aarx && unzip -o -q app/libs/xraycore.aar classes.jar -d /tmp/aarx
             javap -cp /tmp/aarx/classes.jar xraycore.Xraycore xraycore.UidResolver
             # сигнатуры, которые вызывает GoCoreEngine (gomobile: Go int -> Java long)
-            for sig in "start(java.lang.String, long)" "probe(java.lang.String, long)" "setUidResolver(xraycore.UidResolver)" "sweep()" "nextWindowEdgeInMs()" "controlStats()" "stopNote()"; do
+            for sig in "start(java.lang.String, long)" "probe(java.lang.String, long)" "setUidResolver(xraycore.UidResolver)" "sweep()" "nextWindowEdgeInMs()" "controlStats()" "stopNote()" "setCollectDomains(boolean)" "takeNetUsage()"; do
               javap -cp /tmp/aarx/classes.jar xraycore.Xraycore | grep -qF "$sig" || { echo "::error::нет метода $sig в AAR"; exit 1; }
             done
           else

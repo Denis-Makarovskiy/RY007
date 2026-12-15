@@ -45,14 +45,17 @@ def set_show_reasons(con: sqlite3.Connection, *, family_id: str, parent_id: str,
 
 
 def overview(con: sqlite3.Connection, family_id: str, parent_id: str) -> dict:
-    fam = con.execute("SELECT id, name, timezone, show_reasons_to_teen, red_flags_enabled, location_interval_min FROM family WHERE id=?", (family_id,)).fetchone()
+    fam = con.execute("SELECT id, name, timezone, show_reasons_to_teen, red_flags_enabled, location_interval_min, collect_domains, collect_comms, night_start, night_end FROM family WHERE id=?", (family_id,)).fetchone()
     teens = con.execute("SELECT id, display_name FROM teen WHERE family_id=? ORDER BY created_at, id", (family_id,)).fetchall()
     return {
         "parent_id": parent_id,
         "family": {"id": fam["id"], "name": fam["name"], "timezone": fam["timezone"],
                    "show_reasons_to_teen": bool(fam["show_reasons_to_teen"]),
                    "red_flags_enabled": bool(fam["red_flags_enabled"]),
-                   "location_interval_min": int(fam["location_interval_min"])},
+                   "location_interval_min": int(fam["location_interval_min"]),
+                   "collect_domains": bool(fam["collect_domains"]),   # ADR-017
+                   "collect_comms": bool(fam["collect_comms"]),
+                   "night_start": fam["night_start"], "night_end": fam["night_end"]},
         "teens": [{"id": t["id"], "display_name": t["display_name"]} for t in teens],
     }
 

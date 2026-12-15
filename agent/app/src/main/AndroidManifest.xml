@@ -21,6 +21,11 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Красные флажки (ADR-013): чтение контактов (владелец устройства выдаёт себе сам), чтобы заметить, что пишет человек не из контактов. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Связь без текста (ADR-017 п. 5): журнал звонков и SMS (только дата, тип, номер) и состояние звонка для запасного пути. Владелец устройства
+         выдаёт себе сам (OwnerBaseline), когда родитель включил сбор связи; текст SMS не читается (BODY в запрос не входит). -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- Список установленных приложений для app_installed и для мер по пакету. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
@@ -169,6 +174,15 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- ADR-017 п. 4: выключение и режим полёта (низкий заряд регистрируется динамически из WatchService). Системные рассылки, снаружи недоступны. -->
+        <receiver
+            android:name=".sched.LifecycleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.ACTION_SHUTDOWN" />
+                <action android:name="android.intent.action.AIRPLANE_MODE" />
             </intent-filter>
         </receiver>
         <!-- Итог установки APK (PackageInstaller): система шлёт его в явно названный приёмник, снаружи он недоступен. -->

@@ -34,6 +34,55 @@ final class Vpn {
         return new ConfigVault(new File(c.getNoBackupFilesDir(), "vault.bin"), new KeystoreSecretBox(KEY_ALIAS));
     }
 
+    /**
+     * Флаг сбора сети по приложениям (ADR-017 п. 3). Его передаёт только агент (проверенный вызывающий) из подписанной политики
+     * {@code device.collect.domains}; хранится в файле без резервного копирования. Нет файла — выключено.
+     */
+    static synchronized boolean collectDomains(Context c) {
+        File f = new File(c.getNoBackupFilesDir(), "collect_domains");
+        try {
+            return f.isFile() && new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8).trim().equals("1");
+        } catch (java.io.IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Сохранить флаг и сразу применить к ядру. false — сохранить не удалось (тогда ядру говорим «выключено»). */
+    static synchronized boolean setCollectDomains(Context c, boolean on) {
+        File f = new File(c.getNoBackupFilesDir(), "collect_domains");
+        boolean saved = true;
+        try {
+            java.nio.file.Files.write(f.toPath(), (on ? "1" : "0").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException | RuntimeException e) {
+            saved = false;
+        }
+        try {
+            engine.setCollectDomains(on && saved);
+        } catch (RuntimeException ignore) { /* ядра нет: применится при запуске службы */ }
+        return saved;
+    }
+
+    /** Привести ядро в соответствие с сохранённым флагом (запуск службы, замена конфигурации). */
+    static void applyCollectDomains(Context c) {
+        try {
+            engine.setCollectDomains(collectDomains(c));
+        } catch (RuntimeException ignore) { /* заглушка */ }
+    }
+
+    /**
+     * Итоги сети за закрытые часы для агента: JSON-массив или код сбоя без «[» в начале ({@code core_unavailable},
+     * {@code stats_failed}). Забирает и стирает: агент сразу ставит их в очередь сигналов.
+     */
+    static String takeNetUsage() {
+        if (!engine.available()) return "core_unavailable";
+        try {
+            String s = engine.takeNetUsage();
+            return s != null && s.startsWith("[") ? s : "stats_failed";
+        } catch (RuntimeException e) {
+            return "stats_failed";
+        }
+    }
+
     static boolean isAgentCaller(Context c, int uid) {
         PackageManager pm = c.getPackageManager();
         String[] pkgs = pm.getPackagesForUid(uid);
@@ -58,7 +107,7 @@ final class Vpn {
     static String statusJson(Context c) {
         try {
             JSONObject o = new JSONObject().put("state", state).put("reason", reason).put("core", engine.available())
-                    .put("running", engine.running()).put("engine", engine.available() ? "xray" : "none");
+                    .put("running", engine.running()).put("collect_domains", collectDomains(c)).put("engine", engine.available() ? "xray" : "none");
             try {
                 ConfigVault.Stored st = vault(c).load();
                 if (st != null) {

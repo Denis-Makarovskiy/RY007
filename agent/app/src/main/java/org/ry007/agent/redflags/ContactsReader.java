@@ -41,10 +41,11 @@ final class ContactsReader {
         try {
             List<String> names = new ArrayList<>();
             List<String> phones = new ArrayList<>();
-            query(ContactsContract.Contacts.CONTENT_URI, new String[]{ContactsContract.Contacts.DISPLAY_NAME}, names, null);
+            List<String[]> pairs = new ArrayList<>();
+            query(ContactsContract.Contacts.CONTENT_URI, new String[]{ContactsContract.Contacts.DISPLAY_NAME}, names, null, null);
             query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                    new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER}, names, phones);
-            cached = ContactIndex.of(names, phones);
+                    new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER}, names, phones, pairs);
+            cached = ContactIndex.of(names, phones, pairs);
             loadedAt = nowMs;
             failedLast = false;
         } catch (RuntimeException e) {
@@ -55,7 +56,7 @@ final class ContactsReader {
         return cached;
     }
 
-    private void query(android.net.Uri uri, String[] projection, List<String> names, List<String> phones) {
+    private void query(android.net.Uri uri, String[] projection, List<String> names, List<String> phones, List<String[]> pairs) {
         try (Cursor cur = c.getContentResolver().query(uri, projection, null, null, null)) {
             if (cur == null) throw new IllegalStateException("contacts cursor null");
             int rows = 0;
@@ -64,7 +65,10 @@ final class ContactsReader {
                 if (n != null) names.add(n);
                 if (phones != null && cur.getColumnCount() > 1) {
                     String p = cur.getString(1);
-                    if (p != null) phones.add(p);
+                    if (p != null) {
+                        phones.add(p);
+                        if (pairs != null) pairs.add(new String[]{n, p});
+                    }
                 }
             }
         }

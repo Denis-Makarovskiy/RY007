@@ -21,8 +21,30 @@ public final class ContactIndex {
     private final Set<String> names = new HashSet<>();
     private final List<String[]> nameTokens = new ArrayList<>();
     private final Set<String> phones = new HashSet<>();
+    /** Ключ номера -> отображаемое имя (для событий связи, ADR-017 п. 5); только в памяти телефона. */
+    private final java.util.Map<String, String> phoneNames = new java.util.HashMap<>();
 
     private ContactIndex() {}
+
+    /** Имя и номера из пар «имя, номер» (одна строка телефонной таблицы контактов): и для сравнения, и для поиска имени по номеру. */
+    public static ContactIndex of(Collection<String> displayNames, Collection<String> phoneNumbers, Collection<String[]> namePhonePairs) {
+        ContactIndex ix = of(displayNames, phoneNumbers);
+        if (namePhonePairs != null) {
+            for (String[] p : namePhonePairs) {
+                if (p == null || p.length < 2 || ix.phoneNames.size() >= MAX_CONTACTS * 2) continue;
+                String k = phoneKey(p[1]);
+                String n = p[0] == null ? "" : p[0].trim();
+                if (k != null && !n.isEmpty() && !ix.phoneNames.containsKey(k)) ix.phoneNames.put(k, n);
+            }
+        }
+        return ix;
+    }
+
+    /** Имя контакта по номеру или null (номера нет в контактах, номер негоден). */
+    public String nameForNumber(String number) {
+        String k = phoneKey(number);
+        return k == null ? null : phoneNames.get(k);
+    }
 
     public static ContactIndex of(Collection<String> displayNames, Collection<String> phoneNumbers) {
         ContactIndex ix = new ContactIndex();

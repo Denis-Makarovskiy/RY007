@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location", "advice")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location", "advice", "collect")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
@@ -24,6 +24,11 @@ FEATURE_FAILURE_RATE = 0.34
 VPN_DOWN_MINUTES = 15              # приложение VPN неисправно, пока оно нужно, дольше 15 минут -> флажок нам (ADR-008)
 FRP_BAD_HOURS = 1                  # FRP настроен на сервере, а устройство сообщает failed/unsupported/off дольше часа -> флажок нам (ADR-010)
 FRP_BAD = ("failed", "unsupported", "off")
+COLLECT_NO_SESSIONS_HOURS = 6      # ADR-017: есть device_state, а app_session нет столько часов днём при выданном доступе -> флажок нам
+COLLECT_DAY_FROM, COLLECT_DAY_TO = 8, 23   # RY007-ASSUMPTION: «днём» — с 8:00 до 23:00 по времени семьи; окно в 6 часов целиком внутри
+COLLECT_DUPES_MIN_EVENTS = 50      # меньше событий за сутки — доля дублей ничего не значит
+COLLECT_DUPES_SHARE = 0.05         # больше 5% событий за сутки — дубли
+COLLECT_SILENCE_MIN_PAUSES = 4     # за неделю меньше пауз — доля ничего не значит (RY007-ASSUMPTION)
 VPN_STATE_FRESH_HOURS = 2          # свежее device_state: старее — «неизвестно», флажком молчащего устройства занимается silent_devices
 
 
@@ -262,6 +267,54 @@ def advice_flags(con: sqlite3.Connection) -> list[str]:
     return out
 
 
+def collect_flags(con: sqlite3.Connection) -> list[str]:
+    """ADR-017: `collect_sessions_missing` (телефон на связи, доступ к истории выдан, а сеансов нет 6 часов днём),
+    `collect_dupes_high` (дубли больше 5% событий за сутки: очередь агента пересылает лишнее),
+    `collect_silence_unknown` (больше половины пауз за неделю без причины)."""
+    from datetime import UTC
+    from zoneinfo import ZoneInfo
+    from . import silence
+    now = clock.now()
+    now_s = clock.iso(now)
+    out: list[str] = []
+    since6 = clock.iso(now - timedelta(hours=COLLECT_NO_SESSIONS_HOURS))
+    since7d = clock.iso(now - timedelta(days=7))
+    for d in con.execute("SELECT d.id, f.timezone FROM device d JOIN family f ON f.id=d.family_id WHERE d.status='active'").fetchall():
+        try:
+            local = now.astimezone(ZoneInfo(d["timezone"]))
+        except Exception:  # noqa: BLE001
+            local = now.astimezone(UTC)
+        if not (COLLECT_DAY_FROM + COLLECT_NO_SESSIONS_HOURS <= local.hour < COLLECT_DAY_TO):
+            continue   # окно в 6 часов должно целиком лежать днём
+        if not con.execute("SELECT 1 FROM signal WHERE device_id=? AND type='device_state' AND received_at>=? LIMIT 1", (d["id"], since6)).fetchone():
+            continue   # телефон молчит: этим занимается silent_devices
+        last = con.execute("SELECT MAX(received_at) FROM signal WHERE device_id=? AND type='app_session'", (d["id"],)).fetchone()[0]
+        if last is None or last >= since6 or last < since7d:
+            continue   # сеансов у агента не было никогда (старый агент: в отчёте old_agent) или они идут
+        revoked = con.execute("SELECT 1 FROM signal WHERE device_id=? AND type='tamper_attempt' AND received_at>? "
+                              "AND json_extract(payload_json, '$.kind')='usage_access_revoked' LIMIT 1", (d["id"], last)).fetchone()
+        if not revoked:
+            out.append("collect_sessions_missing")
+            break
+    day_ago = clock.iso(now - timedelta(days=1))
+    rows = con.execute("SELECT reason, SUM(count) AS n FROM feature_event WHERE feature='signals' AND outcome='success' AND created_at>=? "
+                       "AND (reason IS NULL OR reason='duplicate_dropped') GROUP BY reason", (day_ago,)).fetchall()
+    total = sum(r["n"] for r in rows if r["reason"] is None)
+    dup = sum(r["n"] for r in rows if r["reason"] == "duplicate_dropped")
+    if total >= COLLECT_DUPES_MIN_EVENTS and dup / total > COLLECT_DUPES_SHARE:
+        out.append("collect_dupes_high")
+    pauses = unknown = 0
+    for d in con.execute("SELECT id FROM device WHERE status='active'").fetchall():
+        for p in silence.pauses(con, d["id"], since7d, now_s, now_s):
+            if p["end"] is None:
+                continue   # идущая пауза всегда «unknown», пока телефон не вышел на связь
+            pauses += 1
+            unknown += p["reason"] == "unknown"
+    if pauses >= COLLECT_SILENCE_MIN_PAUSES and unknown / pauses > 0.5:
+        out.append("collect_silence_unknown")
+    return out
+
+
 def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]:
     """Флажки для администратора (без тревоги родителям). `frp_configured`: на сервере заданы аккаунты защиты от сброса (ADR-010)."""
     result: list[str] = []
@@ -302,6 +355,7 @@ def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]
     if location.missing_devices(con):
         result.append("location_missing")
     result.extend(advice_flags(con))
+    result.extend(collect_flags(con))
     totals = summary(con)["features"]
     for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high"),
                         ("agent", "agent_error_rate_high")):

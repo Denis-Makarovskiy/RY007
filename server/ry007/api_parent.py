@@ -12,7 +12,7 @@ from .api_common import run_idempotent
 from .auth_parent import ParentPrincipal, require_parent
 from .ctx import Ctx, get_ctx
 from .errors import ApiError
-from .schemas import (AccessCodeIn, EnrollCodeIn, FrpAccountsIn, FamilySettingsIn, LocationSettingsIn, MeasureIn, PrincipleIn, PrincipleUpdateIn, RedFlagsSettingsIn, RevokeIn,
+from .schemas import (AccessCodeIn, CollectSettingsIn, EnrollCodeIn, NightSettingsIn, FrpAccountsIn, FamilySettingsIn, LocationSettingsIn, MeasureIn, PrincipleIn, PrincipleUpdateIn, RedFlagsSettingsIn, RevokeIn,
                       UiEventsIn)
 
 router = APIRouter(prefix="/v1/parent", tags=["parent"])
@@ -50,6 +50,20 @@ def family_location(body: LocationSettingsIn, request: Request, ctx: Context, p:
     """Период геолокации на телефонах семьи, минуты (ADR-015): 0 — выключено, иначе 5..1440. По умолчанию 30."""
     return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
                           handler=lambda con, rid: (200, parent_service.set_location_interval(con, _actor(p), value=body.interval_min, request_id=rid)))
+
+
+@router.post("/family/collect")
+def family_collect(body: CollectSettingsIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    """Выключатели сбора данных (ADR-017): `domains` (домены и трафик по приложениям), `comms` (звонки, SMS, счётчики мессенджеров). По умолчанию включено."""
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
+                          handler=lambda con, rid: (200, parent_service.set_collect(con, _actor(p), domains=body.domains, comms=body.comms, request_id=rid)))
+
+
+@router.post("/family/night")
+def family_night(body: NightSettingsIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    """Ночное окно семьи для суточного отчёта (ADR-017): «ЧЧ:ММ», может переходить через полночь. По умолчанию 23:00-07:00."""
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body=body.model_dump(mode="json"),
+                          handler=lambda con, rid: (200, parent_service.set_night(con, _actor(p), start=body.start, end=body.end, request_id=rid)))
 
 
 @router.get("/family/protection")
@@ -134,6 +148,12 @@ def revoke_device(device_id: str, body: RevokeIn, request: Request, ctx: Context
 def device_state(device_id: str, ctx: Context, p: Parent) -> dict:
     with ctx.db.read() as con:
         return parent_service.device_state(con, _actor(p), device_id, ctx.settings)
+
+
+@router.get("/devices/{device_id}/day")
+def device_day(device_id: str, ctx: Context, p: Parent, date: Annotated[str | None, Query(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")] = None) -> dict:
+    """Суточный отчёт (ADR-017 п. 7): день в часовом поясе семьи, по умолчанию сегодня. Дата не раньше 31 суток назад и не в будущем."""
+    return parent_service.day_report(ctx, _actor(p), device_id, date)
 
 
 @router.get("/install-qr")

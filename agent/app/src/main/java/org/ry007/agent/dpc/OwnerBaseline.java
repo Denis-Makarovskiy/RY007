@@ -9,6 +9,7 @@ import android.os.UserManager;
 
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
+import org.ry007.agent.core.CollectPolicy;
 import org.ry007.agent.core.GrantDecision;
 import org.ry007.agent.core.LocationPolicy;
 import org.ry007.agent.core.VpnApp;
@@ -89,6 +90,7 @@ public final class OwnerBaseline {
         grant(agent, dpm, admin, c, Manifest.permission.ACCESS_BACKGROUND_LOCATION);   // RY007-ASSUMPTION: на Android 12+ владелец может не получить датчики; проверить
         grant(agent, dpm, admin, c, Manifest.permission.READ_CONTACTS);   // ADR-013: «незнакомый контакт»; без права этих сигналов нет, а не «все незнакомые»
         if (Build.VERSION.SDK_INT >= 33) grant(agent, dpm, admin, c, Manifest.permission.POST_NOTIFICATIONS);
+        grantComms(agent, dpm, admin, c);   // ADR-017 п. 5: журнал звонков, SMS, состояние звонка - только пока родитель не выключил сбор связи
         return new Report(true, missing);
     }
 
@@ -167,6 +169,24 @@ public final class OwnerBaseline {
      * подростку уведомление «организация разрешает доступ» (со звуком), а apply идёт каждые 15 минут. Петля обратной связи:
      * событие {@code permission_grant_applied} шлётся только при реальном вызове; если оно идёт непрерывно, выдача не держится.
      */
+    /**
+     * Связь (ADR-017 п. 5): {@code READ_CALL_LOG}, {@code READ_SMS}, {@code READ_PHONE_STATE}. Выдаются, только если сбор связи включён
+     * (иначе агент лишнего права не держит и не просит). Права «жёстко ограниченные» (Android 10+): для приложения вне магазина
+     * выдача может не пройти. Результат читается обратно; не выдано — событие {@code comms_permission} (причина: call_log | sms |
+     * phone_state), а {@code device_state.comms} покажет {@code no_permission}. RY007-ASSUMPTION: на HyperOS не проверено.
+     */
+    private static void grantComms(Agent agent, DevicePolicyManager dpm, ComponentName admin, Context c) {
+        if (!CollectPolicy.current(agent.state).comms) return;
+        String[][] perms = {{Manifest.permission.READ_CALL_LOG, "call_log"}, {Manifest.permission.READ_SMS, "sms"},
+                {Manifest.permission.READ_PHONE_STATE, "phone_state"}};
+        for (String[] p : perms) {
+            grant(agent, dpm, admin, c, p[0]);
+            if (c.checkSelfPermission(p[0]) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                agent.eventThrottled("comms_permission", p[1], 24 * 3_600_000L);
+            }
+        }
+    }
+
     private static void grant(Agent agent, DevicePolicyManager dpm, ComponentName admin, Context c, String permission) {
         try {
             String pkg = c.getPackageName();

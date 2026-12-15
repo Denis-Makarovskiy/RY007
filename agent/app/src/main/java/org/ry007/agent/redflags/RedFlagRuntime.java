@@ -4,7 +4,9 @@ import android.content.Context;
 
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
+import org.ry007.agent.core.CollectPolicy;
 import org.ry007.agent.core.ContactIndex;
+import org.ry007.agent.core.MsgCounter;
 import org.ry007.agent.core.FlagDictionary;
 import org.ry007.agent.core.PolicyEnvelope;
 import org.ry007.agent.core.RedFlagEngine;
@@ -13,6 +15,7 @@ import org.ry007.agent.core.SignalEvents;
 import org.ry007.agent.ui.SupportActivity;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -74,6 +77,7 @@ public final class RedFlagRuntime {
         t.setDaemon(true);
         return t;
     });
+    private final MsgCounter msgCounter;
     private RedFlagEngine engine;
     private boolean dictFailed;
 
@@ -81,6 +85,43 @@ public final class RedFlagRuntime {
         this.c = c;
         this.agent = Agent.get(c);
         this.contacts = new ContactsReader(c);
+        this.msgCounter = new MsgCounter(agent.state);
+    }
+
+    /** Счётчики уведомлений за час (ADR-017 п. 5); закрытые часы забирает сборщик сигналов. */
+    public MsgCounter msgCounter() {
+        return msgCounter;
+    }
+
+    /** Контакты телефона (имена и номера) для событий связи; null — права нет или чтение упало («контактов не знаем»). Кэш 10 минут. */
+    public ContactIndex contactIndex() {
+        return contacts.index(System.currentTimeMillis());
+    }
+
+    /**
+     * Приложения, чьи уведомления считает {@code msg_count} (ADR-017 п. 5): список мессенджеров политики красных флажков, а когда
+     * распознавание выключено — тот же список по умолчанию. Пусто, если сбор связи выключен родителем.
+     */
+    public Set<String> countedPackages() {
+        if (agent.revoked() || !CollectPolicy.current(agent.state).comms) return java.util.Collections.emptySet();
+        RedFlagsPolicy p = policy();
+        return p.enabled ? p.packages : new HashSet<>(RedFlagsPolicy.DEFAULT_PACKAGES);
+    }
+
+    public boolean countsComms(String pkg) {
+        return pkg != null && countedPackages().contains(pkg);
+    }
+
+    /** Нужны ли службам уведомления этого пакета: распознавание флажков или счётчики связи. */
+    public boolean accepts(String pkg) {
+        return watches(pkg) || countsComms(pkg);
+    }
+
+    /** Пакеты для фильтра службы специальных возможностей: флажки и счётчики. */
+    public Set<String> eventPackages() {
+        Set<String> r = new LinkedHashSet<>(policy().packages);
+        r.addAll(countedPackages());
+        return r;
     }
 
     /** Политика из последней рабочей политики; отвязанный телефон и отсутствие политики — выключено. */
@@ -143,7 +184,27 @@ public final class RedFlagRuntime {
         }
     }
 
+    /** Счётчик для msg_count: считается и при выключенных красных флажках, но только при collect_comms. Текст остаётся в памяти на время вызова. */
+    private void countNotice(Notice n) {
+        if (!countsComms(n.pkg)) return;
+        RedFlagsPolicy policy = policy();
+        RedFlagEngine eng = engine();
+        ContactIndex ix = contacts.index(System.currentTimeMillis());
+        Set<String> senders = new LinkedHashSet<>();
+        for (String s : n.messageSenders) add(senders, s);
+        if (senders.isEmpty() && !n.group) add(senders, n.title);
+        List<String> unknown = new ArrayList<>();
+        if (eng != null) {   // без словаря службы и системные заголовки не отличить: лучше не считать незнакомыми
+            for (String s : senders) if (eng.senderIsUnknown(policy, ix, n.pkg, s)) unknown.add(s);
+        }
+        String text = null;
+        for (int i = n.messageTexts.size() - 1; i >= 0 && (text == null || text.trim().isEmpty()); i--) text = n.messageTexts.get(i);
+        if (text == null || text.trim().isEmpty()) text = firstNonEmpty(n.text, n.bigText);
+        msgCounter.add(n.pkg, firstNonEmpty(n.conversationTitle, n.title), text, n.source, unknown, agent.eventTime());
+    }
+
     private void processNotice(Notice n) {
+        countNotice(n);
         RedFlagsPolicy policy = policy();
         RedFlagEngine eng = engine();
         if (eng == null || !policy.watches(n.pkg)) return;

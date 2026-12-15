@@ -12,6 +12,8 @@ import (
 	"github.com/xtls/xray-core/features/outbound"
 	"github.com/xtls/xray-core/infra/conf/serial"
 	xtun "github.com/xtls/xray-core/proxy/tun"
+
+	"ry007.local/vpn/ctl"
 )
 
 // Все значения выдуманные: адрес выдуманный (10.x), ключ и UUID — не настоящие.
@@ -134,5 +136,23 @@ func TestSetControlsRejectsBad(t *testing.T) {
 	}
 	if !strings.Contains(ControlStats(), `"closed"`) {
 		t.Fatal("счётчики")
+	}
+}
+
+func TestTakeNetUsageJSON(t *testing.T) {
+	if TakeNetUsage() != "[]" {
+		t.Fatal("пусто — [] (не null)")
+	}
+	SetCollectDomains(true)
+	defer SetCollectDomains(false)
+	SetServerTime(1_800_000_000_000)
+	n := control.NetOpen(ctl.Conn{Network: "tcp", Name: "www.example.com", UID: 10123, Packages: []string{"org.example.a"}})
+	n.Add(ctl.DirUp, 5)
+	if TakeNetUsage() != "[]" {
+		t.Fatal("открытый час не отдаётся")
+	}
+	SetCollectDomains(false)
+	if TakeNetUsage() != "[]" {
+		t.Fatal("выключение стирает накопленное")
 	}
 }

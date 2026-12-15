@@ -129,4 +129,32 @@ public class SignalQueueTest {
         for (int i = 0; i < 12; i++) q.fail(10_000_000_000L, 0);   // «будущая» отметка (часы потом ушли назад)
         assertNotNull(q.nextBatch(0));
     }
+
+    @Test
+    public void everyEventGetsUuid4AndResendCarriesTheSameIds() throws Exception {
+        SignalQueue q = open();
+        q.enqueue(usage(1));
+        q.enqueue(usage(2));
+        SignalQueue.Batch b1 = q.nextBatch(1000);
+        org.json.JSONArray ev = new JSONObject(b1.body()).getJSONArray("events");
+        String id0 = ev.getJSONObject(0).getString("event_id"), id1 = ev.getJSONObject(1).getString("event_id");
+        assertTrue(id0.matches("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"));
+        assertNotEquals(id0, id1);
+        q.fail(1000, 0);
+        // повтор после сбоя и даже после перезапуска процесса (очередь с диска) несёт те же id
+        SignalQueue reopened = open();
+        SignalQueue.Batch b2 = reopened.nextBatch(1000 + RetryPolicy.delayMs(1, 0));
+        org.json.JSONArray ev2 = new JSONObject(b2.body()).getJSONArray("events");
+        assertEquals(id0, ev2.getJSONObject(0).getString("event_id"));
+        assertEquals(id1, ev2.getJSONObject(1).getString("event_id"));
+    }
+
+    @Test
+    public void existingEventIdIsKept() throws Exception {
+        SignalQueue q = open();
+        JSONObject e = usage(1).put("event_id", "11111111-1111-4111-8111-111111111111");
+        q.enqueue(e);
+        assertEquals("11111111-1111-4111-8111-111111111111",
+                new JSONObject(q.nextBatch(0).body()).getJSONArray("events").getJSONObject(0).getString("event_id"));
+    }
 }

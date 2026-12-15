@@ -100,6 +100,16 @@ public final class VpnLink {
         return transact(c, VpnApp.TX_STOP);
     }
 
+    /** Передать приложению VPN флаг сбора сети по приложениям (политика device.collect.domains); "ok" в value. */
+    public static Result setCollectDomains(Context c, boolean on) {
+        return transact(c, VpnApp.TX_SET_COLLECT, on ? "1" : "0");
+    }
+
+    /** Забрать итоги сети за закрытые часы (JSON-массив) или код сбоя в value ({@code core_unavailable}, {@code stats_failed}). Итоги стираются у приложения. */
+    public static Result takeNetUsage(Context c) {
+        return transact(c, VpnApp.TX_NET_USAGE);
+    }
+
     private static Result transact(Context c, int code, String... args) {
         if (Looper.myLooper() == Looper.getMainLooper()) return new Result(null, "main_thread");
         Peer peer = inspect(c);

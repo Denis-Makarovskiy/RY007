@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import AwareDatetime, StrictInt, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, StrictBool, StrictInt, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 # Текст без управляющих знаков (кроме перевода строки и табуляции).
 _NO_CTRL = r"^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$"
@@ -64,6 +64,33 @@ class LocationSettingsIn(Strict):
         return self
 
 
+class CollectSettingsIn(Strict):
+    """Выключатели сбора данных семьи (ADR-017): домены и трафик по приложениям, звонки/SMS/счётчики мессенджеров. Хотя бы одно поле."""
+    domains: StrictBool | None = None
+    comms: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def _any(self) -> "CollectSettingsIn":
+        if self.domains is None and self.comms is None:
+            raise ValueError("укажите domains или comms")
+        return self
+
+
+_HHMM = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+
+
+class NightSettingsIn(Strict):
+    """Ночное окно семьи (ADR-017): локальное время «ЧЧ:ММ»; окно может переходить через полночь, начало и конец не совпадают."""
+    start: Annotated[str, StringConstraints(pattern=_HHMM)]
+    end: Annotated[str, StringConstraints(pattern=_HHMM)]
+
+    @model_validator(mode="after")
+    def _differ(self) -> "NightSettingsIn":
+        if self.start == self.end:
+            raise ValueError("начало и конец ночи не должны совпадать")
+        return self
+
+
 class FrpAccountsIn(Strict):
     """Числовые ID Google-аккаунтов защиты от сброса (ADR-010): до 5."""
     account_ids: list[Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{5,30}$")]] = Field(min_length=1, max_length=5)
@@ -76,8 +103,9 @@ class UiEventIn(Strict):
                   "access_code_set", "access_code_removed", "frp_accounts_set", "frp_accounts_cleared", "frp_google_opened",
                   "red_flags_enabled", "red_flags_disabled", "location_interval_set", "location_map_opened",
                   "principle_added", "principle_updated", "principle_disabled", "principle_enabled", "precedent_deleted",
-                  "advice_draft_opened", "advice_draft_sent"]
-    screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings", "principles", "precedents"] | None = None
+                  "advice_draft_opened", "advice_draft_sent",
+                  "day_opened", "day_date_changed", "collect_toggled", "night_window_set"]
+    screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings", "principles", "precedents", "day"] | None = None
     code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
 
 
@@ -110,8 +138,19 @@ class EnrollIn(Strict):
         return self
 
 
+_UUID4 = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+
+
 class _Event(Strict):
     occurred_at: AwareDatetime   # со слов телефона; порядок и «сейчас» решает сервер
+    # ADR-017: id события (UUID v4), его выдаёт телефон при постановке в очередь; повтор того же id сервер пропускает.
+    # Старый агент поля не шлёт: приём как раньше, без отсечения дублей.
+    event_id: Annotated[str, StringConstraints(pattern=_UUID4)] | None = None
+
+    @field_validator("event_id")
+    @classmethod
+    def _lower(cls, v: str | None) -> str | None:
+        return v.lower() if v else v
 
 
 class AppUsageEvent(_Event):
@@ -166,6 +205,18 @@ class LocationStateBlock(Strict):
     services_on: bool                          # службы геолокации на телефоне включены
 
 
+class CommsStateBlock(Strict):
+    """Выдан ли доступ к журналу звонков и SMS (ADR-017): ok | no_permission | off. Только коды."""
+    calls: Literal["ok", "no_permission", "off"]
+    sms: Literal["ok", "no_permission", "off"]
+
+
+class CollectStateBlock(Strict):
+    """Что телефон применил из выключателей сбора семьи (ADR-017)."""
+    domains: StrictBool
+    comms: StrictBool
+
+
 class DeviceStateEvent(_Event):
     type: Literal["device_state"]
     battery_percent: int = Field(ge=0, le=100)
@@ -193,6 +244,13 @@ class DeviceStateEvent(_Event):
     red_flags: RedFlagsStateBlock | None = None
     # ADR-015: состояние геолокации. Старый агент блок не шлёт: «неизвестно».
     location: LocationStateBlock | None = None
+    # ADR-017: часовой пояс телефона, источник зарядки, наушники, права на звонки и SMS, что телефон применил из выключателей сбора.
+    # Старый агент полей не шлёт: «неизвестно».
+    timezone: Annotated[str, StringConstraints(pattern=r"^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$", max_length=64)] | None = None
+    charging_source: Literal["ac", "usb", "wireless", "none"] | None = None
+    headphones: Literal["wired", "bluetooth", "none", "unknown"] | None = None
+    comms: CommsStateBlock | None = None
+    collect: CollectStateBlock | None = None
 
 
 class TamperEvent(_Event):
@@ -222,6 +280,81 @@ class AppealEvent(_Event):
     untrusted_text: Text(500) = ""
 
 
+# --- ADR-017: сбор данных версии 2. Тексты с телефона — `untrusted_*`, остальное — коды и числа. Текст сообщений и SMS не собираем.
+_MASK = r"^(\+?[0-9]{0,4}…[0-9]{2,4})?$"   # маска номера: код страны и последние цифры, пусто допустимо
+_BYTES_MAX = 10**13
+
+
+class AppSessionEvent(_Event):
+    """Сеанс приложения на переднем плане (из UsageEvents). `system`: агент пометил системным; сервер ещё держит свой список."""
+    type: Literal["app_session"]
+    untrusted_package: Text(255, 1)
+    untrusted_app_label: Text(100) = ""
+    started_at: AwareDatetime
+    ended_at: AwareDatetime
+    seconds: StrictInt = Field(ge=0, le=86400)
+    system: StrictBool
+
+
+class ScreenEvent(_Event):
+    type: Literal["screen"]
+    kind: Literal["on", "off", "unlock"]
+
+
+class LifecycleEvent(_Event):
+    type: Literal["lifecycle"]
+    kind: Literal["boot", "shutdown", "airplane_on", "airplane_off", "agent_start", "battery_low", "network_lost", "network_back"]
+    uptime_s: StrictInt | None = Field(default=None, ge=0, le=10**9)
+    reason: Literal["boot", "update", "restart"] | None = None   # для agent_start
+    last_alive_at: AwareDatetime | None = None                    # для agent_start: когда агент точно работал последний раз
+
+
+class NetDomain(Strict):
+    untrusted_domain: Text(253, 1)
+    bytes: StrictInt = Field(ge=0, le=_BYTES_MAX)
+    connections: StrictInt = Field(ge=0, le=10**9)
+
+
+class NetUsageEvent(_Event):
+    """Трафик приложения за час (через приложение VPN). `untrusted_package` может быть `system` или `unknown`."""
+    type: Literal["net_usage"]
+    hour_start: AwareDatetime
+    untrusted_package: Text(255, 1)
+    bytes_up: StrictInt = Field(ge=0, le=_BYTES_MAX)
+    bytes_down: StrictInt = Field(ge=0, le=_BYTES_MAX)
+    connections: StrictInt = Field(ge=0, le=10**9)
+    domains: list[NetDomain] = Field(default_factory=list, max_length=20)
+
+
+class CallEvent(_Event):
+    type: Literal["call"]
+    direction: Literal["in", "out", "missed", "rejected"]
+    started_at: AwareDatetime
+    seconds: StrictInt = Field(ge=0, le=86400)
+    known_contact: StrictBool
+    untrusted_contact_name: Text(100) | None = None
+    number_masked: Annotated[str, StringConstraints(pattern=_MASK)] | None = None
+
+
+class SmsEvent(_Event):
+    """Метаданные SMS: направление и кто. Текста нет."""
+    type: Literal["sms"]
+    direction: Literal["in", "out"]
+    known_contact: StrictBool
+    untrusted_contact_name: Text(100) | None = None
+    number_masked: Annotated[str, StringConstraints(pattern=_MASK)] | None = None
+
+
+class MsgCountEvent(_Event):
+    """Счётчики уведомлений мессенджера за час: ни имён, ни текста."""
+    type: Literal["msg_count"]
+    hour_start: AwareDatetime
+    untrusted_package: Text(255, 1)
+    incoming: StrictInt = Field(ge=0, le=100000)
+    conversations: StrictInt = Field(ge=0, le=100000)
+    unknown_senders: StrictInt = Field(ge=0, le=100000)
+
+
 AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed", "policy_fetch_failed",
                      "safe_mode_entered", "safe_mode_exited", "signals_sent", "signals_send_failed",
                      "enforcement_degraded", "measure_deferred", "setup_incomplete",
@@ -247,7 +380,13 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # ADR-015: период геолокации принят из политики (причина: минуты); службы геолокации включены владельцем устройства
                      "location_policy_applied", "location_services_enabled", "location_policy_invalid",
                      # ADR-015: точка получена (причина: fused | network | gps | last) - какой источник работает indoors
-                     "location_fix")
+                     "location_fix",
+                     # ADR-017: применённые выключатели сбора (причина d1c0: domains, comms), сбой сбора (no_usage_access | query_failed),
+                     # сеть по приложениям из приложения VPN: переполнение лимитов (count) и недоступные итоги (причина: код сбоя)
+                     "collect_policy_applied", "collect_failed", "vpn_net_overflow", "vpn_stats_unavailable",
+                     # ADR-017 п. 5 (связь): право не выдано (причина: call_log | sms | phone_state), запрос журнала упал (call_log | sms),
+                     # запасной путь звонков по состоянию телефона (причина: phone_state_listening | register_failed)
+                     "comms_permission", "comms_query_failed", "comms_fallback")
 
 
 class AgentEvent(_Event):
@@ -260,7 +399,7 @@ class AgentEvent(_Event):
 
 SignalEvent = Annotated[
     Union[AppUsageEvent, AppInstalledEvent, LocationEvent, DeviceStateEvent, TamperEvent, RedFlagEvent, AppealEvent,
-          AgentEvent],
+          AgentEvent, AppSessionEvent, ScreenEvent, LifecycleEvent, NetUsageEvent, CallEvent, SmsEvent, MsgCountEvent],
     Field(discriminator="type"),
 ]
 

@@ -195,6 +195,71 @@ public final class SignalEvents {
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
+    /** ADR-017: сеанс приложения. Время начала и конца — серверное, как его видит агент; occurred_at = ended_at. */
+    public static JSONObject appSession(String pkg, String label, long startedMs, long endedMs, boolean system) {
+        try {
+            long sec = Math.max(0, Math.min(86400, (endedMs - startedMs) / 1000));
+            return base("app_session", endedMs).put("untrusted_package", cut(pkg, 255)).put("untrusted_app_label", cut(label, 100))
+                    .put("started_at", Iso.format(startedMs)).put("ended_at", Iso.format(endedMs)).put("seconds", (int) sec)
+                    .put("system", system);
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** ADR-017: событие экрана. kind: on | off | unlock. */
+    public static JSONObject screen(long atMs, String kind) {
+        try {
+            return base("screen", atMs).put("kind", kind);
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /**
+     * ADR-017: событие жизненного цикла. kind: boot | shutdown | airplane_on | airplane_off | agent_start | battery_low |
+     * network_lost | network_back. uptimeS (для boot) и reason + lastAliveAtMs (для agent_start) необязательны: uptimeS &lt; 0,
+     * reason null, lastAliveAtMs &lt;= 0 не посылаются.
+     */
+    public static JSONObject lifecycle(long atMs, String kind, long uptimeS, String reason, long lastAliveAtMs) {
+        try {
+            JSONObject o = base("lifecycle", atMs).put("kind", kind);
+            if (uptimeS >= 0) o.put("uptime_s", Math.min(uptimeS, 1_000_000_000L));
+            if ("boot".equals(reason) || "update".equals(reason) || "restart".equals(reason)) o.put("reason", reason);
+            if (lastAliveAtMs > 0) o.put("last_alive_at", Iso.format(lastAliveAtMs));
+            return o;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /**
+     * ADR-017 п. 6: часовой пояс, источник зарядки, наушники и что применено из выключателей сбора. null не посылается
+     * («неизвестно»); негодное значение тоже. Блок {@code comms} здесь не заполняется.
+     */
+    public static JSONObject withDeviceExtras(JSONObject deviceState, String timezone, String chargingSource, String headphones,
+                                              CollectPolicy collect) {
+        try {
+            String tz = DeviceExtras.timezone(timezone);
+            if (tz != null) deviceState.put("timezone", tz);
+            if ("ac".equals(chargingSource) || "usb".equals(chargingSource) || "wireless".equals(chargingSource)
+                    || "none".equals(chargingSource)) deviceState.put("charging_source", chargingSource);
+            if ("wired".equals(headphones) || "bluetooth".equals(headphones) || "none".equals(headphones)
+                    || "unknown".equals(headphones)) deviceState.put("headphones", headphones);
+            if (collect != null) deviceState.put("collect", new JSONObject().put("domains", collect.domains).put("comms", collect.comms));
+            return deviceState;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /**
+     * ADR-017 п. 5: блок {@code comms} в device_state: {@code calls} и {@code sms} — ok | no_permission | off. Негодное значение блок
+     * не добавляет («неизвестно» на сервере).
+     */
+    public static JSONObject withComms(JSONObject deviceState, String calls, String sms) {
+        try {
+            if (okState(calls) && okState(sms)) deviceState.put("comms", new JSONObject().put("calls", calls).put("sms", sms));
+            return deviceState;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    private static boolean okState(String v) {
+        return "ok".equals(v) || "no_permission".equals(v) || "off".equals(v);
+    }
+
     /** Событие работы агента (петля обратной связи). reason — [a-z0-9_]{1,40} или null. */
     public static JSONObject agentEvent(long atMs, String name, String reason, int count) {
         try {

@@ -115,6 +115,14 @@ def main() -> None:
             bad_loc["device"]["location"]["interval_min"] = 3   # подписано валидно, но число вне 0 | 5..1440: агент оставляет прежнее
             bad_loc_env = json.dumps(bad_loc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
             bad_location = {**with_location, "envelope": signing.b64u_encode(bad_loc_env), "signature": env.signer.sign(bad_loc_env)}
+            # ADR-017: выключатели сбора данных: оба выключены; негодный раздел (не булевы значения), подписанный валидно: агент считает «выключено»
+            r = client.post("/v1/parent/family/collect", json={"domains": False, "comms": False}, headers=env.parent_headers())
+            assert r.status_code == 200, r.text
+            collect_off = client.get("/v1/device/policy", headers=auth).json()
+            bad_col = json.loads(signing.b64u_decode(collect_off["envelope"]))
+            bad_col["device"]["collect"] = {"domains": "yes", "comms": 1}
+            bad_col_env = json.dumps(bad_col, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+            bad_collect = {**collect_off, "envelope": signing.b64u_encode(bad_col_env), "signature": env.signer.sign(bad_col_env)}
             assert with_trust["key_id"] == valid["key_id"] and by_successor["key_id"] == next_id
             pub = env.signer.public_info()
             env_bytes = signing.b64u_decode(valid["envelope"])
@@ -140,6 +148,8 @@ def main() -> None:
                     "with_location": with_location,
                     "location_off": location_off,
                     "bad_location_interval": bad_location,
+                    "collect_off": collect_off,
+                    "bad_collect_section": bad_collect,
                     "signed_by_successor": by_successor,
                     "no_reasons": no_reasons,
                     "tampered_envelope": {**valid, "envelope": signing.b64u_encode(tampered_env)},

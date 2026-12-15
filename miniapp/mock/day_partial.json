@@ -1,0 +1,91 @@
+{
+ "source": null,
+ "timeline": [
+  {
+   "kind": "call",
+   "at": "@13:05",
+   "direction": "in",
+   "seconds": 240,
+   "known_contact": true,
+   "untrusted_contact_name": "Мама (мок)",
+   "number_masked": "+7•••••12"
+  },
+  {
+   "kind": "silence",
+   "at": "@10:00",
+   "end": "@10:45",
+   "minutes": 45,
+   "reason": "agent_stopped",
+   "open": false
+  }
+ ],
+ "timeline_truncated": false,
+ "totals": {
+  "screen_time_s": null,
+  "system_s": null,
+  "by_app": null,
+  "unlocks": null,
+  "first_activity": null,
+  "last_activity": null
+ },
+ "night": {
+  "window": {
+   "start": "23:00",
+   "end": "07:00"
+  },
+  "segments": [
+   {
+    "kind": "started_yesterday",
+    "start": "@-1 23:00",
+    "end": "@07:00",
+    "status": "done",
+    "seconds": null,
+    "unlocks": null,
+    "sessions": [],
+    "silent_minutes": 0
+   },
+   {
+    "kind": "starts_today",
+    "start": "@23:00",
+    "end": "@+1 07:00",
+    "status": "done",
+    "seconds": null,
+    "unlocks": null,
+    "sessions": [],
+    "silent_minutes": 0
+   }
+  ],
+  "seconds": null,
+  "unlocks": null,
+  "active": null
+ },
+ "net": null,
+ "comms": {
+  "calls": {
+   "status": "ok",
+   "total": 1,
+   "in": 1,
+   "out": 0,
+   "missed": 0,
+   "rejected": 0,
+   "seconds": 240
+  },
+  "sms": {
+   "status": "no_permission",
+   "total": null,
+   "in": null,
+   "out": null
+  },
+  "unknown_contacts": [],
+  "messengers": null
+ },
+ "coverage": {
+  "status": "partial",
+  "reasons": [
+   "no_usage_access",
+   "old_agent",
+   "silence_minutes:45",
+   "collect_off:domains"
+  ]
+ }
+}

@@ -42,7 +42,7 @@ public class RedFlagNotificationService extends NotificationListenerService {
         if (sbn == null) return;
         String pkg = sbn.getPackageName();
         RedFlagRuntime rt = RedFlagRuntime.get(this);
-        if (!rt.watches(pkg)) return;   // чужие уведомления не читаем вовсе
+        if (!rt.accepts(pkg)) return;   // чужие уведомления не читаем вовсе
         RedFlagRuntime.Notice notice = NoticeExtract.fromNotification(pkg, sbn.getNotification(), "notif");
         if (notice == null) return;
         rt.onNotice(notice);

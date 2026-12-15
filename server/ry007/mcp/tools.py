@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .. import advice, advice_limits, audit, clock, health, location, measures, parent_service
+from .. import advice, advice_limits, audit, clock, collect, health, location, measures, parent_service
 from ..ctx import Ctx
 from ..errors import ApiError
 from ..parent_service import derived_key
@@ -159,15 +159,38 @@ def measure_revoke(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, measure_id: str, r
                        con, p.actor(), measure_id=measure_id, reason=reason or "", request_id=rid)}))
 
 
+def day_report(ctx: Ctx, p: McpPrincipal, device_id: str, date: str | None = None) -> dict:
+    """Суточный отчёт (ADR-017), доступен обеим ролям. Пояса и «сегодня» — семьи; поля с телефона — untrusted_*."""
+    rep = parent_service.day_report(ctx, p.actor(), device_id, date)
+    return rep | {"note": "null и unknown значат «данных нет», а не «ноль». coverage.reasons объясняет, чего не хватает. " + DATA_NOTICE}
+
+
+def _bool_or_none(name: str, v: object) -> None:
+    if v is not None and not isinstance(v, bool):
+        raise ApiError(422, "validation_error", f"{name}: true или false.")
+
+
+def _hhmm_or_none(name: str, v: object) -> None:
+    if v is not None and not (isinstance(v, str) and collect.HHMM.match(v)):
+        raise ApiError(422, "validation_error", f"{name}: время «ЧЧ:ММ», например 23:00.")
+
+
 def settings_set(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, show_reasons_to_teen: bool | None = None,
-                 location_interval_min: int | None = None, parent_confirmed: bool) -> dict:
+                 location_interval_min: int | None = None, collect_domains: bool | None = None, collect_comms: bool | None = None,
+                 night_start: str | None = None, night_end: str | None = None, parent_confirmed: bool) -> dict:
     _parent_only(p)
     _need_confirm(parent_confirmed)
-    if show_reasons_to_teen is None and location_interval_min is None:
-        raise ApiError(422, "validation_error", "Нечего менять: укажите show_reasons_to_teen или location_interval_min.")
+    if all(v is None for v in (show_reasons_to_teen, location_interval_min, collect_domains, collect_comms, night_start, night_end)):
+        raise ApiError(422, "validation_error", "Нечего менять: укажите show_reasons_to_teen, location_interval_min, collect_domains, "
+                                                "collect_comms, night_start или night_end.")
     if location_interval_min is not None and not location.valid_interval(location_interval_min):
         raise ApiError(422, "validation_error", "location_interval_min: 0 (выключено) или от 5 до 1440 минут.")
-    args = {"show_reasons_to_teen": show_reasons_to_teen, "location_interval_min": location_interval_min}
+    _bool_or_none("collect_domains", collect_domains)
+    _bool_or_none("collect_comms", collect_comms)
+    _hhmm_or_none("night_start", night_start)
+    _hhmm_or_none("night_end", night_end)
+    args = {"show_reasons_to_teen": show_reasons_to_teen, "location_interval_min": location_interval_min,
+            "collect_domains": collect_domains, "collect_comms": collect_comms, "night_start": night_start, "night_end": night_end}
 
     def handler(con, rid):  # noqa: ANN001, ANN202
         out: dict = {}
@@ -175,6 +198,10 @@ def settings_set(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, show_reasons_to_teen
             out |= parent_service.set_show_reasons(con, p.actor(), value=show_reasons_to_teen, request_id=rid)
         if location_interval_min is not None:
             out |= parent_service.set_location_interval(con, p.actor(), value=location_interval_min, request_id=rid)
+        if collect_domains is not None or collect_comms is not None:
+            out |= parent_service.set_collect(con, p.actor(), domains=collect_domains, comms=collect_comms, request_id=rid)
+        if night_start is not None or night_end is not None:
+            out |= parent_service.set_night(con, p.actor(), start=night_start, end=night_end, request_id=rid)
         return 200, out
 
     return _mutate(ctx, p, "settings_set", args, rpc_id, handler)
