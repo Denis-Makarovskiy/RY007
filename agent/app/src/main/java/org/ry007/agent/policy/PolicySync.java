@@ -5,6 +5,7 @@ import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.AccessGuard;
 import org.ry007.agent.core.EnforcementPlan;
 import org.ry007.agent.core.KeyRotation;
+import org.ry007.agent.core.CollectPolicy;
 import org.ry007.agent.core.LocationPolicy;
 import org.ry007.agent.core.PolicyEnvelope;
 import org.ry007.agent.core.PolicyVerifier;
@@ -88,6 +89,7 @@ public final class PolicySync {
         agent.state.putLong("last_policy_server_ms", env.serverTimeMs);
         agent.state.putLong("last_policy_at_ms", env.serverTimeMs);
         agent.state.put("last_policy_version", env.version);
+        applyCollect(env);   // ADR-017: выключатели сбора (домены, связь); нет раздела — выключено
         applyLocation(env);   // ADR-015: период геолокации; до OwnerBaseline, чтобы службы и запрет настроек шли за новым периодом
         OwnerBaselineReport.report(agent, OwnerBaseline.apply(agent));
         applyAccessCode(env);   // ADR-012: параметры кода доступа к приложению; раздела нет - код снят
@@ -95,6 +97,15 @@ public final class PolicySync {
         Outcome out = apply(env, v.envelopeJson);
         ServerMove.tryMove(agent, cr);   // плановый переезд: первый адрес подписанного списка не совпадает с текущим
         return out;
+    }
+
+    /** Выключатели сбора из проверенной политики (на каждом проходе). Нет раздела или он негоден — оба выключены. */
+    private void applyCollect(PolicyEnvelope env) {
+        try {
+            if (CollectPolicy.apply(agent.state, env.collect)) agent.event("collect_policy_applied", env.collect.label(), 1);
+        } catch (RuntimeException e) {
+            AgentLog.e("collect policy apply failed", e);
+        }
     }
 
     /** Период геолокации из проверенной политики. Нет раздела или он негоден: прежнее значение остаётся (QR только начальное). */

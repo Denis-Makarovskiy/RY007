@@ -61,9 +61,21 @@ public final class PolicyEnvelope {
                 accessCodePresent, accessCode, redFlags, LocationPolicy.INVALID);
     }
 
+    /** Раздел {@code device.collect} (ADR-017). Нет раздела или он негоден — {@link CollectPolicy#OFF}. */
+    public final CollectPolicy collect;
+
     PolicyEnvelope(String deviceId, String version, long serverTimeMs, boolean showReasons, List<Measure> measures, int skipped,
                    List<String> serverUrls, String nextKeyId, String nextPublicKey, List<String> frpAccounts,
                    boolean accessCodePresent, AccessCode accessCode, RedFlagsPolicy redFlags, int locationIntervalMin) {
+        this(deviceId, version, serverTimeMs, showReasons, measures, skipped, serverUrls, nextKeyId, nextPublicKey, frpAccounts,
+                accessCodePresent, accessCode, redFlags, locationIntervalMin, CollectPolicy.OFF);
+    }
+
+    PolicyEnvelope(String deviceId, String version, long serverTimeMs, boolean showReasons, List<Measure> measures, int skipped,
+                   List<String> serverUrls, String nextKeyId, String nextPublicKey, List<String> frpAccounts,
+                   boolean accessCodePresent, AccessCode accessCode, RedFlagsPolicy redFlags, int locationIntervalMin,
+                   CollectPolicy collect) {
+        this.collect = collect == null ? CollectPolicy.OFF : collect;
         this.locationIntervalMin = locationIntervalMin;
         this.redFlags = redFlags == null ? RedFlagsPolicy.OFF : redFlags;
         this.accessCodePresent = accessCodePresent;
@@ -149,7 +161,7 @@ public final class PolicyEnvelope {
         AccessCode ac = acPresent ? AccessCode.parse(device.optJSONObject("access_code")) : null;
         return new PolicyEnvelope(o.getString("device_id"), o.getString("version"), server, show, list, skipped, urls, nextId, nextPub,
                 frpAccounts(device), acPresent, ac, RedFlagsPolicy.parse(device == null ? null : device.optJSONObject("red_flags")),
-                LocationPolicy.parse(device == null ? null : device.optJSONObject("location")));
+                LocationPolicy.parse(device == null ? null : device.optJSONObject("location")), CollectPolicy.parse(device));
     }
 
     /** {@code device.frp_accounts}: не больше 5 числовых ID (5-30 цифр). Любой негодный элемент или лишний размер — весь список пуст («нет» лучше негодного). */
