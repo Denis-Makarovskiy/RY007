@@ -245,6 +245,21 @@ public final class SignalEvents {
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
+    /**
+     * ADR-017 п. 5: блок {@code comms} в device_state: {@code calls} и {@code sms} — ok | no_permission | off. Негодное значение блок
+     * не добавляет («неизвестно» на сервере).
+     */
+    public static JSONObject withComms(JSONObject deviceState, String calls, String sms) {
+        try {
+            if (okState(calls) && okState(sms)) deviceState.put("comms", new JSONObject().put("calls", calls).put("sms", sms));
+            return deviceState;
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    private static boolean okState(String v) {
+        return "ok".equals(v) || "no_permission".equals(v) || "off".equals(v);
+    }
+
     /** Событие работы агента (петля обратной связи). reason — [a-z0-9_]{1,40} или null. */
     public static JSONObject agentEvent(long atMs, String name, String reason, int count) {
         try {

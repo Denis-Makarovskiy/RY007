@@ -26,6 +26,10 @@ import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.AccessGuard;
 import org.ry007.agent.core.CollectPolicy;
+import org.ry007.agent.core.CommsCursor;
+import org.ry007.agent.core.CommsEvents;
+import org.ry007.agent.core.ContactIndex;
+import org.ry007.agent.core.MsgCounter;
 import org.ry007.agent.core.DeviceExtras;
 import org.ry007.agent.core.SessionsFromEvents;
 import org.ry007.agent.core.SystemApps;
@@ -95,6 +99,7 @@ public final class SignalCollector {
             safely("usage", () -> collectUsage(now));
             safely("sessions", () -> collectSessions(now));
             safely("location", () -> collectLocation(now));
+            safely("comms", () -> collectComms(now));
             safely("stats", () -> flushStats(now));
         }
     }
@@ -130,6 +135,7 @@ public final class SignalCollector {
         // ADR-017: часовой пояс, источник зарядки, наушники, что применено из выключателей сбора. comms (права на звонки и SMS) здесь не заполняется.
         SignalEvents.withDeviceExtras(ds, java.util.TimeZone.getDefault().getID(), DeviceExtras.chargingSource(plugged), headphones(),
                 agent.revoked() ? CollectPolicy.OFF : CollectPolicy.current(agent.state));
+        SignalEvents.withComms(ds, commsState(android.Manifest.permission.READ_CALL_LOG), commsState(android.Manifest.permission.READ_SMS));
         withLocationBlock(ds);   // ADR-015: период, права и службы (без координат)
         SignalEvents.withFrp(ds, FrpDecision.report(agent.state));   // ADR-010: защита от сброса, без ID
         org.ry007.agent.core.AccessCode ac = AccessGuard.current(agent.state);   // ADR-012: только состояние и метка, без кода и хеша
@@ -352,6 +358,101 @@ public final class SignalCollector {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    // --- связь без текста (ADR-017 п. 5) -----------------------------------------------------------------------------
+    private static final int COMMS_MAX_ROWS = 500;
+
+    /** ok | no_permission | off для device_state.comms: off — родитель выключил сбор; no_permission — право не выдано (в том числе отказ системы). */
+    private String commsState(String permission) {
+        if (agent.revoked() || !CollectPolicy.current(agent.state).comms) return "off";
+        return c.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ? "ok" : "no_permission";
+    }
+
+    /**
+     * Раз в 15 минут: звонки (CallLog.Calls: дата, тип, длительность, номер) и SMS (Telephony.Sms: дата, тип, адрес; BODY в запрос не
+     * входит) с курсором по времени, затем закрытые часы счётчиков уведомлений мессенджеров. Только при {@code collect_comms}.
+     * Выключено родителем: накопленные счётчики стираются. Курсор сдвигается до постановки событий.
+     */
+    void collectComms(long now) {
+        if (agent.revoked() || !CollectPolicy.current(agent.state).comms) {
+            RedFlagRuntime.get(c).msgCounter().clear();
+            return;
+        }
+        long last = agent.state.getLong("comms_pass_ms", 0);
+        if (!CommsCursor.due(last, now)) return;
+        agent.state.putLong("comms_pass_ms", now);
+        ContactIndex contacts = RedFlagRuntime.get(c).contactIndex();
+        long server = agent.serverNow();
+        long shift = server > 0 ? server - now : 0;   // времени телефона не доверяем: приводим к серверному сдвигом
+        collectCalls(now, shift, contacts);
+        collectSms(now, shift, contacts);
+        for (MsgCounter.Closed h : RedFlagRuntime.get(c).msgCounter().takeClosed(agent.eventTime())) {
+            JSONObject ev = CommsEvents.msgCount(h.hourStartMs, h.pkg, h.incoming, h.conversations, h.unknownSenders);
+            if (ev != null) agent.queue.enqueue(ev);
+        }
+    }
+
+    private void collectCalls(long now, long shift, ContactIndex contacts) {
+        if (c.checkSelfPermission(android.Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+            agent.eventThrottled("comms_permission", "call_log", 24 * 3_600_000L);
+            return;
+        }
+        long cursor = agent.state.getLong("comms_call_cursor", 0);
+        long since = CommsCursor.since(cursor, now);
+        List<JSONObject> out = new ArrayList<>();
+        long max = 0;
+        try (android.database.Cursor cur = c.getContentResolver().query(android.provider.CallLog.Calls.CONTENT_URI,
+                new String[]{android.provider.CallLog.Calls.DATE, android.provider.CallLog.Calls.TYPE,
+                        android.provider.CallLog.Calls.DURATION, android.provider.CallLog.Calls.NUMBER},
+                android.provider.CallLog.Calls.DATE + " > ? AND " + android.provider.CallLog.Calls.DATE + " <= ?",
+                new String[]{Long.toString(since), Long.toString(now)}, android.provider.CallLog.Calls.DATE + " ASC")) {
+            if (cur == null) throw new IllegalStateException("call log cursor null");
+            while (cur.moveToNext() && out.size() < COMMS_MAX_ROWS) {
+                long date = cur.getLong(0);
+                max = Math.max(max, date);
+                long seconds = Math.max(0, cur.getLong(2));
+                JSONObject ev = CommsEvents.call(date + seconds * 1000 + shift, CommsEvents.callDirection(cur.getInt(1)), date + shift,
+                        seconds, cur.getString(3), contacts);
+                if (ev != null) out.add(ev);
+            }
+        } catch (RuntimeException e) {
+            AgentLog.e("call log query", e);
+            agent.eventThrottled("comms_query_failed", "call_log", 6 * 3_600_000L);
+            return;
+        }
+        agent.state.putLong("comms_call_cursor", CommsCursor.next(cursor, max, now));
+        for (JSONObject ev : out) agent.queue.enqueue(ev);
+    }
+
+    private void collectSms(long now, long shift, ContactIndex contacts) {
+        if (c.checkSelfPermission(android.Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+            agent.eventThrottled("comms_permission", "sms", 24 * 3_600_000L);
+            return;
+        }
+        long cursor = agent.state.getLong("comms_sms_cursor", 0);
+        long since = CommsCursor.since(cursor, now);
+        List<JSONObject> out = new ArrayList<>();
+        long max = 0;
+        // Только дата, тип и адрес: колонка BODY в запрос не входит, текст SMS агент не читает.
+        try (android.database.Cursor cur = c.getContentResolver().query(android.provider.Telephony.Sms.CONTENT_URI,
+                new String[]{android.provider.Telephony.Sms.DATE, android.provider.Telephony.Sms.TYPE, android.provider.Telephony.Sms.ADDRESS},
+                android.provider.Telephony.Sms.DATE + " > ? AND " + android.provider.Telephony.Sms.DATE + " <= ?",
+                new String[]{Long.toString(since), Long.toString(now)}, android.provider.Telephony.Sms.DATE + " ASC")) {
+            if (cur == null) throw new IllegalStateException("sms cursor null");
+            while (cur.moveToNext() && out.size() < COMMS_MAX_ROWS) {
+                long date = cur.getLong(0);
+                max = Math.max(max, date);
+                JSONObject ev = CommsEvents.sms(date + shift, CommsEvents.smsDirection(cur.getInt(1)), cur.getString(2), contacts);
+                if (ev != null) out.add(ev);
+            }
+        } catch (RuntimeException e) {
+            AgentLog.e("sms query", e);
+            agent.eventThrottled("comms_query_failed", "sms", 6 * 3_600_000L);
+            return;
+        }
+        agent.state.putLong("comms_sms_cursor", CommsCursor.next(cursor, max, now));
+        for (JSONObject ev : out) agent.queue.enqueue(ev);
     }
 
     // --- геолокация -------------------------------------------------------------------------------------------------

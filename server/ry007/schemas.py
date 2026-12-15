@@ -383,7 +383,10 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      "location_fix",
                      # ADR-017: применённые выключатели сбора (причина d1c0: domains, comms), сбой сбора (no_usage_access | query_failed),
                      # сеть по приложениям из приложения VPN: переполнение лимитов (count) и недоступные итоги (причина: код сбоя)
-                     "collect_policy_applied", "collect_failed", "vpn_net_overflow", "vpn_stats_unavailable")
+                     "collect_policy_applied", "collect_failed", "vpn_net_overflow", "vpn_stats_unavailable",
+                     # ADR-017 п. 5 (связь): право не выдано (причина: call_log | sms | phone_state), запрос журнала упал (call_log | sms),
+                     # запасной путь звонков по состоянию телефона (причина: phone_state_listening | register_failed)
+                     "comms_permission", "comms_query_failed", "comms_fallback")
 
 
 class AgentEvent(_Event):

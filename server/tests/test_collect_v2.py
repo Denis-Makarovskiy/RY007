@@ -719,3 +719,19 @@ def test_agent_events_adr017_accepted():
     from ry007.schemas import AGENT_EVENT_NAMES
     for name in ("collect_policy_applied", "collect_failed", "vpn_net_overflow", "vpn_stats_unavailable"):
         assert name in AGENT_EVENT_NAMES
+
+
+def test_comms_agent_events_accepted_and_classified(env, device):
+    """ADR-017 п. 5: имена событий связи принимаются; право и сбой запроса - сбой с причиной, запасной путь - не сбой."""
+    from ry007.schemas import AGENT_EVENT_NAMES
+    for name in ("comms_permission", "comms_query_failed", "comms_fallback"):
+        assert name in AGENT_EVENT_NAMES
+    ev = lambda name, reason: {"type": "agent_event", "occurred_at": T, "name": name, "reason": reason}
+    ing(env, device, [ev("comms_permission", "call_log"), ev("comms_query_failed", "sms"), ev("comms_fallback", "phone_state_listening")])
+    failures = fe(env, "agent", "failure")
+    assert failures.get("comms_permission:call_log") == 1
+    assert failures.get("comms_query_failed:sms") == 1
+    assert "comms_fallback:phone_state_listening" not in failures
+    assert fe(env, "agent", "success").get("comms_fallback:phone_state_listening") == 1
+    post_ok = post(env, device, [ev("comms_permission", "phone_state")])
+    assert post_ok.status_code == 202

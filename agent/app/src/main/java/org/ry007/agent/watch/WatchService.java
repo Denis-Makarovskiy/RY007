@@ -40,6 +40,7 @@ public class WatchService extends Service {
     private HandlerThread thread;
     private final BroadcastReceiver lifecycleReceiver = new org.ry007.agent.sched.LifecycleReceiver();
     private NetworkWatcher networkWatcher;
+    private CallStateWatcher callWatcher;
     private Handler handler;
     private long cursor;
     private boolean screenOn = true;
@@ -56,6 +57,7 @@ public class WatchService extends Service {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             Boot.tick(getApplicationContext());
+            if (callWatcher != null) callWatcher.ensure();   // ADR-017 п. 5: запасной путь звонков, если сбор связи включён
             handler.postDelayed(this, TICK_MS);
         }
     };
@@ -146,6 +148,7 @@ public class WatchService extends Service {
         }
         networkWatcher = new NetworkWatcher(agent, handler);
         networkWatcher.start();
+        callWatcher = new CallStateWatcher(agent, handler);
         handler.post(tick);
         if (screenOn) handler.post(poll);
     }
@@ -201,6 +204,7 @@ public class WatchService extends Service {
             unregisterReceiver(lifecycleReceiver);
         } catch (RuntimeException ignored) { /* не был зарегистрирован */ }
         if (networkWatcher != null) networkWatcher.stop();
+        if (callWatcher != null) handler.post(callWatcher::stop);
         if (thread != null) thread.quitSafely();
         super.onDestroy();
     }

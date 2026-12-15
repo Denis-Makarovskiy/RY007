@@ -146,8 +146,10 @@ _AGENT_INFO = {"measure_deferred", "vpn_route", "vpn_name_unknown", "vpn_uid_unk
                # ADR-015: какой источник дал точку (fused | network | gps | last); не сбой и не «успех функции»
                "location_fix",
                # ADR-017: сколько соединений не уложилось в лимиты учёта сети (данные неполные, но это не сбой)
-               "vpn_net_overflow"}
-_AGENT_REASON_KEPT = {"collect_policy_applied", "vpn_route", "vpn_config_applied", "vpn_install_ok", "agent_update_ok", "server_moved"}   # успех, у которого причина — часть смысла: name:reason
+               "vpn_net_overflow",
+               # ADR-017 п. 5: запасной путь звонков включён (phone_state_listening) - не сбой; зарегистрировать не удалось - register_failed
+               "comms_fallback"}
+_AGENT_REASON_KEPT = {"comms_fallback", "collect_policy_applied", "vpn_route", "vpn_config_applied", "vpn_install_ok", "agent_update_ok", "server_moved"}   # успех, у которого причина — часть смысла: name:reason
 # vpn_state: переход состояния приложения VPN; эти причины — «работает» (туннель, только меры, сервер лёг но меры идут), остальные — сбой
 VPN_STATE_OK = {"up", "controls_only", "open"}
 

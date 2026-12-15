@@ -66,9 +66,9 @@ public class RedFlagAccessibilityService extends AccessibilityService {
         try {
             AccessibilityServiceInfo info = getServiceInfo();
             if (info == null) return;
-            RedFlagsPolicy p = RedFlagRuntime.get(this).policy();
+            java.util.Set<String> pk = RedFlagRuntime.get(this).eventPackages();   // флажки и счётчики связи (ADR-017)
             // выключено или списка нет: слушаем только собственный пакет (то есть никого), а не «все приложения»
-            info.packageNames = p.enabled && !p.packages.isEmpty() ? p.packageList().toArray(new String[0]) : new String[]{getPackageName()};
+            info.packageNames = !pk.isEmpty() ? pk.toArray(new String[0]) : new String[]{getPackageName()};
             setServiceInfo(info);
         } catch (RuntimeException e) {
             AgentLog.e("a11y config", e);
@@ -80,11 +80,13 @@ public class RedFlagAccessibilityService extends AccessibilityService {
         try {
             if (event == null || event.getPackageName() == null) return;
             final String pkg = event.getPackageName().toString();
-            if (!RedFlagRuntime.get(this).watches(pkg)) return;
+            RedFlagRuntime rt = RedFlagRuntime.get(this);
+            if (!rt.accepts(pkg)) return;
             if (event.getEventType() == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
                 onNotificationEvent(pkg, event);   // не экран: без троттлинга и без getRootInActiveWindow
                 return;
             }
+            if (!rt.watches(pkg)) return;   // экран читаем только для красных флажков, не для счётчиков связи
             long now = android.os.SystemClock.elapsedRealtime();
             Long last = lastScan.get(pkg);
             if (last != null && now >= last && now - last < THROTTLE_MS) {
