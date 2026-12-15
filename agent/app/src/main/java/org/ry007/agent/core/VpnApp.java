@@ -16,6 +16,8 @@ public final class VpnApp {
     public static final int TX_APPLY = 1;
     public static final int TX_STATUS = 2;
     public static final int TX_STOP = 3;
+    public static final int TX_SET_COLLECT = 4;
+    public static final int TX_NET_USAGE = 5;
 
     private VpnApp() {}
 

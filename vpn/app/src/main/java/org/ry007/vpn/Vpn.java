@@ -107,7 +107,7 @@ final class Vpn {
     static String statusJson(Context c) {
         try {
             JSONObject o = new JSONObject().put("state", state).put("reason", reason).put("core", engine.available())
-                    .put("running", engine.running()).put("engine", engine.available() ? "xray" : "none");
+                    .put("running", engine.running()).put("collect_domains", collectDomains(c)).put("engine", engine.available() ? "xray" : "none");
             try {
                 ConfigVault.Stored st = vault(c).load();
                 if (st != null) {

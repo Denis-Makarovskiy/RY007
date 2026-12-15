@@ -65,6 +65,7 @@ public final class VpnSync {
             else agent.state.remove(K_STATUS_JSON);   // связи нет: «неизвестно», а не прошлое «работает»
             reportState(agent, st, raw[0] != null);
             reportConfigVersion(agent, st);
+            NetUsageSync.run(agent, raw[0]);   // сеть по приложениям: флаг сбора, итоги закрытых часов (ADR-017 п. 3)
         } else {
             agent.state.remove(K_STATUS_JSON);
         }
