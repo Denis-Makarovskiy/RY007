@@ -22,6 +22,9 @@ public final class GoCoreEngine implements CoreEngine {
     @Override public String controlStats() { return Xraycore.controlStats(); }
     @Override public String stopNote() { return Xraycore.stopNote(); }
 
+    @Override public void setCollectDomains(boolean on) { Xraycore.setCollectDomains(on); }
+    @Override public String takeNetUsage() { return Xraycore.takeNetUsage(); }
+
     @Override public void setUidResolver(final UidLookup lookup) {
         Xraycore.setUidResolver(new xraycore.UidResolver() {
             @Override public long ownerUid(String proto, String srcIp, long srcPort, String dstIp, long dstPort) {

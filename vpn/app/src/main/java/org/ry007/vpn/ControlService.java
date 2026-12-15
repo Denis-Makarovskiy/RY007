@@ -17,12 +17,18 @@ import org.ry007.vpn.core.VpnConfigVerifier;
  *   ({@link VpnConfigVerifier}): агенту доверяем только как почтальону, подпись сервера проверяется заново.
  * 2 status() -> JSON состояния (state, reason, core, running, engine, tunnel, config_version, stats).
  * 3 stop() -> "ok": остановить службу (VPN больше не нужен, always-on снят агентом).
+ * 4 setCollectDomains("1" | "0") -> "ok" | "bad_args": флаг сбора сети по приложениям (ADR-017 п. 3), его знает агент (политика
+ *   {@code device.collect}); хранится здесь, выключение стирает накопленное. Нет вызова — выключено.
+ * 5 takeNetUsage() -> JSON-массив итогов закрытых часов (ctl.HourStat) или код сбоя (core_unavailable | stats_failed);
+ *   итоги отдаются один раз и стираются. Открытый час не отдаётся.
  * Вызывающий проверяется по UID на каждой транзакции (пакет агента + закреплённый сертификат).
  */
 public final class ControlService extends Service {
     static final int TX_APPLY = 1;
     static final int TX_STATUS = 2;
     static final int TX_STOP = 3;
+    static final int TX_SET_COLLECT = 4;
+    static final int TX_NET_USAGE = 5;
 
     private final Binder binder = new Binder() {
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
@@ -40,6 +46,18 @@ public final class ControlService extends Service {
                 case TX_STOP:
                     Ry007VpnService.requestStop(ControlService.this);
                     reply.writeString(ApplyResult.OK);
+                    return true;
+                case TX_SET_COLLECT: {
+                    String v = data.readString();
+                    if (!"1".equals(v) && !"0".equals(v)) {
+                        reply.writeString("bad_args");
+                    } else {
+                        reply.writeString(Vpn.setCollectDomains(ControlService.this, "1".equals(v)) ? ApplyResult.OK : ApplyResult.STORE_FAILED);
+                    }
+                    return true;
+                }
+                case TX_NET_USAGE:
+                    reply.writeString(Vpn.takeNetUsage());
                     return true;
                 default:
                     return false;

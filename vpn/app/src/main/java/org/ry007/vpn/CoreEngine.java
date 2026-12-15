@@ -35,6 +35,12 @@ public interface CoreEngine {
 
     String stopNote();
 
+    /** Учёт сети по приложениям и часам (ADR-017 п. 3): включить или выключить (выключение стирает накопленное). */
+    void setCollectDomains(boolean on);
+
+    /** Итоги закрытых часов одним JSON-массивом (ctl.HourStat), с удалением из памяти ядра; открытый час не отдаётся. "[]" — нет. */
+    String takeNetUsage();
+
     void setUidResolver(UidLookup lookup);
 
     /** Что Java даёт ядру для определения владельца соединения. */

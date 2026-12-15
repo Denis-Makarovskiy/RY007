@@ -70,6 +70,7 @@ public final class Ry007VpnService extends VpnService {
         thread.start();
         h = new Handler(thread.getLooper());
         Vpn.engine.setUidResolver(new UidLookupImpl(this));
+        Vpn.applyCollectDomains(this);
         instance = this;
         foreground();
     }
@@ -135,6 +136,7 @@ public final class Ry007VpnService extends VpnService {
         }
         VpnConfig cfg = r.config;
         core.setServerTime(cfg.serverTimeMs);
+        Vpn.applyCollectDomains(this);
         try {
             if (core.running() && applied != null && sameTunnel(applied, cfg)) {
                 core.setControls(cfg.goControlsJson());   // горячая замена мер: туннель не пересоздаётся
