@@ -198,7 +198,7 @@ public final class Ry007VpnService extends VpnService {
         openSince = 0;
         openRestarts = 0;
         nextRestartAt = 0;
-        Vpn.setOpenDiag(null, 0, 0);
+        Vpn.setOpenDiag(0L, 0, totalRestarts);   // 0 — не в open
     }
 
     private static boolean sameTunnel(VpnConfig a, VpnConfig b) {
@@ -273,7 +273,7 @@ public final class Ry007VpnService extends VpnService {
                 openSince = now;
                 openRestarts = 0;
                 nextRestartAt = now + RESTART_DELAYS_MS[0];
-                Vpn.setOpenDiag(openSince, openRestarts, 0);
+                Vpn.setOpenDiag(openSince, openRestarts, totalRestarts);
                 Vpn.setState("open", "server_unreachable");
             }
         }
