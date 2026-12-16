@@ -14,7 +14,7 @@ from ry007.db import Database
 
 T0 = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
 HOST = "vpn.example.invalid"
-CFG = vpn_probe.Config(((HOST, 443), (HOST, 8444)), "camouflage.example.invalid")
+CFG = vpn_probe.Config(((HOST, 443, "camouflage.example.invalid"), (HOST, 8444, "camouflage.example.invalid")))
 CHAT = 111
 
 
@@ -82,9 +82,32 @@ def test_config_parsing() -> None:
     assert vpn_probe.Config.from_env({}) is None
     assert vpn_probe.Config.from_env({"RY007_VPN_PROBE_TARGETS": f"{HOST}:443"}) is None   # нет SNI
     c = vpn_probe.Config.from_env({"RY007_VPN_PROBE_TARGETS": f"{HOST}:443, {HOST}:8444", "RY007_VPN_PROBE_SNI": "a.example.invalid"})
-    assert c.targets == ((HOST, 443), (HOST, 8444))
+    assert c.targets == ((HOST, 443, "a.example.invalid"), (HOST, 8444, "a.example.invalid"))
     with pytest.raises(ValueError):
         vpn_probe.Config.from_env({"RY007_VPN_PROBE_TARGETS": "nohost", "RY007_VPN_PROBE_SNI": "a"})
+
+
+def test_config_per_target_sni() -> None:
+    """У входов Reality разные serverNames: у каждой точки свой SNI, общий — для точек без своего."""
+    c = vpn_probe.Config.from_env({"RY007_VPN_PROBE_TARGETS": f"{HOST}:443=a.example.invalid,{HOST}:8444=b.example.invalid"})
+    assert c.targets == ((HOST, 443, "a.example.invalid"), (HOST, 8444, "b.example.invalid"))
+    c = vpn_probe.Config.from_env({"RY007_VPN_PROBE_TARGETS": f"{HOST}:443,{HOST}:8444=b.example.invalid",
+                                   "RY007_VPN_PROBE_SNI": "a.example.invalid"})
+    assert c.targets == ((HOST, 443, "a.example.invalid"), (HOST, 8444, "b.example.invalid"))
+    with pytest.raises(ValueError):   # одна точка со своим SNI, у другой нет ни своего, ни общего
+        vpn_probe.Config.from_env({"RY007_VPN_PROBE_TARGETS": f"{HOST}:443,{HOST}:8444=b.example.invalid"})
+
+
+def test_probe_uses_each_target_sni() -> None:
+    seen = []
+    cfg = vpn_probe.Config(((HOST, 443, "a.example.invalid"), (HOST, 8444, "b.example.invalid")))
+    vpn_probe.probe_all(cfg, lambda h, p, sni, t: (seen.append(sni), ("ok", 1, True))[1])
+    assert seen == ["a.example.invalid", "b.example.invalid"]
+
+
+def test_cert_mismatch_still_counts_as_path_up() -> None:
+    """Клиенты Reality сертификат не проверяют; имя сайта за входом может не совпадать — путь при этом есть."""
+    assert vpn_probe.Result("ep1", "tls_verify", 10, True).up
 
 
 def test_not_configured_exits_quietly(monkeypatch, caplog) -> None:
@@ -210,7 +233,7 @@ def test_retention_30_days(w) -> None:
 def test_removed_endpoint_state_dropped(w) -> None:
     w.down(8444)
     w.at(0)
-    one = vpn_probe.Config(((HOST, 443),), CFG.sni)
+    one = vpn_probe.Config(((HOST, 443, "camouflage.example.invalid"),))
     with clock.frozen(T0 + timedelta(minutes=2)):
         vpn_probe.run_once(w.db, one, (CHAT,), w.sender, w.connector)
     with w.db.read() as con:
