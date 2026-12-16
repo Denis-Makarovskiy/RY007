@@ -32,8 +32,8 @@ DOWN_ALERT_MINUTES = 10                     # RY007-ASSUMPTION: лежат вс�
 PARTIAL_ALERT_MINUTES = 30                  # RY007-ASSUMPTION: одна точка лежит дольше 30 минут при живых остальных -> сообщение
 RETENTION_DAYS = 30                         # события vpn_server старше удаляются в том же проходе (общей очистки feature_event нет)
 ALL = "_all"
-# Путь до сервера работает: рукопожатие прошло (ok) либо ответил TLS-сервер, но сертификат не подошёл (tls_verify).
-UP_CODES = ("ok", "tls_verify")
+# Путь до сервера работает только при полном рукопожатии: Reality отдаёт настоящий сертификат сайта-маскировки, чужой сертификат (tls_verify) — подмена по пути, это сбой.
+UP_CODES = ("ok",)
 CODES = ("ok", "timeout", "refused", "unreachable", "reset", "tls", "tls_verify", "dns", "other")
 
 
