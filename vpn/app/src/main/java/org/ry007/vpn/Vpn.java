@@ -19,6 +19,12 @@ final class Vpn {
     private static volatile String state = "stopped";
     private static volatile String reason = "";
     private static volatile long sinceServerMs;
+    // Диагностика пробы сервера (ADR-008): код последней неудачи, текущая точка входа, перезапуски ядра в open
+    private static volatile String probeError;
+    private static volatile String endpoint;
+    private static volatile long openSinceElapsed;   // elapsedRealtime перехода в open; 0 — не в open
+    private static volatile int openRestarts;
+    private static volatile int restartsTotal;
 
     private Vpn() {}
 
@@ -93,6 +99,21 @@ final class Vpn {
         return false;
     }
 
+    static void setProbeError(String code) {
+        probeError = code;
+    }
+
+    static void setEndpoint(String id) {
+        endpoint = id;
+    }
+
+    /** @param sinceElapsed elapsedRealtime начала open (0 — не open) */
+    static void setOpenDiag(long sinceElapsed, int restarts, int total) {
+        openSinceElapsed = sinceElapsed;
+        openRestarts = restarts;
+        restartsTotal = total;
+    }
+
     /** Состояние: stopped | starting | up | controls_only | open (сервер недоступен, меры работают) | error. «unknown» — нет данных. */
     static synchronized void setState(String s, String r) {
         state = s;
@@ -115,6 +136,14 @@ final class Vpn {
                     if (r.ok()) o.put("config_version", r.config.contentVersion).put("tunnel", r.config.hasTunnel());
                 }
             } catch (Exception ignore) { /* без конфигурации в ответе */ }
+            String pe = probeError, ep = endpoint;
+            if (pe != null) o.put("probe_error", pe);   // нет поля — последняя проба удалась или ещё не было
+            if (ep != null) o.put("endpoint", ep);
+            long since = openSinceElapsed;
+            if (since > 0 && "open".equals(state)) {
+                o.put("open_restarts", openRestarts).put("restarts_total", restartsTotal)
+                        .put("open_seconds", Math.max(0L, (android.os.SystemClock.elapsedRealtime() - since) / 1000L));
+            }
             try {
                 o.put("stats", new JSONObject(engine.controlStats()));
             } catch (Exception ignore) {

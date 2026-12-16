@@ -241,4 +241,21 @@ public class VpnAppLinkTest {
         assertFalse("неизвестное время простоя не посылается", unknown.has("down_seconds"));
         assertNotNull(unknown.getString("engine"));
     }
+
+    @Test
+    public void openDiagnosticsAreParsedStrictlyAndForwarded() throws Exception {
+        VpnStatus st = status("open", "server_unreachable", true, true,
+                ",\"probe_error\":\"timeout\",\"endpoint\":\"ep-a\",\"open_restarts\":2,\"open_seconds\":700");
+        assertEquals(VpnStatus.OPEN_UNREACHABLE, st.eventReason());
+        JSONObject b = SignalEvents.vpnBlock("app", true, st, 0);
+        assertEquals("timeout", b.getString("probe_error"));
+        assertEquals("ep-a", b.getString("endpoint"));
+        assertEquals(2, b.getInt("open_restarts"));
+        assertEquals(700, b.getInt("open_seconds"));
+        VpnStatus bad = status("open", "server_unreachable", true, true,
+                ",\"probe_error\":\"Bad Text!\",\"endpoint\":\"a b\",\"open_restarts\":-5,\"open_seconds\":-1");
+        JSONObject bb = SignalEvents.vpnBlock("app", true, bad, 0);
+        assertFalse(bb.has("probe_error") || bb.has("endpoint") || bb.has("open_restarts") || bb.has("open_seconds"));
+        assertFalse("старое приложение VPN: полей нет", SignalEvents.vpnBlock("app", true, up(), 0).has("open_seconds"));
+    }
 }

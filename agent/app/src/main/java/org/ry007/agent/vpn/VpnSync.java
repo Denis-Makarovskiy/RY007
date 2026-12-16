@@ -118,6 +118,8 @@ public final class VpnSync {
         if (code.equals(agent.state.get(K_LAST_REASON))) return;
         agent.state.put(K_LAST_REASON, code);
         agent.event("vpn_state", code, 1);
+        // Переход в open по недоступному серверу: отдельно причина последней пробы (timeout, refused, tls...), если она известна
+        if (linkOk && VpnStatus.OPEN_UNREACHABLE.equals(code) && !st.probeError.isEmpty()) agent.event("vpn_probe_error", st.probeError, 1);
     }
 
     /** Новая принятая версия конфигурации — событие успеха {@code vpn_config_applied}. */
