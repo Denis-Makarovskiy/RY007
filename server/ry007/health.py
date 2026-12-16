@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location", "advice", "collect")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location", "advice", "collect", "vpn_server")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
@@ -29,6 +29,8 @@ COLLECT_DAY_FROM, COLLECT_DAY_TO = 8, 23   # RY007-ASSUMPTION: «днём» — 
 COLLECT_DUPES_MIN_EVENTS = 50      # меньше событий за сутки — доля дублей ничего не значит
 COLLECT_DUPES_SHARE = 0.05         # больше 5% событий за сутки — дубли
 COLLECT_SILENCE_MIN_PAUSES = 4     # за неделю меньше пауз — доля ничего не значит (RY007-ASSUMPTION)
+VPN_SERVER_DOWN_MINUTES = 10       # монитор на сервере: все точки VPN недоступны с сервера дольше 10 минут -> флажок нам (ADR-008, 16.12.2026)
+VPN_PROBE_STALE_MINUTES = 15       # монитор не отмечался дольше (таймер раз в 2 минуты): «неизвестно», а не «всё хорошо» (RY007-ASSUMPTION)
 VPN_STATE_FRESH_HOURS = 2          # свежее device_state: старее — «неизвестно», флажком молчащего устройства занимается silent_devices
 
 
@@ -99,6 +101,7 @@ def summary(con: sqlite3.Connection, since: datetime | None = None, unknown_afte
                             for st in ("pending", "held", "sending", "sent", "dead")}
     out["miniapp"] = _miniapp_usage(out["features"]["miniapp"])
     out["vpn"] = _vpn_summary(con)
+    out["vpn_server"] = vpn_server_summary(con)
     out["frp"] = frp_summary(con)
     from . import redflags
     out["red_flags"] = {**out["features"]["red_flags"], **redflags.fleet(con)}   # ADR-013
@@ -234,6 +237,33 @@ def _vpn_summary(con: sqlite3.Connection) -> dict:
             "down_long": sum(1 for it in items if _vpn_down_long(it))}
 
 
+def vpn_server_summary(con: sqlite3.Connection) -> dict:
+    """ADR-008: проба с сервера RY007 до точек VPN. `known=False` — монитор не настроен или давно не отмечался («неизвестно»)."""
+    now = clock.now()
+    row = con.execute("SELECT * FROM vpn_probe_state WHERE label='_all'").fetchone()
+    day = clock.iso(now - timedelta(hours=24))
+    fails = con.execute("SELECT COALESCE(SUM(count),0) FROM feature_event WHERE feature='vpn_server' AND outcome='failure' AND created_at>=?",
+                        (day,)).fetchone()[0]
+    if row is None:
+        return {"known": False, "last_ok_at": None, "down_since": None, "failing_endpoints": [], "failures_24h": fails}
+    stale = row["last_run_at"] is None or clock.parse_iso(row["last_run_at"]) < now - timedelta(minutes=VPN_PROBE_STALE_MINUTES)
+    failing = [r["label"] + ":" + (r["last_code"] or "?") for r in con.execute(
+        "SELECT label, last_code FROM vpn_probe_state WHERE label<>'_all' AND first_fail_at IS NOT NULL ORDER BY label")]
+    return {"known": not stale, "last_run_at": row["last_run_at"], "last_ok_at": row["last_ok_at"],
+            "down_since": row["first_fail_at"], "failing_endpoints": failing, "failures_24h": fails}
+
+
+def vpn_server_flags(con: sqlite3.Connection) -> list[str]:
+    """`vpn_server_down_long` (все точки недоступны с сервера 10 минут и больше), `vpn_probe_stale` (монитор настроен, но не отмечается)."""
+    s = vpn_server_summary(con)
+    out = []
+    if s["down_since"] and clock.now() - clock.parse_iso(s["down_since"]) >= timedelta(minutes=VPN_SERVER_DOWN_MINUTES):
+        out.append("vpn_server_down_long")
+    if s.get("last_run_at") is not None and not s["known"]:
+        out.append("vpn_probe_stale")
+    return out
+
+
 def _miniapp_usage(item: dict) -> dict:
     """Использование Mini App из событий интерфейса: открытия экранов, меры, брошенные формы, ошибки по кодам."""
     ok = item["success_reasons"]
@@ -341,6 +371,7 @@ def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]
         result.append("notifications_dead")
     if any(_vpn_down_long(it) for it in vpn_devices(con)):
         result.append("vpn_down_long")
+    result.extend(vpn_server_flags(con))
     if frp_bad_long(con, env_configured=frp_configured):
         result.append("frp_not_active")
     if access_code_pending_long(con):

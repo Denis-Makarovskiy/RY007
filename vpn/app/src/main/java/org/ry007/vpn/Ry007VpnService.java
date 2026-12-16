@@ -13,6 +13,7 @@ import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
 
 import org.ry007.vpn.core.ConfigVault;
+import org.ry007.vpn.core.ProbeError;
 import org.ry007.vpn.core.VpnConfig;
 import org.ry007.vpn.core.VpnConfigVerifier;
 
@@ -20,8 +21,8 @@ import org.ry007.vpn.core.VpnConfigVerifier;
  * Служба VPN (скелет карточки S1E-VPN-APP, ADR-008). Что делает: берёт последнюю проверенную конфигурацию из хранилища,
  * поднимает tun, запускает ядро (туннель до сервера + наш обработчик соединений), следит за здоровьем сервера (проба: три
  * сбоя подряд — fail-open, соединения идут напрямую, меры продолжают работать) и закрывает соединения на границах окон связи.
- * Чего ещё нет (следующие карточки): автомат состояний с паузами и защитой от падений, ротация точек входа по сбоям,
- * учёт трафика, отправка состояния агентом, уведомление на Android 13+ без разрешения.
+ * Пока сервер недоступен (open), ядро пересоздаётся на следующей точке входа с нарастающими паузами ({@link #RESTART_DELAYS_MS}).
+ * Чего ещё нет (следующие карточки): автомат состояний с паузами и защитой от падений, учёт трафика, отправка состояния агентом, уведомление на Android 13+ без разрешения.
  * Устройство-владелец включает службу как always-on; приложение само себя и агент исключает из tun.
  */
 public final class Ry007VpnService extends VpnService {
@@ -32,6 +33,10 @@ public final class Ry007VpnService extends VpnService {
     static final String PROBE_URL = "https://www.gstatic.com/generate_204";
     private static final int PROBE_FAILS_TO_OPEN = 3;
     private static final long PROBE_EVERY_MS = 30_000L;
+    // Открытое состояние: когда пересоздавать ядро на следующей точке входа. Первый раз через 90 с после перехода в open, затем
+    // через 2, 5, 10 минут после предыдущего перезапуска, дальше каждые 15 минут (последний элемент повторяется).
+    static final long[] RESTART_DELAYS_MS = {90_000L, 120_000L, 300_000L, 600_000L, 900_000L};
+    private static final long PROBE_AFTER_RESTART_MS = 5_000L;   // после перезапуска проверяем скоро, не ждём 30 с
 
     private HandlerThread thread;
     private Handler h;
@@ -40,6 +45,12 @@ public final class Ry007VpnService extends VpnService {
     private int endpointIndex;
     private int probeFails;
     private boolean serverUp = true;
+    private long openSince;          // elapsedRealtime перехода в open; 0 — сервер доступен
+    private long nextRestartAt;      // elapsedRealtime, не раньше которого пересоздаём ядро
+    private int openRestarts;        // перезапусков с начала текущего open
+    private int totalRestarts;       // перезапусков с запуска службы
+    private volatile boolean reconcilePending;   // замена конфигурации ещё в очереди: перезапуск по сбою её не опережает
+    private final Runnable tickRunnable = this::tick;
 
     private static volatile Ry007VpnService instance;
 
@@ -50,6 +61,7 @@ public final class Ry007VpnService extends VpnService {
     static void refresh(Context c) {
         Ry007VpnService s = instance;
         if (s == null || s.h == null) return;
+        s.reconcilePending = true;
         s.h.post(s::reconcile);
     }
 
@@ -76,6 +88,7 @@ public final class Ry007VpnService extends VpnService {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        reconcilePending = true;
         h.post(this::reconcile);
         return START_STICKY;
     }
@@ -116,6 +129,7 @@ public final class Ry007VpnService extends VpnService {
 
     /** Приводит службу в соответствие с хранилищем. Идемпотентно. */
     private void reconcile() {
+        reconcilePending = false;
         ConfigVault.Stored st = Vpn.vault(this).load();
         if (st == null) {
             teardown();
@@ -146,22 +160,45 @@ public final class Ry007VpnService extends VpnService {
             }
             teardown();
             Vpn.setState("starting", "");
-            tun = buildTun(cfg);
-            if (tun == null) {
+            if (!startCore(cfg)) {
                 Vpn.setState("error", "establish_null");
                 return;
             }
-            core.setControls(cfg.goControlsJson());
-            core.start(cfg.goParamsJson(endpointIndex), tun.getFd());
-            applied = cfg;
             probeFails = 0;
             serverUp = true;
+            clearOpen();
             Vpn.setState(cfg.hasTunnel() ? "up" : "controls_only", "");
             armTimers();
         } catch (Exception e) {
             teardown();
             Vpn.setState("error", "start_failed");
         }
+    }
+
+    /** Поднять tun и запустить ядро на текущей точке входа ({@link #endpointIndex}). false — tun не создан. Исключения наружу. */
+    private boolean startCore(VpnConfig cfg) throws Exception {
+        CoreEngine core = Vpn.engine;
+        tun = buildTun(cfg);
+        if (tun == null) return false;
+        core.setControls(cfg.goControlsJson());
+        core.start(cfg.goParamsJson(endpointIndex), tun.getFd());
+        applied = cfg;
+        Vpn.setEndpoint(endpointId(cfg));
+        return true;
+    }
+
+    private String endpointId(VpnConfig cfg) {
+        if (cfg == null || cfg.endpoints.isEmpty()) return null;
+        int i = Math.floorMod(endpointIndex, cfg.endpoints.size());
+        String tag = cfg.endpoints.get(i).tag;
+        return tag != null && tag.matches("^[A-Za-z0-9_-]{1,32}$") ? tag : String.valueOf(i);   // негодный тег — номер
+    }
+
+    private void clearOpen() {
+        openSince = 0;
+        openRestarts = 0;
+        nextRestartAt = 0;
+        Vpn.setOpenDiag(0L, 0, totalRestarts);   // 0 — не в open
     }
 
     private static boolean sameTunnel(VpnConfig a, VpnConfig b) {
@@ -187,8 +224,8 @@ public final class Ry007VpnService extends VpnService {
     }
 
     private void armTimers() {
-        h.removeCallbacks(this::tick);
-        h.post(this::tick);
+        h.removeCallbacks(tickRunnable);
+        h.post(tickRunnable);
     }
 
     /** Минутный и граничный тик: закрыть соединения закрывшихся окон, проверить сервер. */
@@ -199,8 +236,11 @@ public final class Ry007VpnService extends VpnService {
         long edge = core.nextWindowEdgeInMs();
         long next = PROBE_EVERY_MS;
         if (edge > 0 && edge < next) next = edge + 50;   // граница окна: закрываем соединения ровно в момент закрытия
-        if (applied != null && applied.hasTunnel()) probeServer(core);
-        h.postDelayed(this::tick, next);
+        if (applied != null && applied.hasTunnel()) {
+            probeServer(core);
+            if (!serverUp && maybeRestartOnNextEndpoint(core)) next = PROBE_AFTER_RESTART_MS + 50;
+        }
+        h.postDelayed(tickRunnable, next);
     }
 
     private long lastProbe;
@@ -210,19 +250,69 @@ public final class Ry007VpnService extends VpnService {
         if (now - lastProbe < PROBE_EVERY_MS) return;
         lastProbe = now;
         boolean ok;
+        String err = null;
         try {
-            ok = core.probe(PROBE_URL, 8) > 0;   // через точку входа: достижимость сервера и выход в интернет с его стороны
+            int code = core.probe(PROBE_URL, 8);   // через точку входа: достижимость сервера и выход в интернет с его стороны
+            ok = code > 0;
+            if (!ok) err = ProbeError.classify(null, code);
         } catch (Exception e) {
             ok = false;
+            err = ProbeError.classify(e.getMessage(), 0);   // причина сбоя: код вместо текста ошибки (без адресов)
         }
         probeFails = ok ? 0 : probeFails + 1;
         boolean up = probeFails < PROBE_FAILS_TO_OPEN;
+        if (!ok) Vpn.setProbeError(err);
+        else Vpn.setProbeError(null);
         if (up != serverUp) {
             serverUp = up;
             core.setServerUp(up);   // fail-open: соединения идут напрямую, меры работают
-            Vpn.setState(up ? "up" : "open", up ? "" : "server_unreachable");
-            if (!up) endpointIndex++;   // следующая точка входа при следующем запуске (ротация: полноценно — следующая карточка)
+            if (up) {
+                clearOpen();   // вернулись: паузы перезапуска сбрасываем
+                Vpn.setState("up", "");
+            } else {
+                openSince = now;
+                openRestarts = 0;
+                nextRestartAt = now + RESTART_DELAYS_MS[0];
+                Vpn.setOpenDiag(openSince, openRestarts, totalRestarts);
+                Vpn.setState("open", "server_unreachable");
+            }
         }
+        if (!serverUp) Vpn.setOpenDiag(openSince, openRestarts, totalRestarts);
+    }
+
+    /**
+     * Сервер недоступен (open): по расписанию {@link #RESTART_DELAYS_MS} пересоздать ядро на следующей точке входа. Пока идёт
+     * перезапуск, служба остаётся в open (соединения напрямую, меры действуют: controls и серверное время живут в ядре отдельно
+     * от экземпляра Xray); «up» объявляет только успешная проба. true — перезапуск сделан (пробу ждём скоро).
+     */
+    private boolean maybeRestartOnNextEndpoint(CoreEngine core) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (serverUp || openSince == 0 || now < nextRestartAt || reconcilePending || applied == null) return false;
+        VpnConfig cfg = applied;
+        try {
+            if (core.running()) core.stop();   // сначала ядро, потом tun, как в teardown
+        } catch (Exception ignore) { /* итог в stopNote() */ }
+        closeTun();
+        endpointIndex = Math.floorMod(endpointIndex + 1, cfg.endpoints.size());
+        openRestarts++;
+        totalRestarts++;
+        nextRestartAt = now + RESTART_DELAYS_MS[Math.min(openRestarts, RESTART_DELAYS_MS.length - 1)];
+        try {
+            if (!startCore(cfg)) throw new IllegalStateException("establish_null");
+            core.setServerUp(false);   // остаёмся в open: «up» только после успешной пробы
+            probeFails = PROBE_FAILS_TO_OPEN;
+            lastProbe = now - PROBE_EVERY_MS + PROBE_AFTER_RESTART_MS;
+            Vpn.setState("open", "server_unreachable");
+            Vpn.setOpenDiag(openSince, openRestarts, totalRestarts);
+        } catch (Exception e) {
+            teardown();
+            Vpn.setState("error", "restart_failed");
+            clearOpen();
+            reconcilePending = true;
+            h.postDelayed(this::reconcile, 10_000L);   // обычный путь поднимет службу заново
+            return false;
+        }
+        return true;
     }
 
     private void teardown() {
@@ -230,12 +320,19 @@ public final class Ry007VpnService extends VpnService {
         try {
             if (core.running()) core.stop();   // порядок: сначала ядро, потом tun (ADR Pipidaster: гасим стек до закрытия дескриптора)
         } catch (Exception ignore) { /* итог в stopNote() */ }
+        closeTun();
+        applied = null;
+        clearOpen();
+        Vpn.setEndpoint(null);
+        Vpn.setProbeError(null);
+    }
+
+    private void closeTun() {
         if (tun != null) {
             try {
                 tun.close();
             } catch (Exception ignore) { /* уже закрыт */ }
             tun = null;
         }
-        applied = null;
     }
 }

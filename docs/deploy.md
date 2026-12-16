@@ -150,6 +150,25 @@ sudo systemctl start ry007-backup.service && ls -l /var/backups/ry007
 
 Журналы: `journalctl -u ry007-web`, `-u ry007-bot`, `-u ry007-backup`; nginx: `/var/log/nginx/ry007.access.log`, `ry007.error.log`. Токены в журналы не пишутся (клиент `httpx` приглушён, `Authorization` nginx не логирует). Ротацию nginx-логов делает общая настройка сервера (`logrotate`): убедитесь, что `ry007.*.log` под неё попадают.
 
+## 7а. Монитор VPN с сервера (ADR-008)
+
+Раз в 2 минуты сервер RY007 сам проверяет точки входа VPN: TCP-подключение и TLS-рукопожатие с SNI маскировки Reality (Reality отдаёт чужих клиентов настоящему сайту, поэтому успешное рукопожатие значит «путь до VPN-сервера работает целиком»). Так мы отличаем «VPN-сервер недоступен всем» от «недоступен только с телефона».
+
+```
+# 1. Только на сервере (sudoedit /etc/ry007/ry007.env), настоящие значения в git не попадают:
+#    RY007_VPN_PROBE_TARGETS=<хост точки 1>:443,<хост точки 2>:8444
+#    RY007_VPN_PROBE_SNI=<имя сайта-маскировки Reality>
+# 2. Юниты и запуск:
+sudo install -m 0644 /opt/ry007/app/deploy/systemd/ry007-vpn-probe.service /opt/ry007/app/deploy/systemd/ry007-vpn-probe.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now ry007-vpn-probe.timer
+sudo systemctl start ry007-vpn-probe.service; sudo journalctl -u ry007-vpn-probe -n 5 --no-pager
+```
+
+Переменные не заданы: проход молча выходит («не настроено»). Таблица `vpn_probe_state` создаётся миграцией при первом проходе.
+
+Как читать. В журнале строка `проба: ep1=ok/35мс ep2=timeout/5001мс`: `ep1`, `ep2` — точки по порядку в настройке (адреса в журнал и базу не пишутся). Коды: `ok`, `timeout`, `refused`, `unreachable`, `reset`, `tls`, `tls_verify` (сервер ответил, но сертификат не подошёл: подмена по пути или неверный SNI; считается сбоем), `dns`, `other`. «Недоступен» значит, что ни одна точка не прошла рукопожатие. Сообщения в Telegram уходят на `RY007_BOT_ALLOWED_TELEGRAM_IDS`: «недоступен» (все точки ≥ 10 минут, один раз), «снова доступен, перерыв N мин», «точка epN недоступна ≥ 30 минут» (одна точка при живых остальных). Не дошло до Telegram: повтор в следующем проходе. В «Здоровье функций» (`health-report.sh`): блок `vpn_server` (последний успех, лежащие точки, сбои за сутки; `known: false` значит «неизвестно»: монитор не настроен или не отмечался) и флажки `vpn_server_down_long`, `vpn_probe_stale`. События `vpn_server` старше 30 дней удаляются тем же проходом.
+
 ## 8. nginx, TLS и поддомен
 
 1. Убедитесь, что DNS-запись поддомена уже указывает на сервер: `getent hosts <ваш поддомен>`.

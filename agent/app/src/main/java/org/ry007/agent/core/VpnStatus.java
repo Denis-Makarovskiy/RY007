@@ -14,6 +14,8 @@ import java.util.TreeMap;
  */
 public final class VpnStatus {
     public static final String UNKNOWN = "unknown";
+    /** Код {@link #eventReason()} открытого состояния из-за недоступного сервера. */
+    public static final String OPEN_UNREACHABLE = "open_server_unreachable";
     private static final java.util.Set<String> STATES = new java.util.HashSet<>(java.util.Arrays.asList(
             "stopped", "starting", "up", "controls_only", "open", "error", UNKNOWN));
 
@@ -31,9 +33,17 @@ public final class VpnStatus {
     /** xray | none | unknown */
     public final String engine;
     public final Map<String, Long> stats;
+    /** Код последней неудачной пробы сервера [a-z_]{1,24}; пусто — последняя проба удалась или данных нет. */
+    public final String probeError;
+    /** Id текущей точки входа [A-Za-z0-9_-]{1,32}; пусто — неизвестно. */
+    public final String endpoint;
+    /** Перезапусков ядра с начала открытого состояния; -1 — неизвестно (старое приложение VPN или не open). */
+    public final int openRestarts;
+    /** Сколько секунд приложение в открытом состоянии; -1 — неизвестно. */
+    public final long openSeconds;
 
     private VpnStatus(String state, String reason, boolean core, boolean running, Boolean tunnel, String configVersion, String engine,
-                      Map<String, Long> stats) {
+                      Map<String, Long> stats, String probeError, String endpoint, int openRestarts, long openSeconds) {
         this.state = state;
         this.reason = reason;
         this.coreAvailable = core;
@@ -42,10 +52,14 @@ public final class VpnStatus {
         this.configVersion = configVersion;
         this.engine = engine;
         this.stats = Collections.unmodifiableMap(stats);
+        this.probeError = probeError;
+        this.endpoint = endpoint;
+        this.openRestarts = openRestarts;
+        this.openSeconds = openSeconds;
     }
 
     public static VpnStatus unknown() {
-        return new VpnStatus(UNKNOWN, "", false, false, null, "", UNKNOWN, new TreeMap<String, Long>());
+        return new VpnStatus(UNKNOWN, "", false, false, null, "", UNKNOWN, new TreeMap<String, Long>(), "", "", -1, -1);
     }
 
     /** Разбор ответа. Мусор, не-JSON, неизвестное состояние — {@link #unknown()}. */
@@ -71,7 +85,13 @@ public final class VpnStatus {
                     if (k.matches("^[a-z_]{1,24}$") && stats.size() < 32) stats.put(k, Math.max(0L, s.optLong(k, 0)));
                 }
             }
-            return new VpnStatus(st, reason, core, o.optBoolean("running", false), tunnel, ver, engine, stats);
+            String pe = o.optString("probe_error", "");
+            if (!pe.matches("^[a-z_]{1,24}$")) pe = "";
+            String ep = o.optString("endpoint", "");
+            if (!ep.matches("^[A-Za-z0-9_-]{1,32}$")) ep = "";
+            int restarts = o.has("open_restarts") ? (int) Math.max(-1L, Math.min(100000L, o.optLong("open_restarts", -1))) : -1;
+            long openSec = o.has("open_seconds") ? Math.max(-1L, Math.min(31_536_000L, o.optLong("open_seconds", -1))) : -1;
+            return new VpnStatus(st, reason, core, o.optBoolean("running", false), tunnel, ver, engine, stats, pe, ep, restarts, openSec);
         } catch (JSONException e) {
             return unknown();
         }

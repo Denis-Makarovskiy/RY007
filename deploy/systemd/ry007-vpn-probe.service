@@ -1,0 +1,20 @@
+[Unit]
+Description=RY007 проба доступности VPN-сервера с сервера (ADR-008)
+
+[Service]
+Type=oneshot
+User=ry007
+Group=ry007
+EnvironmentFile=/etc/ry007/ry007.env
+Environment=PYTHONPATH=/opt/ry007/app/server
+ExecStart=/opt/ry007/venv/bin/python -m ry007.vpn_probe
+WorkingDirectory=/opt/ry007/app/server
+SyslogIdentifier=ry007-vpn-probe
+TimeoutStartSec=90
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+ReadWritePaths=/var/lib/ry007
+ReadOnlyPaths=/opt/ry007 /etc/ry007

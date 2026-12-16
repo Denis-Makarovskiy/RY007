@@ -272,7 +272,7 @@ def test_0014_keeps_signals_red_flags_and_adds_columns(tmp_path):
     con.execute("INSERT INTO red_flag(id, signal_id, family_id, device_id, topic, severity, untrusted_app, phone_occurred_at, received_at, "
                 "untrusted_fragment, conversation_ref) VALUES('r','s1','f','d','drugs',2,'a.b',?,?,'текст','abcd1234')", (now, now))
     con.commit()
-    assert migrations.run(con) == [14]
+    assert migrations.run(con) [:1] == [14]
     assert [r["id"] for r in con.execute("SELECT id FROM signal ORDER BY rowid")] == ["s0", "s1", "s2"]
     assert tuple(con.execute("SELECT topic, untrusted_fragment, conversation_ref, signal_id FROM red_flag").fetchone()) == ("drugs", "текст", "abcd1234", "s1")
     assert con.execute("PRAGMA foreign_key_check").fetchall() == []

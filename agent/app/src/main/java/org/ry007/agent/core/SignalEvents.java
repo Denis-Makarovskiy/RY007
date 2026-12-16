@@ -66,6 +66,10 @@ public final class SignalEvents {
             if (!st.reason.isEmpty()) o.put("reason", st.reason);
             if (!st.configVersion.isEmpty()) o.put("config_version", st.configVersion);
             if (downSeconds >= 0) o.put("down_seconds", Math.min(downSeconds, 31_536_000L));
+            if (!st.probeError.isEmpty()) o.put("probe_error", st.probeError);   // неизвестно — поля нет
+            if (!st.endpoint.isEmpty()) o.put("endpoint", st.endpoint);
+            if (st.openRestarts >= 0) o.put("open_restarts", st.openRestarts);
+            if (st.openSeconds >= 0) o.put("open_seconds", st.openSeconds);
             String v = cut(appVersion, 40);
             if (appInstalled && v.matches("^[A-Za-z0-9._+-]+$")) o.put("app_version", v);
             return o;
