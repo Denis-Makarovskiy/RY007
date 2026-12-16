@@ -184,6 +184,12 @@ class VpnStateBlock(Strict):
     app_version: Text(40) | None = None   # версия приложения VPN; старый агент не шлёт — «неизвестно»
     # сколько секунд приложение VPN неисправно, пока оно нужно (по серверному времени агента); нет поля — неизвестно
     down_seconds: int | None = Field(default=None, ge=0, le=31_536_000)
+    # ADR-008, смена точки входа в открытом состоянии: код последней неудачной пробы (timeout | refused | ...), id текущей точки входа,
+    # сколько раз приложение пересоздавало ядро с начала открытого состояния и сколько секунд оно открыто; нет поля — неизвестно
+    probe_error: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,24}$")] | None = None
+    endpoint: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$")] | None = None
+    open_restarts: int | None = Field(default=None, ge=0, le=100000)
+    open_seconds: int | None = Field(default=None, ge=0, le=31_536_000)
 
 
 class RedFlagsStateBlock(Strict):
@@ -362,7 +368,7 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # S1F: приложение VPN org.ry007.vpn (ADR-008)
                      "vpn_state", "vpn_config_applied", "vpn_config_failed", "vpn_route",
                      "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_name_unknown", "vpn_uid_unknown",
-                     "vpn_internal_errors",
+                     "vpn_internal_errors", "vpn_probe_error",
                      # S3-RELEASE: установка и обновление APK приложения VPN и самого агента (причина: код сбоя или vNN)
                      "vpn_install_ok", "vpn_install_failed", "agent_update_ok", "agent_update_failed",
                      # ADR-009: смена ключа подписи и адреса сервера по подписанной политике

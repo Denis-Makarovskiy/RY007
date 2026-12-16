@@ -270,7 +270,29 @@ def test_device_state_vpn_block_is_stored_and_shown(env, device):
     assert _post(env, device, [_vpn_state()]).status_code == 202
     ds = _state(env, device["device_id"])["device_state"]
     assert ds["vpn"] == {"route": "app", "app_installed": True, "state": "up", "config_version": "9f2ab7c1d3e4", "engine": "xray",
-                         "reason": None, "down_seconds": None, "app_version": None}
+                         "reason": None, "down_seconds": None, "app_version": None, "probe_error": None, "endpoint": None,
+                         "open_restarts": None, "open_seconds": None}
+
+
+def test_device_state_vpn_block_open_diagnostics(env, device):
+    assert _post(env, device, [_vpn_state(state="open", reason="server_unreachable", probe_error="timeout", endpoint="ep-a",
+                                          open_restarts=2, open_seconds=700)]).status_code == 202
+    v = _state(env, device["device_id"])["device_state"]["vpn"]
+    assert (v["probe_error"], v["endpoint"], v["open_restarts"], v["open_seconds"]) == ("timeout", "ep-a", 2, 700)
+
+
+@pytest.mark.parametrize("bad", [{"probe_error": "Time Out"}, {"endpoint": "a b"}, {"open_restarts": -1}, {"open_seconds": -5}])
+def test_device_state_vpn_block_rejects_bad_open_fields(env, device, bad):
+    assert _post(env, device, [_vpn_state(**bad)]).status_code == 422
+
+
+def test_vpn_probe_error_event_accepted_and_not_failure(env, device):
+    ev = {"type": "agent_event", "occurred_at": T0, "name": "vpn_probe_error", "reason": "timeout"}
+    assert _post(env, device, [ev]).status_code == 202
+    with env.ctx.db.read() as con:
+        rows = con.execute("SELECT outcome, reason FROM feature_event WHERE feature='agent' AND reason LIKE 'vpn_probe_error%'").fetchall()
+    assert [(r["outcome"], r["reason"]) for r in rows] == [("success", "vpn_probe_error:timeout")]
+    assert _post(env, device, [{**ev, "reason": "Bad Reason!"}]).status_code == 422
 
 
 def test_device_state_without_vpn_block_is_unknown_not_ok(env, device):
