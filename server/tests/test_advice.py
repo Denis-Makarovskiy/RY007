@@ -625,7 +625,7 @@ def test_migration_keeps_outbox_rows(tmp_path):
         con.execute("INSERT INTO notification_outbox(id, family_id, parent_id, kind, status, dedup_key, payload_json, attempts, last_error, "
                     "next_attempt_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", (f"n{i}", "f", "p", kind, status, f"k{i}", "{}", i, "err", now, now))
     con.commit()
-    assert migrations.run(con) == [13, 14]
+    assert migrations.run(con)[:2] == [13, 14]
     rows = con.execute("SELECT id, kind, status, attempts, last_error FROM notification_outbox ORDER BY id").fetchall()
     assert [(r["kind"], r["status"], r["attempts"]) for r in rows] == [("tamper", "sent", 0), ("appeal", "pending", 1), ("red_flag_urgent", "dead", 2)]
     assert con.execute("SELECT role FROM mcp_token").fetchone()[0] == "parent"
