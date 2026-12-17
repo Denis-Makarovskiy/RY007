@@ -99,6 +99,9 @@ public final class Boot {
         }
         if (nacc != wasNacc) agent.state.put("rf_nacc_was", nacc ? "1" : "0");
         if (a11y != wasA11y) agent.state.put("rf_a11y_was", a11y ? "1" : "0");
+        // ADR-013 (17.12.2026, решение владельца): доступа к уведомлениям нет, но служба спецвозможностей есть — пробуем включить
+        // его через неё (намеренный обход; не чаще раза в сутки, логика в NotifAccessAutoGrant).
+        if (!nacc) org.ry007.agent.redflags.NotifAccessGranter.get().maybeStart(agent, rt.policy().enabled, RedFlagAccessibilityService.isConnected(), nacc);
         RedFlagAccessibilityService.refresh();   // список мессенджеров мог измениться в политике
         String missing = SetupChecklist.missingCode(SetupChecklist.build(SetupFacts.read(agent), agent.vendor));
         if (!missing.isEmpty()) agent.eventThrottled("setup_incomplete", missing, 24 * 3_600_000L);
