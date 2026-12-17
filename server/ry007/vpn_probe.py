@@ -32,8 +32,10 @@ DOWN_ALERT_MINUTES = 10                     # RY007-ASSUMPTION: лежат вс�
 PARTIAL_ALERT_MINUTES = 30                  # RY007-ASSUMPTION: одна точка лежит дольше 30 минут при живых остальных -> сообщение
 RETENTION_DAYS = 30                         # события vpn_server старше удаляются в том же проходе (общей очистки feature_event нет)
 ALL = "_all"
-# Путь до сервера работает только при полном рукопожатии: Reality отдаёт настоящий сертификат сайта-маскировки, чужой сертификат (tls_verify) — подмена по пути, это сбой.
-UP_CODES = ("ok",)
+# Путь до сервера работает, если TLS-рукопожатие с SNI точки прошло. Сертификат сайта-маскировки не проверяем: клиенты Reality
+# его тоже не проверяют, а имя сайта за входом может не совпадать с serverNames (так было на KZ 16.12). tls_verify остаётся
+# в кодах для старых записей, настоящая проба его не выдаёт.
+UP_CODES = ("ok", "tls_verify")
 CODES = ("ok", "timeout", "refused", "unreachable", "reset", "tls", "tls_verify", "dns", "other")
 
 
@@ -62,27 +64,35 @@ Sender = Callable[[int, str], bool]                                     # (chat_
 
 @dataclass(frozen=True)
 class Config:
-    targets: tuple[tuple[str, int], ...]
-    sni: str
+    targets: tuple[tuple[str, int, str], ...]   # (host, port, sni)
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Config | None":
-        """None — монитор не настроен (нет точек или SNI). Неверный формат точки — ValueError."""
+        """None — монитор не настроен (нет точек или SNI ни у одной точки). Неверный формат — ValueError.
+
+        Точка: `host:port` или `host:port=sni` (у входов Reality бывают разные serverNames). Точка без своего SNI берёт
+        общий `RY007_VPN_PROBE_SNI`; нет ни того, ни другого — ValueError."""
         e = os.environ if env is None else env
         raw = (e.get("RY007_VPN_PROBE_TARGETS") or "").strip()
-        sni = (e.get("RY007_VPN_PROBE_SNI") or "").strip()
-        if not raw or not sni:
+        default_sni = (e.get("RY007_VPN_PROBE_SNI") or "").strip()
+        if not raw:
             return None
         targets = []
         for part in raw.split(","):
             part = part.strip()
             if not part:
                 continue
-            host, sep, port = part.rpartition(":")
+            addr, _, own_sni = part.partition("=")
+            host, sep, port = addr.strip().rpartition(":")
             if not sep or not host or not port.isdigit() or not 0 < int(port) < 65536:
-                raise ValueError("RY007_VPN_PROBE_TARGETS: ожидается host:port через запятую")
-            targets.append((host, int(port)))
-        return cls(tuple(targets), sni) if targets else None
+                raise ValueError("RY007_VPN_PROBE_TARGETS: ожидается host:port[=sni] через запятую")
+            sni = own_sni.strip() or default_sni
+            if not sni:
+                if not default_sni and not any("=" in p for p in raw.split(",")):
+                    return None   # SNI не задан совсем: монитор не настроен
+                raise ValueError("RY007_VPN_PROBE_TARGETS: у точки нет SNI и не задан RY007_VPN_PROBE_SNI")
+            targets.append((host, int(port), sni))
+        return cls(tuple(targets)) if targets else None
 
 
 def classify(exc: BaseException) -> str:
@@ -105,7 +115,7 @@ def classify(exc: BaseException) -> str:
 
 
 def real_connector(host: str, port: int, sni: str, timeout: float) -> tuple[str, int, bool]:
-    """Настоящая проба: TCP, затем TLS с SNI и обычной проверкой сертификата (Reality отдаёт сертификат настоящего сайта)."""
+    """Настоящая проба: TCP, затем TLS-рукопожатие с SNI точки. Сертификат не проверяем (см. UP_CODES)."""
     started = time.monotonic()
     tcp_ok = False
     try:
@@ -113,6 +123,8 @@ def real_connector(host: str, port: int, sni: str, timeout: float) -> tuple[str,
             tcp_ok = True
             raw.settimeout(timeout)
             ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
             with ctx.wrap_socket(raw, server_hostname=sni):
                 pass
         return "ok", int((time.monotonic() - started) * 1000), True
@@ -122,8 +134,8 @@ def real_connector(host: str, port: int, sni: str, timeout: float) -> tuple[str,
 
 def probe_all(cfg: Config, connector: Connector = real_connector, timeout: float = TIMEOUT_SECONDS) -> list[Result]:
     out = []
-    for i, (host, port) in enumerate(cfg.targets, 1):
-        code, ms, tcp_ok = connector(host, port, cfg.sni, timeout)
+    for i, (host, port, sni) in enumerate(cfg.targets, 1):
+        code, ms, tcp_ok = connector(host, port, sni, timeout)
         out.append(Result(f"ep{i}", code if code in CODES else "other", ms, tcp_ok))
     return out
 
