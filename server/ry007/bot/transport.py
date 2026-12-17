@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from .. import health, migrations
+from .. import clock, frp, health, migrations, watch
 from ..config import Settings
 from ..ctx import Ctx
 from ..db import Database
@@ -16,6 +16,7 @@ from .handler import BotHandler, CallbackOutcome, Reply
 
 log = logging.getLogger("ry007.bot")
 FLUSH_INTERVAL_SECONDS = 10
+WATCH_INTERVAL_SECONDS = 300
 
 
 class TelegramSender:
@@ -83,13 +84,47 @@ async def apply_callback_outcome(bot, ctx: Ctx, out: CallbackOutcome) -> None:  
         await sender.send(r.chat_id, r.text, button=r.button, photo=r.photo, buttons=r.inline or None)
 
 
+async def _watch_once(ctx: Ctx, sender: TelegramSender, state: dict) -> None:
+    """Один проход наблюдателя (ADR-018): тишина телефонов (родителям через очередь) и флажки здоровья (администратору).
+    Состояние отправки администратору держим в памяти: после перезапуска бота сообщение может уйти повторно (RY007-ASSUMPTION: допустимо)."""
+    s = ctx.settings
+    if s.silence_notify_hours > 0:
+        try:
+            with ctx.db.transaction() as con:
+                watch.scan_silence(con, hours=s.silence_notify_hours)
+        except Exception as e:  # noqa: BLE001 — цикл не должен умирать; в журнал только имя класса
+            log.error("watch failed: %s", type(e).__name__)
+            health.record_failure(ctx.db, "notify", "watch_failed")
+    if s.admin_telegram_id is not None:
+        try:
+            with ctx.db.read() as con:
+                current = health.flags(con, frp_configured=frp.configured(s))
+            now = clock.now()
+            text = watch.admin_flags_decision(current, state.get("sent"), state.get("sent_at"), now)
+            if text is not None:
+                await sender.send(s.admin_telegram_id, text)
+                state["sent"], state["sent_at"] = frozenset(current), now
+        except Exception as e:  # noqa: BLE001 — только имя класса: в тексте исключения может быть адрес с токеном
+            log.error("admin flags failed: %s", type(e).__name__)
+            health.record_failure(ctx.db, "notify", "admin_flags_failed")
+
+
 async def _flush_loop(ctx: Ctx, sender: TelegramSender) -> None:
+    state: dict = {}
+    next_watch = 0.0
     while True:
         try:
             await outbox.flush(ctx.db, sender, digest_window_seconds=ctx.settings.digest_window_seconds,
                                miniapp_url=ctx.settings.miniapp_url)
         except Exception:  # noqa: BLE001 — цикл не должен умирать из-за одного сбоя
             log.exception("outbox flush failed")
+        loop_now = asyncio.get_running_loop().time()
+        if loop_now >= next_watch:
+            next_watch = loop_now + WATCH_INTERVAL_SECONDS
+            try:
+                await _watch_once(ctx, sender, state)
+            except Exception as e:  # noqa: BLE001
+                log.error("watch loop failed: %s", type(e).__name__)
         await asyncio.sleep(FLUSH_INTERVAL_SECONDS)
 
 

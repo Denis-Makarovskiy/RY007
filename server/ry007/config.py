@@ -78,6 +78,12 @@ class Settings:
     helpline_label: str = ""
     helpline_phone: str = ""
 
+    # Уведомление родителям «телефон молчит» (ADR-018, К4): через сколько часов тишины писать. 0 — выключено.
+    # RY007-ASSUMPTION: 6 часов; меньше — ночью, когда телефон выключен или на зарядке без сети, родители получали бы шум каждую ночь.
+    silence_notify_hours: int = 6
+    # Telegram ID администратора для флажков здоровья (ADR-018). Личные данные: только окружение, repr скрыт. Пусто — выключено.
+    admin_telegram_id: int | None = field(default=None, repr=False)
+
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
@@ -118,5 +124,7 @@ class Settings:
             red_flags_packages=os.getenv("RY007_RED_FLAGS_PACKAGES", "").strip(),
             helpline_label=os.getenv("RY007_HELPLINE_LABEL", "").strip(),
             helpline_phone=os.getenv("RY007_HELPLINE_PHONE", "").strip(),
+            silence_notify_hours=_int("RY007_SILENCE_NOTIFY_HOURS", 6),
+            admin_telegram_id=int(os.getenv("RY007_ADMIN_TELEGRAM_ID", "").strip()) if os.getenv("RY007_ADMIN_TELEGRAM_ID", "").strip() else None,
             mcp_allowed_hosts=tuple(x for x in os.getenv("RY007_MCP_ALLOWED_HOSTS", "").replace(" ", "").split(",") if x),
         )

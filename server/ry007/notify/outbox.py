@@ -110,6 +110,26 @@ def enqueue_red_flags_setup(con: sqlite3.Connection, *, family_id: str, device_i
                for pid in _parents(con, family_id))
 
 
+def enqueue_device_silent(con: sqlite3.Connection, family_id: str, device_id: str, since: str) -> int:
+    """Телефон молчит дольше порога (ADR-018, К4). Вид `tamper` с видом `device_silent`: новая миграция не нужна. Ключ несёт `since`
+    (последний выход на связь): одно уведомление на одну паузу."""
+    now = clock.iso(clock.now())
+    return sum(_insert(con, family_id=family_id, parent_id=pid, kind="tamper", status="pending",
+                       dedup_key=f"device_silent:{device_id}:{since}",
+                       payload={"device_id": device_id, "kind": "device_silent", "occurred_at": since, "since": since}, now=now)
+               for pid in _parents(con, family_id))
+
+
+def enqueue_device_back(con: sqlite3.Connection, family_id: str, device_id: str, since: str, back_at: str, minutes: int,
+                        reason: str, now: str) -> int:
+    """Телефон снова на связи после уведомления «молчит» (ADR-018). Одно на паузу."""
+    return sum(_insert(con, family_id=family_id, parent_id=pid, kind="tamper", status="pending",
+                       dedup_key=f"device_back:{device_id}:{since}",
+                       payload={"device_id": device_id, "kind": "device_back", "occurred_at": back_at, "since": since,
+                                "back_at": back_at, "minutes": minutes, "reason": reason}, now=now)
+               for pid in _parents(con, family_id))
+
+
 def enqueue_appeal(con: sqlite3.Connection, *, family_id: str, device_id: str, signal_id: str, measure_id: str) -> int:
     """Оспаривание меры: сразу и не срочно (обычное сообщение). Оспаривания редки, а мера, пока родитель не посмотрел, действует.
     Текст подростка в очередь не копируется: он лежит в `signal`, а в сообщение попадает при сборке."""
@@ -226,6 +246,11 @@ def _render_plain(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
                                                       texts.tz_of(dev["tz"]))
         if payload["kind"] == "red_flags_setup":
             return chat_id, texts.red_flags_setup(dev["tname"], dev["label"], payload.get("missing", "both"), payload.get("a11y_notifications"))
+        if payload["kind"] == "device_silent":
+            return chat_id, texts.device_silent(dev["tname"], dev["label"], payload["since"], texts.tz_of(dev["tz"]))
+        if payload["kind"] == "device_back":
+            return chat_id, texts.device_back(dev["tname"], dev["label"], payload["since"], payload["back_at"],
+                                              int(payload.get("minutes", 0)), payload.get("reason", "unknown"), texts.tz_of(dev["tz"]))
         return chat_id, texts.tamper(dev["tname"], dev["label"], payload["kind"], payload["occurred_at"], texts.tz_of(dev["tz"]))
     if kind == "appeal":
         return chat_id, _render_appeal(con, payload)
