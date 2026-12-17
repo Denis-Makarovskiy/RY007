@@ -177,20 +177,24 @@ def _hhmm_or_none(name: str, v: object) -> None:
 
 def settings_set(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, show_reasons_to_teen: bool | None = None,
                  location_interval_min: int | None = None, collect_domains: bool | None = None, collect_comms: bool | None = None,
-                 night_start: str | None = None, night_end: str | None = None, parent_confirmed: bool) -> dict:
+                 night_start: str | None = None, night_end: str | None = None, timezone: str | None = None,
+                 parent_confirmed: bool) -> dict:
     _parent_only(p)
     _need_confirm(parent_confirmed)
-    if all(v is None for v in (show_reasons_to_teen, location_interval_min, collect_domains, collect_comms, night_start, night_end)):
+    if all(v is None for v in (show_reasons_to_teen, location_interval_min, collect_domains, collect_comms, night_start, night_end, timezone)):
         raise ApiError(422, "validation_error", "Нечего менять: укажите show_reasons_to_teen, location_interval_min, collect_domains, "
-                                                "collect_comms, night_start или night_end.")
+                                                "collect_comms, night_start, night_end или timezone.")
     if location_interval_min is not None and not location.valid_interval(location_interval_min):
         raise ApiError(422, "validation_error", "location_interval_min: 0 (выключено) или от 5 до 1440 минут.")
     _bool_or_none("collect_domains", collect_domains)
     _bool_or_none("collect_comms", collect_comms)
     _hhmm_or_none("night_start", night_start)
     _hhmm_or_none("night_end", night_end)
+    if timezone is not None and not (isinstance(timezone, str) and len(timezone) <= 64 and collect.TZ_NAME.match(timezone)):
+        raise ApiError(422, "validation_error", "Часовой пояс: название IANA, например Europe/Podgorica.")
     args = {"show_reasons_to_teen": show_reasons_to_teen, "location_interval_min": location_interval_min,
-            "collect_domains": collect_domains, "collect_comms": collect_comms, "night_start": night_start, "night_end": night_end}
+            "collect_domains": collect_domains, "collect_comms": collect_comms, "night_start": night_start, "night_end": night_end,
+            "timezone": timezone}
 
     def handler(con, rid):  # noqa: ANN001, ANN202
         out: dict = {}
@@ -202,6 +206,8 @@ def settings_set(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, show_reasons_to_teen
             out |= parent_service.set_collect(con, p.actor(), domains=collect_domains, comms=collect_comms, request_id=rid)
         if night_start is not None or night_end is not None:
             out |= parent_service.set_night(con, p.actor(), start=night_start, end=night_end, request_id=rid)
+        if timezone is not None:
+            out |= parent_service.set_timezone(con, p.actor(), tz=timezone, request_id=rid)
         return 200, out
 
     return _mutate(ctx, p, "settings_set", args, rpc_id, handler)

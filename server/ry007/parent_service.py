@@ -134,6 +134,15 @@ def set_night(con: sqlite3.Connection, actor: Actor, *, start: str | None, end: 
         raise ApiError(422, "validation_error", "Ночь: время «ЧЧ:ММ», начало и конец не совпадают.") from None
 
 
+def set_timezone(con: sqlite3.Connection, actor: Actor, *, tz: str, request_id: str | None) -> dict:
+    """Часовой пояс семьи, название IANA (ADR-017)."""
+    try:
+        with audit.channel(actor.channel):
+            return collect.set_timezone(con, family_id=actor.family_id, parent_id=actor.parent_id, tz=tz, request_id=request_id)
+    except ValueError:
+        raise ApiError(422, "validation_error", "Часовой пояс: название IANA, например Europe/Podgorica.") from None
+
+
 def day_report(ctx: Ctx, actor: Actor, device_id: str, date: str | None) -> dict:
     """Суточный отчёт устройства (ADR-017 п. 7). Чужое устройство — 404, дата дальше 31 суток назад или в будущем — 422.
     Пишет кэш прошедших дней, поэтому транзакция, а не чтение."""

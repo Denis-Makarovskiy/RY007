@@ -735,3 +735,25 @@ def test_comms_agent_events_accepted_and_classified(env, device):
     assert fe(env, "agent", "success").get("comms_fallback:phone_state_listening") == 1
     post_ok = post(env, device, [ev("comms_permission", "phone_state")])
     assert post_ok.status_code == 202
+
+
+def test_mcp_timezone_set(env, mcp, device):
+    full_day(env, device)
+    with env.ctx.db.transaction() as con:
+        tok = tokens.issue(con, Actor(env.family_id, env.parent_id, "bot"), max_active=5, request_id="t2", role="advisor")["token"]
+    adv = McpClient(env, tok)
+    assert mcp.call("settings_get")[1]["family"]["timezone"] == "Europe/Belgrade"
+    assert mcp.call("settings_set", {"timezone": "America/Halifax", "parent_confirmed": False})[0]
+    for bad in ("Mars/Olympus", "../etc", "", "A" * 70):
+        assert mcp.call("settings_set", {"timezone": bad, "parent_confirmed": True})[0], bad
+    assert adv.call("settings_set", {"timezone": "America/Halifax", "parent_confirmed": True})[0]
+    assert count(env, "SELECT COUNT(*) FROM audit_log WHERE action='family.timezone_set'") == 0
+    err, res = mcp.call("settings_set", {"timezone": "America/Halifax", "parent_confirmed": True})
+    assert not err and res["timezone"] == "America/Halifax"
+    assert mcp.call("settings_get")[1]["family"]["timezone"] == "America/Halifax"
+    assert count(env, "SELECT COUNT(*) FROM audit_log WHERE action='family.timezone_set' AND channel='mcp'") == 1
+    assert not mcp.call("settings_set", {"timezone": "America/Halifax", "parent_confirmed": True})[0]   # то же: без нового аудита
+    assert count(env, "SELECT COUNT(*) FROM audit_log WHERE action='family.timezone_set'") == 1
+    with clock.frozen(NOW_AFTER):
+        err, out = mcp.call("day_report", {"device_id": device["device_id"], "date": D})
+    assert not err and out["timezone"] == "America/Halifax"
