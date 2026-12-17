@@ -111,6 +111,33 @@ def tamper(teen: str, device_label: str, kind: str, when: str, tz: ZoneInfo) -> 
             "Меры не менялись. Посмотреть устройство: /status")
 
 
+SILENCE_REASON_RU = {
+    "powered_off": "телефон был выключен",
+    "battery_dead": "разрядился",
+    "airplane": "включён режим полёта",
+    "no_network": "не было сети",
+    "agent_stopped": "система останавливала RY007",
+    "unknown": "причина неизвестна",
+}
+
+
+def device_silent(teen: str, device_label: str, since: str, tz: ZoneInfo) -> str:
+    return (f"Телефон не выходит на связь: {teen}\n"
+            f"Устройство: {quote(device_label, 60)}\n"
+            f"Нет связи с {fmt_time(since, tz)}.\n"
+            "Причина неизвестна: телефон мог разрядиться, быть выключен, в режиме полёта или без сети; связь с сервером могли закрыть. "
+            "Меры на телефоне продолжают действовать, но новые данные и флажки не приходят. "
+            "Мы напишем, когда он снова выйдет на связь.")
+
+
+def device_back(teen: str, device_label: str, since: str, back_at: str, minutes: int, reason: str, tz: ZoneInfo) -> str:
+    return (f"Телефон снова на связи: {teen}\n"
+            f"Устройство: {quote(device_label, 60)}\n"
+            f"Молчал с {fmt_time(since, tz)} до {fmt_time(back_at, tz)} ({minutes_text(minutes)}).\n"
+            f"Причина: {SILENCE_REASON_RU.get(reason, SILENCE_REASON_RU['unknown'])}.\n"
+            "Данные за время молчания могут быть неполными. Посмотреть устройство: /status")
+
+
 def access_code_lockout(teen: str, device_label: str, wrong: int, when: str, tz: ZoneInfo) -> str:
     n = f"{wrong} раз" if wrong > 0 else "несколько раз"
     return (f"На телефоне {n} ввели неверный код к RY007: {teen}\n"
