@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from . import audit, clock, health
 
@@ -21,6 +22,7 @@ COMMS_TYPES = ("call", "sms", "msg_count")
 KIND = {"app_session": "session", "screen": "screen", "lifecycle": "lifecycle", "net_usage": "net_usage",
         "call": "call", "sms": "sms", "msg_count": "msg_count"}
 HHMM = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+TZ_NAME = re.compile(r"^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$")   # как в схеме создания семьи
 
 
 def flags(con: sqlite3.Connection, family_id: str) -> dict:
@@ -80,6 +82,25 @@ def set_night(con: sqlite3.Connection, *, family_id: str, parent_id: str, start:
     health.record(con, "collect", "success", reason="night_set", family_id=family_id)
     drop_cache(con, family_id)
     return {"night_start": new["start"], "night_end": new["end"]}
+
+
+def set_timezone(con: sqlite3.Connection, *, family_id: str, parent_id: str, tz: str, request_id: str | None = None) -> dict:
+    """Часовой пояс семьи (IANA). От него считаются сутки и ночь в отчёте дня. Аудит пишем только при изменении."""
+    if not isinstance(tz, str) or len(tz) > 64 or not TZ_NAME.match(tz):
+        raise ValueError("timezone")
+    try:
+        ZoneInfo(tz)
+    except (KeyError, ValueError, OSError):   # ZoneInfoNotFoundError — наследник KeyError
+        raise ValueError("timezone") from None
+    r = con.execute("SELECT timezone FROM family WHERE id=?", (family_id,)).fetchone()
+    old = r["timezone"] if r else "UTC"
+    if old != tz:
+        con.execute("UPDATE family SET timezone=? WHERE id=?", (tz, family_id))
+        audit.write(con, family_id=family_id, actor_type="parent", actor_id=parent_id, action="family.timezone_set",
+                    object_type="family", object_id=family_id, request_id=request_id, details={"from": old, "to": tz})
+        health.record(con, "collect", "success", reason="timezone_set", family_id=family_id)
+        drop_cache(con, family_id)
+    return {"timezone": tz}
 
 
 def cleanup_if_due(con: sqlite3.Connection, family_id: str) -> int:
