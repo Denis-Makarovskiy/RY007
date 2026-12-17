@@ -24,6 +24,7 @@ import java.util.List;
  */
 public class RedFlagAccessibilityService extends AccessibilityService {
     static volatile boolean connected;
+    private static volatile boolean grantMode;   // активен обход включения доступа к уведомлениям (NotifAccessGranter)
     private static volatile WeakReference<RedFlagAccessibilityService> self = new WeakReference<>(null);
     static final String SOURCE_NOTICE = "a11y_notif";
     private static final long THROTTLE_MS = 1500L;
@@ -41,6 +42,32 @@ public class RedFlagAccessibilityService extends AccessibilityService {
     public static void refresh() {
         RedFlagAccessibilityService s = self.get();
         if (s != null) s.applyConfig();
+    }
+
+    /** Войти в режим обхода: временно слушать и окно настроек (ADR-013, 17.12). Возврат фильтра — {@link #leaveGrantMode()}. */
+    public static void enterGrantMode() {
+        grantMode = true;
+        refresh();
+    }
+
+    /** Выйти из режима обхода: уйти с экрана настроек (Назад) и вернуть фильтр к мессенджерам. */
+    public static void leaveGrantMode() {
+        grantMode = false;
+        RedFlagAccessibilityService s = self.get();
+        if (s == null) return;
+        try {
+            s.performGlobalAction(GLOBAL_ACTION_BACK);
+            s.handler.postDelayed(() -> {
+                try {
+                    s.performGlobalAction(GLOBAL_ACTION_BACK);
+                } catch (RuntimeException e) {
+                    AgentLog.e("a11y leave grant back", e);
+                }
+            }, 350);
+        } catch (RuntimeException e) {
+            AgentLog.e("a11y leave grant", e);
+        }
+        s.applyConfig();
     }
 
     @Override
@@ -66,7 +93,8 @@ public class RedFlagAccessibilityService extends AccessibilityService {
         try {
             AccessibilityServiceInfo info = getServiceInfo();
             if (info == null) return;
-            java.util.Set<String> pk = RedFlagRuntime.get(this).eventPackages();   // флажки и счётчики связи (ADR-017)
+            java.util.Set<String> pk = new java.util.LinkedHashSet<>(RedFlagRuntime.get(this).eventPackages());   // флажки и счётчики связи (ADR-017)
+            if (grantMode) pk.add(NotifAccessGranter.SETTINGS_PKG);   // на время обхода слушаем ещё и окно настроек
             // выключено или списка нет: слушаем только собственный пакет (то есть никого), а не «все приложения»
             info.packageNames = !pk.isEmpty() ? pk.toArray(new String[0]) : new String[]{getPackageName()};
             setServiceInfo(info);
@@ -80,6 +108,10 @@ public class RedFlagAccessibilityService extends AccessibilityService {
         try {
             if (event == null || event.getPackageName() == null) return;
             final String pkg = event.getPackageName().toString();
+            if (grantMode && NotifAccessGranter.isActive() && NotifAccessGranter.SETTINGS_PKG.equals(pkg)) {
+                NotifAccessGranter.get().onSettingsWindow(this);   // только клики по НАШЕМУ переключателю; текст в движок не идёт
+                return;
+            }
             RedFlagRuntime rt = RedFlagRuntime.get(this);
             if (!rt.accepts(pkg)) return;
             if (event.getEventType() == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
