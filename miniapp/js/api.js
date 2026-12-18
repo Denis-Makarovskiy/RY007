@@ -75,5 +75,10 @@ export const api = {
   precedents: () => request('GET', '/precedents?limit=20'),
   deletePrecedent: (id, key) => request('POST', `/precedents/${encodeURIComponent(id)}/delete`, {}, key),
   advice: (id) => request('GET', `/advice/${encodeURIComponent(id)}`),
+  dayGoal: (deviceId) => request('GET', `/devices/${encodeURIComponent(deviceId)}/day-goal`),
+  setDayGoal: (deviceId, body, key) => request('POST', `/devices/${encodeURIComponent(deviceId)}/day-goal`, body, key),
+  clearDayGoal: (deviceId, body, key) => request('POST', `/devices/${encodeURIComponent(deviceId)}/day-goal/clear`, body, key),
+  markDayGoal: (deviceId, body, key) => request('POST', `/devices/${encodeURIComponent(deviceId)}/day-goal/mark`, body, key),
+  decideGoalClaim: (id, accept, key) => request('POST', `/day-goal/claims/${encodeURIComponent(id)}/decide`, { accept }, key),
   uiEvents: (events) => request('POST', '/ui-events', { events }),
 };

@@ -13,7 +13,7 @@ from .auth_parent import ParentPrincipal, require_parent
 from .ctx import Ctx, get_ctx
 from .errors import ApiError
 from .schemas import (AccessCodeIn, CollectSettingsIn, EnrollCodeIn, NightSettingsIn, FrpAccountsIn, FamilySettingsIn, LocationSettingsIn, MeasureIn, PrincipleIn, PrincipleUpdateIn, RedFlagsSettingsIn, RevokeIn,
-                      UiEventsIn)
+                      DayGoalClearIn, DayGoalIn, DayGoalMarkIn, GoalClaimDecideIn, UiEventsIn)
 
 router = APIRouter(prefix="/v1/parent", tags=["parent"])
 IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
@@ -154,6 +154,53 @@ def device_state(device_id: str, ctx: Context, p: Parent) -> dict:
 def device_day(device_id: str, ctx: Context, p: Parent, date: Annotated[str | None, Query(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")] = None) -> dict:
     """Суточный отчёт (ADR-017 п. 7): день в часовом поясе семьи, по умолчанию сегодня. Дата не раньше 31 суток назад и не в будущем."""
     return parent_service.day_report(ctx, _actor(p), device_id, date)
+
+
+# --- цель дня (ADR-019) -----------------------------------------------------------------------------------------------
+@router.get("/devices/{device_id}/day-goal")
+def day_goal_get(device_id: str, ctx: Context, p: Parent) -> dict:
+    """Цель устройства и прогресс за сегодня (сутки семьи). Нет данных с телефона — `progress.data: "unknown"`, не нули."""
+    with ctx.db.read() as con:
+        return parent_service.day_goal_status(con, _actor(p), device_id)
+
+
+@router.post("/devices/{device_id}/day-goal")
+def day_goal_set(device_id: str, body: DayGoalIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    """Задать или заменить цель дня. Пределы проверяет сервер: пунктов до 10, пазл start 4-36, step 1-20, ratio 1.1-3.0, max 4-100."""
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key,
+                          body={"device_id": device_id, **body.model_dump(mode="json")},
+                          handler=lambda con, rid: (200, parent_service.set_day_goal(
+                              con, _actor(p), device_id=device_id, title=body.title, items=body.items, weekdays=body.weekdays,
+                              allowed=body.allowed, grace_minutes=body.grace_minutes, puzzle=body.puzzle, reason=body.reason,
+                              request_id=rid)))
+
+
+@router.post("/devices/{device_id}/day-goal/clear")
+def day_goal_clear(device_id: str, body: DayGoalClearIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body={"device_id": device_id, **body.model_dump(mode="json")},
+                          handler=lambda con, rid: (200, parent_service.clear_day_goal(
+                              con, _actor(p), device_id=device_id, reason=body.reason, request_id=rid)))
+
+
+@router.post("/devices/{device_id}/day-goal/mark")
+def day_goal_mark(device_id: str, body: DayGoalMarkIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    """Отметить ручной пункт выполненным за сегодня (или снять отметку: done=false)."""
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body={"device_id": device_id, **body.model_dump(mode="json")},
+                          handler=lambda con, rid: (200, parent_service.mark_day_goal(
+                              con, _actor(p), device_id=device_id, item_id=body.item_id, done=body.done, reason=body.reason,
+                              request_id=rid)))
+
+
+@router.post("/day-goal/claims/{claim_id}/decide")
+def day_goal_claim_decide(claim_id: str, body: GoalClaimDecideIn, request: Request, ctx: Context, p: Parent, key: IdemKey = None) -> JSONResponse:
+    """Решение по «Я сделал»: accept=true засчитывает пункт. Чужая или неизвестная заявка — 404."""
+    def handler(con, rid):  # noqa: ANN001, ANN202
+        res = parent_service.decide_goal_claim(con, _actor(p), claim_id=claim_id, accept=body.accept, request_id=rid)
+        if res["result"] == "not_found":
+            raise ApiError(404, "not_found", "Заявка не найдена.")
+        return 200, res
+    return run_idempotent(ctx, request, scope=f"parent:{p.parent_id}", key_header=key, body={"claim_id": claim_id, **body.model_dump(mode="json")},
+                          handler=handler)
 
 
 @router.get("/install-qr")

@@ -78,6 +78,69 @@ function mockDay(s, deviceId, dateParam) {
   return { device_id: deviceId, date, timezone: tz, day_start: ds, day_end: de, day_complete: Date.parse(de) <= now, generated_at: new Date(now).toISOString().replace(/\.\d+Z$/, 'Z'), ...day };
 }
 
+// --- цель дня (ADR-019). ?mock_goal=1 — у d-1 уже есть цель, телефон прислал прогресс 22 из 30 мин (9 без активности), подросток просит засчитать «Уроки».
+const PKG = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
+const goalState = { goals: {}, marks: {}, claims: [], progress: {} };
+if (params.get('mock_goal') === '1') {
+  goalState.goals['d-1'] = { id: 'g-1', title: 'Английский', weekdays: [1, 2, 3, 4, 5, 6, 7], allowed: ['com.google.android.apps.maps'], grace_minutes: 5,
+    puzzle: { progression: 'arithmetic', start: 4, step: 2, ratio: 1.5, max: 64 },
+    items: [{ id: 'i1', kind: 'app_minutes', title: 'Duolingo', package: 'com.duolingo', minutes: 30 }, { id: 'i2', kind: 'manual', title: 'Уроки' }] };
+  goalState.progress['d-1'] = { counted_s: 22 * 60, open_s: 31 * 60, idle_s: 9 * 60, unlocks: 2, activity: 'checked' };
+  goalState.claims.push({ id: 'cl-1', device_id: 'd-1', item_id: 'i2', status: 'pending' });
+}
+function goalStatus(s, deviceId) {
+  const tz = s.me.family.timezone;
+  const today = localDateStr(tz, serverNow());
+  const out = { device_id: deviceId, server_time: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), timezone: tz, goal: null,
+    today: { day: today, day_start: null, day_end: null, weekday: 1, applies: false }, progress: null, pending_claims: [] };
+  const g = goalState.goals[deviceId];
+  if (!g) return out;
+  out.goal = structuredClone(g);
+  const wd = new Date(`${today}T12:00:00Z`).getUTCDay() || 7;
+  out.today.weekday = wd;
+  out.today.applies = g.weekdays.includes(wd);
+  if (!out.today.applies) return out;
+  const pr = goalState.progress[deviceId];
+  const marks = goalState.marks[deviceId] || {};
+  const items = g.items.map((it) => {
+    if (it.kind === 'manual') return { ...it, done: !!marks[it.id] };
+    if (!pr) return { ...it, counted_s: null, open_s: null, idle_s: null, counted_minutes: null, idle_minutes: null, done: false };
+    return { ...it, counted_s: pr.counted_s, open_s: pr.open_s, idle_s: pr.idle_s, counted_minutes: Math.floor(pr.counted_s / 60), idle_minutes: Math.floor(pr.idle_s / 60), done: pr.counted_s >= it.minutes * 60 };
+  });
+  out.progress = { day: today, data: pr ? 'reported' : 'unknown', items, completed: items.every((x) => x.done), unlocks: pr ? pr.unlocks : null,
+    activity: pr ? pr.activity : 'unknown', progress_at: pr ? new Date().toISOString().replace(/\.\d+Z$/, 'Z') : null };
+  out.pending_claims = goalState.claims.filter((c) => c.device_id === deviceId && c.status === 'pending')
+    .map((c) => ({ id: c.id, item_id: c.item_id, item_title: g.items.find((i) => i.id === c.item_id).title, day: today, created_at: out.server_time }));
+  return out;
+}
+function goalSet(deviceId, body) {
+  const bad = (d) => err(422, 'validation_error', d);
+  const inr = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  if (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 80) throw bad('title: от 1 до 80 знаков.');
+  if (!Array.isArray(body.items) || !body.items.length || body.items.length > 10) throw bad('items: от 1 до 10 пунктов.');
+  const pk = new Set();
+  const items = body.items.map((it, i) => {
+    const t = typeof it.title === 'string' ? it.title.trim() : '';
+    if (!t || t.length > 60) throw bad('items.title: от 1 до 60 знаков.');
+    const id = it.id || `i${i + 1}`;
+    if (it.kind === 'manual') return { id, kind: 'manual', title: t };
+    if (it.kind !== 'app_minutes' || !PKG.test(it.package || '') || !inr(it.minutes, 1, 600) || pk.has(it.package)) throw bad('items: пакет вида com.example.app и минуты от 1 до 600.');
+    pk.add(it.package);
+    return { id, kind: 'app_minutes', title: t, package: it.package, minutes: it.minutes };
+  });
+  const z = { progression: 'arithmetic', start: 4, step: 2, ratio: 1.5, max: 64, ...(body.puzzle || {}) };
+  if (!['arithmetic', 'geometric'].includes(z.progression) || !inr(z.start, 4, 36) || !inr(z.step, 1, 20) || !(z.ratio >= 1.1 && z.ratio <= 3.0) || !inr(z.max, 4, 100) || z.max < z.start) throw bad('puzzle: проверьте числа.');
+  const grace = body.grace_minutes == null ? 5 : body.grace_minutes;
+  if (!inr(grace, 1, 30)) throw bad('grace_minutes: от 1 до 30.');
+  const wd = body.weekdays || [1, 2, 3, 4, 5, 6, 7];
+  if (!wd.length || !wd.every((d) => inr(d, 1, 7))) throw bad('weekdays: дни 1..7.');
+  const allowed = body.allowed || [];
+  if (allowed.length > 30 || !allowed.every((p) => PKG.test(p))) throw bad('allowed: пакеты вида com.example.app.');
+  const old = goalState.goals[deviceId];
+  goalState.goals[deviceId] = { id: old ? old.id : `g-${Object.keys(goalState.goals).length + 1}`, title: body.title.trim(), weekdays: [...wd].sort(), allowed, grace_minutes: grace,
+    puzzle: { ...z, ratio: Math.round(z.ratio * 100) / 100 }, items };
+}
+
 function err(status, code, detail) {
   const e = new Error(detail);
   e.mockError = { status, code, detail };
@@ -116,6 +179,11 @@ async function handle(method, path, body, key) {
     const d = s.devices.devices.find((x) => x.device_id === daym[1]);
     if (!d) throw err(404, 'not_found', 'Устройство не найдено.');
     return mockDay(s, d.device_id, q.get('date'));
+  }
+  const gm = route.match(/^\/devices\/([^/]+)\/day-goal$/);
+  if (method === 'GET' && gm) {
+    if (!s.devices.devices.some((x) => x.device_id === gm[1])) throw err(404, 'not_found', 'Устройство не найдено.');
+    return goalStatus(s, gm[1]);
   }
   const stm = route.match(/^\/devices\/([^/]+)\/state$/);
   if (method === 'GET' && stm) {
@@ -265,6 +333,29 @@ async function handle(method, path, body, key) {
       if (!ok(body.start) || !ok(body.end) || body.start === body.end) throw err(422, 'validation_error', 'Ночь: время «ЧЧ:ММ», начало и конец не совпадают.');
       s.me.family.night_start = body.start; s.me.family.night_end = body.end;
       out = { night_start: body.start, night_end: body.end };
+    } else if (/^\/devices\/[^/]+\/day-goal(\/clear|\/mark)?$/.test(route)) {
+      const [, devId, act] = route.match(/^\/devices\/([^/]+)\/day-goal(\/clear|\/mark)?$/);
+      if (!s.devices.devices.some((x) => x.device_id === devId)) throw err(404, 'not_found', 'Устройство не найдено.');
+      if (!act) goalSet(devId, body);
+      else if (!goalState.goals[devId]) throw err(404, 'not_found', 'У устройства нет цели дня.');
+      else if (act === '/clear') delete goalState.goals[devId];
+      else {
+        const it = goalState.goals[devId].items.find((x) => x.id === body.item_id);
+        if (!it) throw err(404, 'not_found', 'Пункт не найден.');
+        if (it.kind !== 'manual') throw err(422, 'validation_error', 'Отметить можно только ручной пункт.');
+        (goalState.marks[devId] = goalState.marks[devId] || {})[it.id] = !!body.done;
+        if (body.done) goalState.claims.filter((c) => c.device_id === devId && c.item_id === it.id).forEach((c) => { c.status = 'accepted'; });
+      }
+      out = act === '/clear' ? { cleared: true, device_id: devId } : goalStatus(s, devId);
+    } else if (/^\/day-goal\/claims\/[^/]+\/decide$/.test(route)) {
+      const c = goalState.claims.find((x) => x.id === route.split('/')[3]);
+      if (!c) throw err(404, 'not_found', 'Заявка не найдена.');
+      if (c.status !== 'pending') out = { result: 'already_decided' };
+      else {
+        c.status = body.accept ? 'accepted' : 'rejected';
+        if (body.accept) (goalState.marks[c.device_id] = goalState.marks[c.device_id] || {})[c.item_id] = true;
+        out = { result: c.status, completed: false };
+      }
     } else if (route === '/ui-events') {
       s.ui.push(...body.events);
       return { accepted: body.events.length };

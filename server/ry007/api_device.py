@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 
 from . import apk as apk_offers
-from . import access_code, audit, clock, collect, devices, frp, health, location, measures, redflags, signals, signing, trust, vpn
+from . import access_code, audit, clock, collect, day_goal, devices, frp, health, location, measures, redflags, signals, signing, trust, vpn
 from .api_common import run_idempotent
 from .auth_device import DevicePrincipal, require_device
 from .ctx import Ctx, get_ctx
@@ -75,6 +75,10 @@ def policy(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_device(
         dv["red_flags"] = redflags.section(con, ctx.settings, dev.family_id)   # ADR-013: распознавание, мессенджеры, телефон доверия
         dv["location"] = location.section(con, dev.family_id)   # ADR-015: период геолокации, минуты (0 — выключено)
         dv["collect"] = collect.section(con, dev.family_id)   # ADR-017: что собирать: {domains, comms}; нет раздела = телефон считает «выключено»
+        goal = day_goal.section(con, dev.family_id, dev.device_id)   # ADR-019: цель дня; нет раздела — цели на сегодня нет
+        if goal:
+            dv["day_goal"] = goal
+            health.record(con, "day_goal", "success", reason="policy_section", family_id=dev.family_id, device_id=dev.device_id)
         if dv:   # всё внутри подписи; на версию политики не влияет
             pol["device"] = dv
         envelope = json.dumps(pol, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")

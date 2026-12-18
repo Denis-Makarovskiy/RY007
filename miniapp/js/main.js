@@ -12,6 +12,7 @@ import * as settings from './screens/settings.js';
 import * as principles from './screens/principles.js';
 import * as day from './screens/day.js';
 import * as precedents from './screens/precedents.js';
+import * as goal from './screens/goal.js';
 import { params } from './telegram.js';
 
 const app = document.getElementById('app');
@@ -34,6 +35,7 @@ function parseRoute() {
   if (parts[0] === 'device' && parts[1]) {
     if (parts[2] === 'new') return { screen: 'new_measure', deviceId: parts[1] };
     if (parts[2] === 'day') return { screen: 'day', deviceId: parts[1], date: parts[3] || null };
+    if (parts[2] === 'goal') return { screen: 'goal', deviceId: parts[1] };
     if (parts[2] === 'confirm') return { screen: 'confirm', deviceId: parts[1] };
     return { screen: 'device', deviceId: parts[1] };
   }
@@ -46,7 +48,7 @@ function parseRoute() {
 
 function drawTabs(screen) {
   const items = [['home', '#/', 'Главная'], ['add_phone', '#/add-phone', 'Добавить телефон'], ['settings', '#/settings', 'Настройки']];
-  const active = screen === 'device' || screen === 'day' || screen === 'new_measure' || screen === 'confirm' || screen === 'advice' ? 'home'
+  const active = screen === 'device' || screen === 'day' || screen === 'goal' || screen === 'new_measure' || screen === 'confirm' || screen === 'advice' ? 'home'
     : screen === 'principles' || screen === 'precedents' ? 'settings' : screen;
   tabs.replaceChildren(...items.map(([id, href, label]) => h('a', { href, class: id === active ? 'tab active' : 'tab', 'aria-current': id === active ? 'page' : null }, label)));
 }
@@ -76,6 +78,7 @@ async function route() {
     if (r.screen === 'home') await home.render(root, ctx);
     else if (r.screen === 'device') await device.render(root, ctx, r.deviceId);
     else if (r.screen === 'day') await day.render(root, ctx, r.deviceId, r.date);
+    else if (r.screen === 'goal') await goal.render(root, ctx, r.deviceId);
     else if (r.screen === 'new_measure') await newMeasure.renderForm(root, ctx, r.deviceId);
     else if (r.screen === 'confirm') await newMeasure.renderConfirm(root, ctx, r.deviceId);
     else if (r.screen === 'add_phone') await addPhone.render(root, ctx);

@@ -14,7 +14,8 @@ from . import audit, clock, health
 
 RETENTION_DAYS = 30                     # подробные события хранятся 30 суток
 CLEANUP_EVERY = timedelta(days=1)       # ленивая уборка при приёме: не чаще раза в сутки на семью
-DETAIL_TYPES = ("app_session", "screen", "net_usage", "call", "sms", "msg_count", "lifecycle")
+DETAIL_TYPES = ("app_session", "screen", "net_usage", "call", "sms", "msg_count", "lifecycle",
+                "goal_progress", "goal_unlock", "goal_gate", "goal_claim", "goal_completed")   # ADR-019: подробности цели дня тоже 30 суток
 # какой выключатель гасит какие события
 DOMAINS_TYPES = ("net_usage",)
 COMMS_TYPES = ("call", "sms", "msg_count")
