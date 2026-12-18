@@ -105,6 +105,13 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
             android:noHistory="true" />
+        <!-- Окно цели дня (ADR-019): пазл и напоминание поверх прикрытого приложения; запускает только агент. -->
+        <activity
+            android:name=".ui.GoalActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:noHistory="true" />
         <activity
             android:name=".ui.BlockedDeviceActivity"
             android:exported="false"

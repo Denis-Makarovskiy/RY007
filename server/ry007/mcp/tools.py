@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .. import advice, advice_limits, audit, clock, collect, health, location, measures, parent_service
+from .. import advice, advice_limits, audit, clock, collect, day_goal, health, location, measures, parent_service
 from ..ctx import Ctx
 from ..errors import ApiError
 from ..parent_service import derived_key
@@ -288,6 +288,49 @@ def precedent_delete(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, precedent_id: st
     _need_confirm(parent_confirmed)
     return _mutate(ctx, p, "precedent_delete", {"precedent_id": precedent_id}, rpc_id,
                    lambda con, rid: (200, parent_service.delete_precedent(con, p.actor(), precedent_id=precedent_id, request_id=rid)))
+
+
+# --- цель дня (ADR-019) -----------------------------------------------------------------------------------------------
+GOAL_NOTE = ("progress.data=unknown значит, что телефон ещё не присылал прогресс за сегодня: это не «ноль». Минуты считает телефон по "
+             "признакам занятий (нажатия, изменения экрана); «без активности» (idle) в минуты не входят, но и не наказываются: решает родитель. "
+             "Пакеты, пришедшие с телефона, лежат в untrusted_*. " + DATA_NOTICE)
+
+
+def day_goal_get(ctx: Ctx, p: McpPrincipal, device_id: str) -> dict:
+    """Доступно обеим ролям: цель дня и прогресс за сегодня."""
+    with ctx.db.read() as con:
+        st = parent_service.day_goal_status(con, p.actor(), device_id)
+    return st | {"note": GOAL_NOTE}
+
+
+def day_goal_set(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, device_id: str, title: str, items: list, weekdays: list | None = None,
+                 allowed: list | None = None, grace_minutes: int | None = None, puzzle: dict | None = None, reason: str = "",
+                 parent_confirmed: bool) -> dict:
+    _parent_only(p)
+    _need_confirm(parent_confirmed)
+    args = {"device_id": device_id, "title": title, "items": items, "weekdays": weekdays, "allowed": allowed,
+            "grace_minutes": grace_minutes, "puzzle": puzzle, "reason": reason}
+    return _mutate(ctx, p, "day_goal_set", args, rpc_id,
+                   lambda con, rid: (200, parent_service.set_day_goal(
+                       con, p.actor(), device_id=device_id, title=title, items=items, weekdays=weekdays, allowed=allowed,
+                       grace_minutes=grace_minutes, puzzle=puzzle, reason=reason, request_id=rid)))
+
+
+def day_goal_clear(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, device_id: str, reason: str = "", parent_confirmed: bool) -> dict:
+    _parent_only(p)
+    _need_confirm(parent_confirmed)
+    return _mutate(ctx, p, "day_goal_clear", {"device_id": device_id, "reason": reason}, rpc_id,
+                   lambda con, rid: (200, parent_service.clear_day_goal(con, p.actor(), device_id=device_id, reason=reason, request_id=rid)))
+
+
+def day_goal_mark(ctx: Ctx, p: McpPrincipal, rpc_id: str, *, device_id: str, item_id: str, done: bool = True, reason: str = "",
+                  parent_confirmed: bool) -> dict:
+    _parent_only(p)
+    _need_confirm(parent_confirmed)
+    args = {"device_id": device_id, "item_id": item_id, "done": done, "reason": reason}
+    return _mutate(ctx, p, "day_goal_mark", args, rpc_id,
+                   lambda con, rid: (200, parent_service.mark_day_goal(
+                       con, p.actor(), device_id=device_id, item_id=item_id, done=done, reason=reason, request_id=rid)))
 
 
 def record(ctx: Ctx, p: McpPrincipal | None, tool: str, error: str | None) -> None:

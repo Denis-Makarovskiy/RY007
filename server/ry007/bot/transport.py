@@ -161,7 +161,7 @@ def build_application(settings: Settings):  # noqa: ANN201
 
     app = Application.builder().token(settings.telegram_bot_token).post_init(post_init).build()
     app.add_handler(MessageHandler(filters.TEXT & filters.ChatType.PRIVATE, on_message))
-    app.add_handler(CallbackQueryHandler(on_callback, pattern=r"^adv:"))
+    app.add_handler(CallbackQueryHandler(on_callback, pattern=r"^(adv|gc):"))
     return app
 
 

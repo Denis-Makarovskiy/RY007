@@ -9,14 +9,14 @@ import uuid
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from . import access_code, clock, collect, health, location, redflags, silence
+from . import access_code, clock, collect, day_goal, health, location, redflags, silence
 from .notify import outbox
-from .schemas import AgentEvent, AppealEvent, DeviceStateEvent, RedFlagEvent, SignalEvent, TamperEvent
+from .schemas import AgentEvent, AppealEvent, GoalEvents, DeviceStateEvent, RedFlagEvent, SignalEvent, TamperEvent
 
 LIST_LIMIT_MAX = 200
 
 
-_TIME_KEYS = ("started_at", "ended_at", "hour_start", "last_alive_at")   # времена в payload храним в UTC, как и остальные
+_TIME_KEYS = ("started_at", "ended_at", "hour_start", "last_alive_at", "at_server")   # времена в payload храним в UTC, как и остальные
 _LATE = timedelta(hours=1)   # событие старше часа к моменту приёма — «поздняя» очередь: кэш суточных итогов тех дней сбрасываем
 
 
@@ -96,6 +96,8 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
             health.record(con, "location", "success", reason="point", family_id=family_id, device_id=device_id)   # использование
         elif isinstance(ev, AppealEvent):
             outbox.enqueue_appeal(con, family_id=family_id, device_id=device_id, signal_id=sid, measure_id=ev.measure_id)
+        elif isinstance(ev, GoalEvents):   # ADR-019: цель дня; пакеты в payload уже называются untrusted_*
+            day_goal.on_signal(con, family_id=family_id, device_id=device_id, ev=ev, signal_id=sid)
         elif isinstance(ev, AgentEvent):
             _record_agent_event(con, family_id, device_id, ev, sid, phone_time)
         elif isinstance(ev, DeviceStateEvent) and ev.agent_version:
@@ -161,6 +163,9 @@ def _record_agent_event(con: sqlite3.Connection, family_id: str, device_id: str,
     if ev.name in ("access_code_ok", "access_code_lockout"):   # использование функции: видно в «Здоровье функций»
         health.record(con, "access_code", "success", reason="unlock_ok" if ev.name == "access_code_ok" else "lockout",
                       family_id=family_id, device_id=device_id, count=ev.count if ev.name == "access_code_lockout" else 1)
+    if ev.name == "goal_gate_failed":   # ADR-019: окно цели не открылось (Activity не стартовала); причина — короткий код
+        health.record(con, "day_goal", "failure", reason=f"gate_failed:{ev.reason}" if ev.reason else "gate_failed",
+                      family_id=family_id, device_id=device_id, count=ev.count)
     if ev.name == "access_code_lockout":   # родителю: сколько раз ввели неверный код (кода и текста ввода у нас нет)
         outbox.enqueue_code_lockout(con, family_id=family_id, device_id=device_id, signal_id=signal_id, wrong=ev.count,
                                     occurred_at=phone_time)

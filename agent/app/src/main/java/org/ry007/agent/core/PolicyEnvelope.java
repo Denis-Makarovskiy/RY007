@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 
 /** Содержимое подписанного envelope: меры, версия, серверное время. Разбирается только после проверки подписи. */
 public final class PolicyEnvelope {
-    private static final Pattern PACKAGE = Pattern.compile("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$");
+    static final Pattern PACKAGE = Pattern.compile("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$");
 
     public final String deviceId;
     public final String version;
@@ -75,6 +75,20 @@ public final class PolicyEnvelope {
                    List<String> serverUrls, String nextKeyId, String nextPublicKey, List<String> frpAccounts,
                    boolean accessCodePresent, AccessCode accessCode, RedFlagsPolicy redFlags, int locationIntervalMin,
                    CollectPolicy collect) {
+        this(deviceId, version, serverTimeMs, showReasons, measures, skipped, serverUrls, nextKeyId, nextPublicKey, frpAccounts,
+                accessCodePresent, accessCode, redFlags, locationIntervalMin, collect, null, false);
+    }
+
+    /** Раздел {@code device.day_goal} (ADR-019) или null: раздела нет либо он негоден (тогда {@link #dayGoalInvalid} true: «негоден» считаем и пишем в журнал). */
+    public final DayGoal dayGoal;
+    public final boolean dayGoalInvalid;
+
+    PolicyEnvelope(String deviceId, String version, long serverTimeMs, boolean showReasons, List<Measure> measures, int skipped,
+                   List<String> serverUrls, String nextKeyId, String nextPublicKey, List<String> frpAccounts,
+                   boolean accessCodePresent, AccessCode accessCode, RedFlagsPolicy redFlags, int locationIntervalMin,
+                   CollectPolicy collect, DayGoal dayGoal, boolean dayGoalInvalid) {
+        this.dayGoal = dayGoal;
+        this.dayGoalInvalid = dayGoalInvalid;
         this.collect = collect == null ? CollectPolicy.OFF : collect;
         this.locationIntervalMin = locationIntervalMin;
         this.redFlags = redFlags == null ? RedFlagsPolicy.OFF : redFlags;
@@ -159,9 +173,16 @@ public final class PolicyEnvelope {
         JSONObject device = o.optJSONObject("device");
         boolean acPresent = device != null && device.has("access_code");
         AccessCode ac = acPresent ? AccessCode.parse(device.optJSONObject("access_code")) : null;
+        DayGoal dayGoal = null;
+        boolean dayGoalInvalid = false;
+        if (device != null && device.has("day_goal") && !device.isNull("day_goal")) {   // нет раздела — цели нет; негодный раздел — как нет, но считаем
+            dayGoal = DayGoal.parse(device.optJSONObject("day_goal"));
+            dayGoalInvalid = dayGoal == null;
+        }
         return new PolicyEnvelope(o.getString("device_id"), o.getString("version"), server, show, list, skipped, urls, nextId, nextPub,
                 frpAccounts(device), acPresent, ac, RedFlagsPolicy.parse(device == null ? null : device.optJSONObject("red_flags")),
-                LocationPolicy.parse(device == null ? null : device.optJSONObject("location")), CollectPolicy.parse(device));
+                LocationPolicy.parse(device == null ? null : device.optJSONObject("location")), CollectPolicy.parse(device),
+                dayGoal, dayGoalInvalid);
     }
 
     /** {@code device.frp_accounts}: не больше 5 числовых ID (5-30 цифр). Любой негодный элемент или лишний размер — весь список пуст («нет» лучше негодного). */

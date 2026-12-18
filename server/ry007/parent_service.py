@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
-from . import access_code, advice, audit, collect, day, principles, clock, devices, families, frp, health, location, measures, redflags, signals
+from . import access_code, advice, audit, collect, day, day_goal, principles, clock, devices, families, frp, health, location, measures, redflags, signals
 from . import api_common, idempotency
 from .config import Settings
 from .ctx import Ctx
@@ -155,6 +155,38 @@ def day_report(ctx: Ctx, actor: Actor, device_id: str, date: str | None) -> dict
             raise ApiError(422, "validation_error", str(e)) from None
         health.record(con, "collect", "success", reason="day_report", family_id=actor.family_id, device_id=device_id)
     return rep
+
+
+# --- цель дня (ADR-019) -----------------------------------------------------------------------------------------------
+def day_goal_status(con: sqlite3.Connection, actor: Actor, device_id: str) -> dict:
+    return day_goal.status(con, actor.family_id, device_id)
+
+
+def set_day_goal(con: sqlite3.Connection, actor: Actor, *, device_id: str, title: Any, items: Any, weekdays: Any = None,
+                 allowed: Any = None, grace_minutes: Any = None, puzzle: Any = None, reason: str | None = None,
+                 request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return day_goal.set_goal(con, family_id=actor.family_id, parent_id=actor.parent_id, device_id=device_id, title=title,
+                                 items=items, weekdays=weekdays, allowed=allowed, grace_minutes=grace_minutes, puzzle=puzzle,
+                                 reason=reason, request_id=request_id)
+
+
+def clear_day_goal(con: sqlite3.Connection, actor: Actor, *, device_id: str, reason: str | None, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return day_goal.clear_goal(con, family_id=actor.family_id, parent_id=actor.parent_id, device_id=device_id, reason=reason,
+                                   request_id=request_id)
+
+
+def mark_day_goal(con: sqlite3.Connection, actor: Actor, *, device_id: str, item_id: Any, done: Any = True,
+                  reason: str | None = None, request_id: str | None) -> dict:
+    with audit.channel(actor.channel):
+        return day_goal.mark(con, family_id=actor.family_id, parent_id=actor.parent_id, device_id=device_id, item_id=item_id,
+                             done=done, reason=reason, request_id=request_id, channel=actor.channel)
+
+
+def decide_goal_claim(con: sqlite3.Connection, actor: Actor, *, claim_id: str, accept: bool, request_id: str | None) -> dict:
+    return day_goal.claim_decide(con, family_id=actor.family_id, parent_id=actor.parent_id, channel=actor.channel, claim_id=claim_id,
+                                 accept=accept, request_id=request_id)
 
 
 def protection(con: sqlite3.Connection, actor: Actor, settings: Settings) -> dict:

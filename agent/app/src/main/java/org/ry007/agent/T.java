@@ -7,7 +7,7 @@ package org.ry007.agent;
 public final class T {
     private T() {}
 
-    public static final int TERMS_VERSION = 1;
+    public static final int TERMS_VERSION = 2;   // 2: цель дня и проверка активности (ADR-019)
 
     public static final String APP_NAME = "RY007";
     public static final String TERMS_TITLE = "Условия пользования телефоном";
@@ -33,6 +33,10 @@ public final class T {
             + "Меры. Бывают предупреждение, пауза перед запуском приложения, замедление приложения и блокировка. "
             + "Когда мера срабатывает, вы видите её причину, если родитель не выключил показ причин. "
             + "Любое решение можно оспорить: кнопка «Оспорить» отправляет ваше возражение родителю.\n\n"
+            + "Цель дня. Родитель может поставить цель на день, например «занятие в приложении не меньше 30 минут». Пока цель не "
+            + "выполнена, при запуске других приложений появляется окно с напоминанием, а после первого раза нужно собрать пазл. "
+            + "Когда идёт цель дня, телефон проверяет, что ты действительно занимаешься: смотрит на нажатия и изменения экрана в "
+            + "приложении цели. Снимки экрана не сохраняются и никуда не отправляются, родитель видит только минуты.\n\n"
             + "Агент нельзя удалить или отключить: он управляет устройством. Экстренный вызов работает всегда.";
     public static final String AGREE = "Согласен";
     public static final String DISAGREE = "Не согласен";
@@ -134,5 +138,32 @@ public final class T {
             case "storage": return "Не удалось сохранить привязку на телефоне.";
             default: return "Не удалось привязать (" + code + "). Повторите позже.";
         }
+    }
+
+    // --- цель дня (ADR-019) ---------------------------------------------------------------------------------------------
+    public static final String GOAL_TITLE_PREFIX = "Цель на сегодня";
+    public static final String GOAL_REMEMBER_HINT = "Сначала цель. Помнишь, что нужно сделать?";
+    public static final String GOAL_PUZZLE_HINT = "Собери пазл, чтобы открыть приложение. Перетащи части на свои места.";
+    public static final String GOAL_HOME = "На главный экран";
+    public static final String GOAL_CLAIM = "Я сделал";
+    public static final String GOAL_CLAIM_SENT = "Родитель получил просьбу засчитать.";
+    public static final String GOAL_MANUAL_DONE = "готово";
+    public static final String GOAL_IDLE_NOTE = "Засчитываются только минуты с занятиями: нажатия и движение на экране.";
+    public static final String GOAL_ACTIVITY_UNKNOWN = "Проверка занятий сейчас не работает: засчитывается время на экране.";
+    public static final String GOAL_SOLVED = "Готово! Открываю.";
+    public static final String GOAL_NO_APP = "Приложение не найдено на телефоне.";
+
+    public static String goalOpen(String appLabel) { return "Открыть " + appLabel; }
+
+    public static String goalRemember(int minutes) { return "Да, всё помню, мне на " + minutes + " " + minutesWord(minutes); }
+
+    public static String goalProgressLine(String title, int doneMin, int needMin) { return title + ": " + doneMin + " из " + needMin + " мин"; }
+
+    private static String minutesWord(int n) {
+        int m100 = n % 100, m10 = n % 10;
+        if (m100 >= 11 && m100 <= 14) return "минут";
+        if (m10 == 1) return "минуту";
+        if (m10 >= 2 && m10 <= 4) return "минуты";
+        return "минут";
     }
 }

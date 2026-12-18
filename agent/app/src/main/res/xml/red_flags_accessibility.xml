@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Красные флажки (ADR-013). Список пакетов здесь намеренно не задан: служба получает его из подписанной политики
-     (RedFlagAccessibilityService.applyConfig) и до этого слушает только свой пакет. Поля пароля пропускаются в коде. -->
+     (RedFlagAccessibilityService.applyConfig) и до этого слушает только свой пакет. Поля пароля пропускаются в коде.
+     ADR-019 (цель дня): события действий (нажатие, прокрутка, ввод, касание) приходят только из приложений цели и учитываются как факт; canTakeScreenshot — снимок раз в минуту
+     только в приложении цели, он уменьшается до 32x32 в памяти и не сохраняется. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged|typeNotificationStateChanged"
+    android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged|typeNotificationStateChanged|typeViewClicked|typeViewScrolled|typeViewTextChanged|typeTouchInteractionStart"
     android:accessibilityFlags="flagIncludeNotImportantViews"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:description="@string/red_flags_a11y_description"
     android:notificationTimeout="1000" />

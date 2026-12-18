@@ -24,6 +24,7 @@ STATE_TTL = timedelta(minutes=10)
 ADVICE_WAIT_STATE = "await_advice_reason"
 _CALLBACK = re.compile(r"^adv:(y|n):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
 FLAGS_SHOWN = 10
+_GOAL_CALLBACK = re.compile(r"^gc:(y|n):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
 _NAME_OK = re.compile(r"^[^\x00-\x1f\x7f/]{1,50}$")
 STATUS_RU = {"ok": "на связи", "unknown": "неизвестно", "revoked": "отключено"}
 REASON_RU = {"never_contacted": "устройство ещё ни разу не выходило на связь",
@@ -34,6 +35,7 @@ HELP = ("Что я умею:\n"
         "/status — устройства и когда они выходили на связь\n"
         "/flags — последние красные флажки\n"
         "/day — итоги дня по телефонам (/day вчера, /day 2026-12-14)\n"
+        "/goal — цель дня: прогресс за сегодня по телефонам\n"
         "/mcp_token — токен для подключения Claude или GPT (показывается один раз)\n"
         "/advisor_token — токен ИИ-помощника, который только советует (показывается один раз)\n"
         "/mcp_revoke — отозвать все токены\n"
@@ -120,6 +122,8 @@ class BotHandler:
             return self._flags(tg_id, actor)
         if command == "day":
             return self._day(tg_id, actor, text)
+        if command == "goal":
+            return self._goal(tg_id, actor)
         if command == "mcp_token":
             return self._mcp_token(update_id, tg_id, actor)
         if command == "advisor_token":
@@ -179,7 +183,8 @@ class BotHandler:
             return CallbackOutcome()
         out = CallbackOutcome(answer_id=cq["id"])
         chat = msg.get("chat") if isinstance(msg, dict) else None
-        m = _CALLBACK.match(cq.get("data") if isinstance(cq.get("data"), str) else "")
+        data = cq.get("data") if isinstance(cq.get("data"), str) else ""
+        m = _CALLBACK.match(data) or _GOAL_CALLBACK.match(data)   # adv:y|n:<uuid> (предложение ИИ) или gc:y|n:<uuid> (цель дня: «Я сделал»)
         if m is None or not isinstance(chat, dict) or chat.get("type") != "private" or not isinstance(msg.get("message_id"), int):
             return out
         tg_id = sender["id"]
@@ -191,6 +196,8 @@ class BotHandler:
             return CallbackOutcome(answer_id=cq["id"], answer_text="Я вас пока не знаю.")
         actor = Actor(family_id=row["family_id"], parent_id=row["id"], channel="bot")
         accept, advice_id = m.group(1) == "y", m.group(2)
+        if data.startswith("gc:"):
+            return self._goal_claim_callback(update_id, cq["id"], actor, chat, msg["message_id"], advice_id, accept)
         try:
             with self.ctx.db.transaction() as con:
                 if not self._claim(con, update_id):
@@ -210,6 +217,35 @@ class BotHandler:
         health.record_success(self.ctx.db, "bot", "advice_callback", family_id=actor.family_id)
         return CallbackOutcome(answer_id=cq["id"], answer_text=text.splitlines()[0][:190],
                                clear_keyboard=(chat["id"], msg["message_id"]) if final else None, replies=[Reply(tg_id, text)])
+
+    def _goal_claim_callback(self, update_id: int, cq_id: str, actor: Actor, chat: dict, message_id: int, claim_id: str,
+                             accept: bool) -> CallbackOutcome:
+        """Кнопки «Засчитать» / «Нет» под сообщением «просит засчитать пункт» (ADR-019). Родитель и семья — из апдейта."""
+        tg_id = chat["id"]
+        try:
+            with self.ctx.db.transaction() as con:
+                if not self._claim(con, update_id):
+                    return CallbackOutcome(answer_id=cq_id)
+                res = parent_service.decide_goal_claim(con, actor, claim_id=claim_id, accept=accept, request_id=f"tg-update-{update_id}")
+        except ApiError as e:
+            health.record_failure(self.ctx.db, "bot", f"goal_callback:{e.error}", family_id=actor.family_id)
+            return CallbackOutcome(answer_id=cq_id, answer_text="Не получилось.", replies=[Reply(tg_id, e.detail or "Не получилось выполнить действие.")])
+        except Exception:  # noqa: BLE001
+            health.record_failure(self.ctx.db, "bot", "goal_callback:internal_error", family_id=actor.family_id)
+            return CallbackOutcome(answer_id=cq_id, answer_text="Ошибка.", replies=[Reply(tg_id, "Что-то пошло не так. Попробуйте ещё раз чуть позже.")])
+        r = res["result"]
+        if r == "accepted":
+            text = f"Засчитано: {texts.quote(res.get('item_title'), 60)}." + (" Цель дня выполнена." if res.get("completed") else "")
+        elif r == "rejected":
+            text = "Не засчитано."
+        elif r == "expired":
+            text = "Срок вышел: день прошёл или цель снята."
+        elif r == "already_decided":
+            text = "Уже решено."
+        else:
+            text = "Заявка не найдена."
+        health.record_success(self.ctx.db, "bot", "goal_callback", family_id=actor.family_id)
+        return CallbackOutcome(answer_id=cq_id, answer_text=text[:190], clear_keyboard=(chat["id"], message_id), replies=[Reply(tg_id, text)])
 
     def _advice_answer(self, con, actor: Actor, res: dict) -> tuple[str, bool]:
         """(текст ответа родителю, снимать ли клавиатуру с карточки)."""
@@ -354,6 +390,18 @@ class BotHandler:
             rep = parent_service.day_report(self.ctx, actor, d["id"], date)
             out.append(texts.day_text(rep, teens.get(d["teen_id"], "Подросток"), d["label"]))
         body = "\n\n".join(out)
+        return [Reply(tg_id, body if len(body) <= 3900 else body[:3880].rstrip() + "…")]
+
+    def _goal(self, tg_id: int, actor: Actor) -> list[Reply]:
+        """/goal: цель дня и прогресс за сегодня по каждому телефону (ADR-019). Обычный текст, без разметки."""
+        with self.ctx.db.read() as con:
+            teens = {t["id"]: t["display_name"] for t in con.execute("SELECT id, display_name FROM teen WHERE family_id=?", (actor.family_id,))}
+            devs = [d for d in parent_service.list_devices(con, actor) if d.get("status") != "revoked"]
+            if not devs:
+                return [Reply(tg_id, "Устройств пока нет. Привязать телефон: /add_phone")]
+            out = [texts.goal_text(parent_service.day_goal_status(con, actor, d["id"]), teens.get(d["teen_id"], "Подросток"), d["label"])
+                   for d in devs]
+        body = "\n\n".join(out) + "\n\nЗадать или изменить цель: Mini App, экран устройства, «Цель дня»."
         return [Reply(tg_id, body if len(body) <= 3900 else body[:3880].rstrip() + "…")]
 
     def _mcp_token(self, update_id: int, tg_id: int, actor: Actor, role: str = "parent") -> list[Reply]:

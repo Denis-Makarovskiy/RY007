@@ -273,4 +273,50 @@ public final class SignalEvents {
             return o;
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
+
+    // --- цель дня (ADR-019) --------------------------------------------------------------------------------------------
+
+    /** goal_progress: при синхронизации и при выполнении пункта. activity — checked | touch_only | unknown. */
+    public static JSONObject goalProgress(long atMs, String goalId, String day, java.util.List<GoalProgress.Item> items, String activity,
+                                          int unlocks, boolean completed) {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (GoalProgress.Item i : items) {
+                arr.put(new JSONObject().put("id", cut(i.id, 64)).put("counted_s", Math.max(0, i.countedS)).put("open_s", Math.max(0, i.openS))
+                        .put("idle_s", Math.max(0, i.idleS)));
+            }
+            return base("goal_progress", atMs).put("goal_id", cut(goalId, 64)).put("day", cut(day, 10)).put("items", arr)
+                    .put("activity", activity).put("unlocks", Math.max(0, unlocks)).put("completed", completed);
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** goal_unlock: kind — reminder | puzzle; для напоминания pieces и solve_s равны 0; package — данные с телефона. */
+    public static JSONObject goalUnlock(long atMs, String goalId, String day, int n, String kind, int pieces, int solveS, String pkg) {
+        try {
+            return base("goal_unlock", atMs).put("goal_id", cut(goalId, 64)).put("day", cut(day, 10)).put("n", Math.max(1, n)).put("kind", kind)
+                    .put("pieces", Math.max(0, pieces)).put("solve_s", Math.max(0, Math.min(86400, solveS))).put("package", cut(pkg, 255));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** goal_gate: каждое показанное окно; outcome — unlocked | opened_goal_app | left | claimed. */
+    public static JSONObject goalGate(long atMs, String goalId, String day, String outcome, String pkg) {
+        try {
+            return base("goal_gate", atMs).put("goal_id", cut(goalId, 64)).put("day", cut(day, 10)).put("outcome", outcome)
+                    .put("package", cut(pkg, 255));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** goal_claim: «Я сделал» по пункту manual. */
+    public static JSONObject goalClaim(long atMs, String goalId, String day, String itemId) {
+        try {
+            return base("goal_claim", atMs).put("goal_id", cut(goalId, 64)).put("day", cut(day, 10)).put("item_id", cut(itemId, 64));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** goal_completed: один раз за день; at_server — серверное время выполнения. */
+    public static JSONObject goalCompleted(long atMs, String goalId, String day) {
+        try {
+            return base("goal_completed", atMs).put("goal_id", cut(goalId, 64)).put("day", cut(day, 10)).put("at_server", Iso.format(atMs));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
 }

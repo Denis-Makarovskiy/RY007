@@ -89,6 +89,7 @@ public final class PolicySync {
         agent.state.putLong("last_policy_server_ms", env.serverTimeMs);
         agent.state.putLong("last_policy_at_ms", env.serverTimeMs);
         agent.state.put("last_policy_version", env.version);
+        applyDayGoal(env);   // ADR-019: негодный раздел цели дня считаем и пишем в журнал (цели нет)
         applyCollect(env);   // ADR-017: выключатели сбора (домены, связь); нет раздела — выключено
         applyLocation(env);   // ADR-015: период геолокации; до OwnerBaseline, чтобы службы и запрет настроек шли за новым периодом
         OwnerBaselineReport.report(agent, OwnerBaseline.apply(agent));
@@ -97,6 +98,18 @@ public final class PolicySync {
         Outcome out = apply(env, v.envelopeJson);
         ServerMove.tryMove(agent, cr);   // плановый переезд: первый адрес подписанного списка не совпадает с текущим
         return out;
+    }
+
+    /** Раздел {@code device.day_goal}: негодный не применяется (цели нет), но не молча: счётчик и событие раз в сутки. */
+    private void applyDayGoal(PolicyEnvelope env) {
+        try {
+            if (env.dayGoalInvalid) {
+                agent.bump("day_goal_invalid_count", 1);
+                agent.eventThrottled("goal_gate_failed", "policy_section_bad", 24 * 3_600_000L);   // имя из списка сервера (schemas.AGENT_EVENT_NAMES)
+            }
+        } catch (RuntimeException e) {
+            AgentLog.e("day goal policy apply failed", e);
+        }
     }
 
     /** Выключатели сбора из проверенной политики (на каждом проходе). Нет раздела или он негоден — оба выключены. */

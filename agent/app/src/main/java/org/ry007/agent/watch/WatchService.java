@@ -20,9 +20,12 @@ import android.os.PowerManager;
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.EnforcementPlan;
+import org.ry007.agent.core.GoalGate;
+import org.ry007.agent.goal.GoalRuntime;
 import org.ry007.agent.sched.Boot;
 import org.ry007.agent.signals.SignalCollector;
 import org.ry007.agent.ui.GateActivity;
+import org.ry007.agent.ui.GoalActivity;
 
 /**
  * Постоянная служба переднего плана (тип systemExempted: владелец устройства вправе) с тихим уведомлением. Нужна на HyperOS:
@@ -36,7 +39,12 @@ public class WatchService extends Service {
     private static final int NOTIF_ID = 7007;
     private static final long TICK_MS = 60_000;
 
+    /** Для будильника повторной проверки цели дня по истечении разблокировки (ADR-019). */
+    private static volatile WatchService self;
+
     private Agent agent;
+    private GoalRuntime goal;
+    private volatile String goalFg = "";   // приложение, для которого окно цели уже решено (повторные события того же приложения пропускаем)
     private HandlerThread thread;
     private final BroadcastReceiver lifecycleReceiver = new org.ry007.agent.sched.LifecycleReceiver();
     private NetworkWatcher networkWatcher;
@@ -58,6 +66,12 @@ public class WatchService extends Service {
         @Override public void run() {
             Boot.tick(getApplicationContext());
             if (callWatcher != null) callWatcher.ensure();   // ADR-017 п. 5: запасной путь звонков, если сбор связи включён
+            try {
+                goal.tick();   // ADR-019: время в приложениях цели, выполнение пунктов
+                recheckGoalIfGrantExpired();
+            } catch (RuntimeException e) {
+                AgentLog.e("goal tick", e);
+            }
             handler.postDelayed(this, TICK_MS);
         }
     };
@@ -73,6 +87,8 @@ public class WatchService extends Service {
                 screenOn = false;
                 handler.removeCallbacks(poll);
                 agent.gate.reset();
+                goalFg = "";
+                goal.onScreenOff();
             } else if (Intent.ACTION_PACKAGE_ADDED.equals(a)) {
                 handler.post(() -> {
                     new SignalCollector(agent).collectInstalls();
@@ -98,6 +114,7 @@ public class WatchService extends Service {
     public void onCreate() {
         super.onCreate();
         agent = Agent.get(this);
+        goal = GoalRuntime.get(this);
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Работа агента", NotificationManager.IMPORTANCE_MIN);
         ch.setShowBadge(false);
@@ -125,6 +142,7 @@ public class WatchService extends Service {
         thread = new HandlerThread("ry007-watch");
         thread.start();
         handler = new Handler(thread.getLooper());
+        self = this;
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         screenOn = pm == null || pm.isInteractive();
         cursor = System.currentTimeMillis();
@@ -167,14 +185,66 @@ public class WatchService extends Service {
             long ts = e.getTimeStamp();
             maxTs = Math.max(maxTs, ts);
             if (e.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED) {
+                String pkg = e.getPackageName();
                 if (plan == null) plan = agent.currentPlan();
-                EnforcementPlan.Gate g = agent.gate.onForeground(e.getPackageName(), ts, plan.gates);
-                if (g != null) showGate(e.getPackageName(), g);
+                if (!pkg.equals(getPackageName())) goal.onForeground(pkg);   // счётчик активности цели (ADR-019)
+                EnforcementPlan.Gate g = agent.gate.onForeground(pkg, ts, plan.gates);
+                if (g != null) {
+                    showGate(pkg, g);   // меры по риску главнее окна цели; цель проверится при следующем запуске, когда экран меры пройден
+                } else if (plan.blockDevice == null && !plan.suspend.containsKey(pkg)) {
+                    checkGoal(pkg, false);
+                }
             } else if (e.getEventType() == UsageEvents.Event.ACTIVITY_PAUSED) {
                 agent.gate.onBackground(e.getPackageName(), ts);
+                goal.onBackground(e.getPackageName());
+                if (e.getPackageName().equals(goalFg)) goalFg = "";
             }
         }
         cursor = Math.max(maxTs + 1, now - 3000);   // небольшое перекрытие: запоздавшие события; повторы безвредны (шлюз идемпотентен)
+    }
+
+    /** Окно цели дня (ADR-019) для приложения, вышедшего на передний план. force — повторная проверка после конца разблокировки. */
+    private void checkGoal(String pkg, boolean force) {
+        try {
+            if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) return;
+            if (!force && pkg.equals(goalFg)) return;
+            if (GoalActivity.showing) return;   // окно уже открыто: не пересобирать пазл
+            GoalGate.Decision d = goal.evaluate(pkg);
+            goalFg = pkg;
+            if (d.gated()) showGoal(pkg);
+        } catch (RuntimeException e) {
+            AgentLog.e("goal check", e);
+        }
+    }
+
+    private void showGoal(String pkg) {
+        Intent i = new Intent(this, GoalActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NO_HISTORY
+                        | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+                .putExtra(GoalActivity.EXTRA_PKG, pkg);
+        try {
+            startActivity(i);   // как GateActivity: владелец устройства вправе запускать экран из фона. RY007-ASSUMPTION: проверить на Android 15 / HyperOS
+        } catch (RuntimeException ex) {
+            agent.eventThrottled("goal_gate_failed", "start_refused", 3_600_000);   // ADR-019, петля обратной связи: окно не открылось
+            AgentLog.e("start goal gate", ex);
+        }
+    }
+
+    private void recheckGoalIfGrantExpired() {
+        if (goal.takeGrantExpiry()) checkGoal(goal.currentForeground(), true);
+    }
+
+    /** Разблокировка цели кончится через delayMs (монотонные часы телефона): проверить приложение на экране заново. Минутный тик — запасной путь. */
+    public static void scheduleGoalRecheck(long delayMs) {
+        final WatchService s = self;
+        if (s == null || s.handler == null) return;
+        s.handler.postDelayed(() -> {
+            try {
+                s.recheckGoalIfGrantExpired();
+            } catch (RuntimeException e) {
+                AgentLog.e("goal recheck", e);
+            }
+        }, delayMs + 500);
     }
 
     private void showGate(String pkg, EnforcementPlan.Gate g) {
@@ -197,6 +267,7 @@ public class WatchService extends Service {
 
     @Override
     public void onDestroy() {
+        if (self == this) self = null;
         try {
             unregisterReceiver(receiver);
         } catch (RuntimeException ignored) { /* не был зарегистрирован */ }

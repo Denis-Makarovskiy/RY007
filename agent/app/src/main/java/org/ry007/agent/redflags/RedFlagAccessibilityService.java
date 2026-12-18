@@ -10,6 +10,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.RedFlagsPolicy;
+import org.ry007.agent.goal.GoalRuntime;
+import org.ry007.agent.goal.ScreenProbe;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -33,6 +35,7 @@ public class RedFlagAccessibilityService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final java.util.Map<String, Long> lastScan = new java.util.HashMap<>();
     private final java.util.Set<String> pending = new java.util.HashSet<>();
+    private ScreenProbe probe;   // ADR-019: проверка активности в приложениях цели дня
 
     public static boolean isConnected() {
         return connected;
@@ -75,11 +78,14 @@ public class RedFlagAccessibilityService extends AccessibilityService {
         connected = true;
         self = new WeakReference<>(this);
         applyConfig();
+        if (probe == null) probe = new ScreenProbe(this, handler);
+        probe.start();
     }
 
     @Override
     public boolean onUnbind(android.content.Intent intent) {
         connected = false;
+        if (probe != null) probe.stop();
         Agent.get(this).eventThrottled("rf_a11y_down", "unbound", 3_600_000L);
         return super.onUnbind(intent);
     }
@@ -94,6 +100,7 @@ public class RedFlagAccessibilityService extends AccessibilityService {
             AccessibilityServiceInfo info = getServiceInfo();
             if (info == null) return;
             java.util.Set<String> pk = new java.util.LinkedHashSet<>(RedFlagRuntime.get(this).eventPackages());   // флажки и счётчики связи (ADR-017)
+            pk.addAll(GoalRuntime.get(this).eventPackages());   // ADR-019: приложения цели дня (только факт действий, без содержимого)
             if (grantMode) pk.add(NotifAccessGranter.SETTINGS_PKG);   // на время обхода слушаем ещё и окно настроек
             // выключено или списка нет: слушаем только собственный пакет (то есть никого), а не «все приложения»
             info.packageNames = !pk.isEmpty() ? pk.toArray(new String[0]) : new String[]{getPackageName()};
@@ -110,6 +117,11 @@ public class RedFlagAccessibilityService extends AccessibilityService {
             final String pkg = event.getPackageName().toString();
             if (grantMode && NotifAccessGranter.isActive() && NotifAccessGranter.SETTINGS_PKG.equals(pkg)) {
                 NotifAccessGranter.get().onSettingsWindow(this);   // только клики по НАШЕМУ переключателю; текст в движок не идёт
+                return;
+            }
+            if (isInteraction(event.getEventType())) {
+                // ADR-019: действие подростка в приложении цели. Берём только факт и пакет, текста события не читаем; красных флажков это не касается.
+                GoalRuntime.get(this).onInteraction(pkg);
                 return;
             }
             RedFlagRuntime rt = RedFlagRuntime.get(this);
@@ -134,6 +146,11 @@ public class RedFlagAccessibilityService extends AccessibilityService {
         } catch (RuntimeException e) {
             AgentLog.e("a11y event", e);
         }
+    }
+
+    private static boolean isInteraction(int type) {
+        return type == AccessibilityEvent.TYPE_VIEW_CLICKED || type == AccessibilityEvent.TYPE_VIEW_SCROLLED
+                || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED || type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START;
     }
 
     /** Уведомление, показанное системой: если в событии есть Notification, читаем его так же, как служба уведомлений; иначе берём text события. */

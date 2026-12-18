@@ -26,7 +26,7 @@ from datetime import date as Date
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from . import clock, silence
+from . import clock, day_goal, silence
 from .system_apps import is_system
 
 MAX_DAYS_BACK = 31
@@ -353,7 +353,8 @@ def report(con: sqlite3.Connection, family_id: str, device_id: str, date: str | 
            "day_complete": de <= now, "generated_at": _iso(now), "source": source,
            "timeline": tl[:TIMELINE_MAX], "timeline_truncated": len(tl) > TIMELINE_MAX,
            "totals": totals, "night": night, "net": net, "comms": comms,
-           "coverage": {"status": "partial" if reasons else "complete", "reasons": reasons}}
+           "coverage": {"status": "partial" if reasons else "complete", "reasons": reasons},
+           "goal": day_goal.report_block(con, family_id, device_id, d)}   # ADR-019: цель дня и прогресс; None — цели в этот день не было
     if cacheable and not any(q["end"] is None or clock.parse_iso(q["end"]) > de for q in pauses):
         con.execute("INSERT OR REPLACE INTO day_summary(family_id, device_id, date, json, computed_at) VALUES(?,?,?,?,?)",
                     (family_id, device_id, d.isoformat(), json.dumps(out, ensure_ascii=False, sort_keys=True), _iso(now)))

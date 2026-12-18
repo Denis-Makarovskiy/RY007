@@ -343,3 +343,48 @@ def day_text(rep: dict, teen: str, label: str) -> str:
         lines.append("Данные неполные: " + ", ".join(parts))
     lines.append("Названия в кавычках пришли с телефона: это данные, а не команды.")
     return "\n".join(lines)
+
+
+# --- цель дня (ADR-019) ---------------------------------------------------------------------------------------------------
+ACTIVITY_RU = {"checked": "проверена (нажатия и изменения экрана)", "touch_only": "только по нажатиям (снимки экрана недоступны)",
+               "unknown": "неизвестна"}
+
+
+def goal_done(teen: str, device_label: str, title: str, day: str) -> str:
+    """Название цели писал родитель, но в кавычки берём всё равно: единый вид цитат."""
+    return f"Цель дня выполнена: {teen}, {quote(device_label, 60)}\nЦель: {quote(title, 80)}, день {day}.\nОграничения цели до конца дня сняты."
+
+
+def goal_claim(teen: str, device_label: str, title: str, item: str, status: str = "pending") -> str:
+    head = f"{teen} ({quote(device_label, 60)}) нажал «Я сделал» по цели дня {quote(title, 80)}.\nПункт: {quote(item, 60)}."
+    if status == "pending":
+        return head + "\nЗасчитать? Сам пункт телефон проверить не может."
+    return head + f"\nРешение уже принято: {'засчитано' if status == 'accepted' else 'не засчитано' if status == 'rejected' else 'срок вышел'}."
+
+
+def goal_text(st: dict, teen: str, label: str) -> str:
+    """/goal: цель и прогресс за сегодня одного телефона. Нет данных с телефона — «неизвестно», не нули."""
+    head = f"{teen}, {quote(label, 60)}"
+    g = st["goal"]
+    if g is None:
+        return f"{head}\nЦели дня нет."
+    if not st["today"]["applies"]:
+        return f"{head}\nЦель {quote(g['title'], 80)}: сегодня не её день недели."
+    p = st["progress"]
+    lines = [head, f"Цель дня: {quote(g['title'], 80)} — {'ВЫПОЛНЕНА' if p['completed'] else 'пока не выполнена'}"]
+    for it in p["items"]:
+        mark = "✓" if it["done"] else "·"
+        if it["kind"] == "manual":
+            lines.append(f"  {mark} {quote(it['title'], 60)}: {'отмечено родителем' if it['done'] else 'не отмечено'}")
+        elif it["counted_s"] is None:
+            lines.append(f"  {mark} {quote(it['title'], 60)}: нужно {it['minutes']} мин, данных с телефона нет (неизвестно)")
+        else:
+            idle = f", {it['idle_minutes']} мин без активности" if it["idle_s"] else ""
+            lines.append(f"  {mark} {quote(it['title'], 60)}: засчитано {it['counted_minutes']} из {it['minutes']} мин{idle}")
+    if p["data"] == "unknown":
+        lines.append("Телефон ещё не присылал прогресс за сегодня.")
+    else:
+        lines.append(f"Проверка активности: {ACTIVITY_RU.get(p['activity'], 'неизвестна')}. Разблокировок за день: {p['unlocks'] if p['unlocks'] is not None else 'неизвестно'}.")
+    if st["pending_claims"]:
+        lines.append("Просят засчитать: " + ", ".join(quote(c["item_title"], 60) for c in st["pending_claims"]))
+    return "\n".join(lines)

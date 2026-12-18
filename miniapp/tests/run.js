@@ -794,6 +794,94 @@ async function main() {
     await pday.close();
     }
 
+
+    // 8б. Цель дня (ADR-019)
+    {
+    const mkg = async (url) => {
+      const pg = await ctx.newPage();
+      pg.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`console.${m.type()}: ${m.text()}`); });
+      pg.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+      await pg.goto(`${base}/app/?mock=1${url}`);
+      return pg;
+    };
+    const gready = (pg) => pg.waitForSelector('body[data-ready="goal"]');
+    const gposts = (pg, suffix) => pg.evaluate((sfx) => window.__mockLog.filter((l) => l.method === 'POST' && l.route.endsWith(sfx)), suffix);
+    // кнопка с экрана устройства
+    const pg0 = await mkg('#/device/d-1');
+    await pg0.waitForSelector('body[data-ready="device"]');
+    await pg0.click('#open-goal');
+    await gready(pg0);
+    assert.equal(await pg0.locator('#goal-none').count(), 1);
+    assert.equal(await pg0.locator('#goal-state').count(), 0);
+    step('«Цель дня»: кнопка с экрана устройства, цели нет');
+    // постановка цели
+    await pg0.fill('#goal-form-title', 'Английский');
+    await pg0.fill('.goal-form-item .item-title', 'Duolingo');
+    await pg0.fill('.goal-form-item .item-package', 'не пакет');
+    await pg0.click('#goal-save');
+    await pg0.waitForSelector('#goal-form-error:not([hidden])');
+    assert.equal((await gposts(pg0, '/day-goal')).length, 1);   // запрос ушёл, сервер (мок) отказал
+    await pg0.fill('.goal-form-item .item-package', 'com.duolingo');
+    await pg0.fill('.goal-form-item .item-minutes', '30');
+    await pg0.click('#goal-add-manual');
+    await pg0.locator('.goal-form-item').nth(1).locator('.item-title').fill('Уроки');
+    await pg0.click('#puzzle-progression'); await pg0.selectOption('#puzzle-progression', 'geometric');
+    assert.equal(await pg0.locator('#puzzle-ratio').isVisible(), true);
+    assert.equal(await pg0.locator('#puzzle-step').isVisible(), false);
+    await pg0.fill('#puzzle-ratio', '2');
+    await pg0.fill('#goal-allowed', 'com.google.android.apps.maps');
+    await pg0.click('#goal-save');
+    await pg0.waitForSelector('#goal-state');
+    const sets = await gposts(pg0, '/day-goal');
+    assert.equal(sets.length, 2);
+    assert.notEqual(sets[0].key, sets[1].key);   // после отказа ключ новый
+    assert.match(sets[1].key, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(sets[1].body.items, [{ kind: 'app_minutes', title: 'Duolingo', package: 'com.duolingo', minutes: 30 }, { kind: 'manual', title: 'Уроки' }]);
+    assert.equal(sets[1].body.puzzle.progression, 'geometric');
+    assert.equal(sets[1].body.puzzle.ratio, 2);
+    assert.deepEqual(sets[1].body.allowed, ['com.google.android.apps.maps']);
+    assert.deepEqual(sets[1].body.weekdays, [1, 2, 3, 4, 5, 6, 7]);
+    step('«Цель дня»: форма, отказ сервера не теряет ввод, ключ Idempotency-Key');
+    // нет данных с телефона: «неизвестно», не ноль
+    assert.match(await pg0.locator('#goal-progress').innerText(), /данных с телефона нет/);
+    assert.match(await pg0.locator('#goal-activity').innerText(), /не «ноль», а «неизвестно»/);
+    assert.equal(await pg0.locator('#goal-state').getAttribute('data-completed'), 'false');
+    // ручной пункт: отметить и снять
+    await pg0.click('[data-item="i2"] [data-act="mark"]');
+    await pg0.waitForSelector('[data-item="i2"][data-done="true"]');
+    assert.deepEqual((await gposts(pg0, '/day-goal/mark'))[0].body, { item_id: 'i2', done: true });
+    await pg0.click('[data-item="i2"] [data-act="mark"]');
+    await pg0.waitForSelector('[data-item="i2"][data-done="false"]');
+    await pg0.screenshot({ path: path.join(SHOTS, 'goal.png'), fullPage: true });
+    // снять цель
+    await pg0.click('#goal-clear');
+    await pg0.waitForSelector('#goal-none');
+    assert.equal((await gposts(pg0, '/day-goal/clear')).length, 1);
+    step('«Цель дня»: отметка ручного пункта, снятие цели');
+    // прогресс с телефона и заявка «Я сделал»
+    const pg1 = await mkg('&mock_goal=1#/device/d-1/goal');
+    await gready(pg1);
+    assert.match(await pg1.locator('[data-item="i1"]').innerText(), /засчитано 22 из 30 мин, 9 мин без активности/);
+    assert.equal(await pg1.locator('#goal-state').getAttribute('data-completed'), 'false');
+    assert.equal(await pg1.locator('#goal-activity').getAttribute('data-activity'), 'checked');
+    assert.match(await pg1.locator('.goal-claim').innerText(), /Я сделал.*Уроки/);
+    await pg1.screenshot({ path: path.join(SHOTS, 'goal_progress.png'), fullPage: true });
+    await pg1.click('.goal-claim [data-act="accept"]');
+    await pg1.waitForSelector('[data-item="i2"][data-done="true"]');
+    assert.equal(await pg1.locator('.goal-claim').count(), 0);
+    const dec = await gposts(pg1, '/decide');
+    assert.deepEqual(dec[0].body, { accept: true });
+    assert.match(dec[0].key, /^[0-9a-f-]{36}$/);
+    step('«Цель дня»: «засчитано X из Y мин, Z без активности», заявка «Я сделал» засчитана');
+    // события интерфейса: белый список, экран goal
+    await pg1.waitForFunction(() => window.__mockLog.some((l) => l.route === '/ui-events' && l.body.events.some((e) => e.name === 'goal_claim_decided')), null, { timeout: 8000 });
+    const gev = await pg1.evaluate(() => window.__mockLog.filter((l) => l.route === '/ui-events').flatMap((l) => l.body.events));
+    assert.ok(gev.some((e) => e.name === 'goal_opened' && e.screen === 'goal'));
+    assert.ok(gev.every((e) => Object.keys(e).every((k) => ['name', 'screen', 'code'].includes(k))));
+    step('«Цель дня»: события интерфейса без текстов');
+    await pg0.close(); await pg1.close();
+    }
+
     // 9. CSP и ошибки консоли
     assert.deepEqual(problems.filter((p) => !/telegram\.org/.test(p)), [], 'в консоли ошибки/предупреждения (включая нарушения CSP)');
     step('нет ошибок консоли и нарушений CSP');

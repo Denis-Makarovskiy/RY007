@@ -201,6 +201,7 @@ export async function render(root, ctx, deviceId) {
   root.append(h('h2', {}, 'Где телефон'), locationBlock(st, tz));
   if (d.status !== 'revoked') {
     root.append(h('a', { class: 'btn block', id: 'open-day', href: `#/device/${encodeURIComponent(deviceId)}/day` }, 'День подробно'));
+    root.append(h('a', { class: 'btn block', id: 'open-goal', href: `#/device/${encodeURIComponent(deviceId)}/goal` }, 'Цель дня'));
   }
 
   if (d.status !== 'revoked') {

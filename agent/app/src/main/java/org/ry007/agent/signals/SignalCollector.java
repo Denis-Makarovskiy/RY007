@@ -100,6 +100,7 @@ public final class SignalCollector {
             safely("sessions", () -> collectSessions(now));
             safely("location", () -> collectLocation(now));
             safely("comms", () -> collectComms(now));
+            safely("goal", () -> org.ry007.agent.goal.GoalRuntime.get(agent.context).reportProgress());   // ADR-019: прогресс цели дня
             safely("stats", () -> flushStats(now));
         }
     }

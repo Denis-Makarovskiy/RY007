@@ -148,6 +148,22 @@ def enqueue_advice(con: sqlite3.Connection, *, family_id: str, advice_id: str) -
                for pid in _parents(con, family_id))
 
 
+def enqueue_goal_done(con: sqlite3.Connection, *, family_id: str, device_id: str, goal_id: str, day: str) -> int:
+    """«Цель дня выполнена» (ADR-019): одно сообщение на устройство и сутки, сколько бы раз сервер ни пересчитал. Возвращает число новых строк."""
+    now = clock.iso(clock.now())
+    return sum(_insert(con, family_id=family_id, parent_id=pid, kind="goal_done", status="pending",
+                       dedup_key=f"goal_done:{device_id}:{day}", payload={"device_id": device_id, "goal_id": goal_id, "day": day}, now=now)
+               for pid in _parents(con, family_id))
+
+
+def enqueue_goal_claim(con: sqlite3.Connection, *, family_id: str, claim_id: str) -> int:
+    """«Просит засчитать пункт» с кнопками «Засчитать» / «Нет» (ADR-019). Текст собирается при отправке, в очереди только id заявки."""
+    now = clock.iso(clock.now())
+    return sum(_insert(con, family_id=family_id, parent_id=pid, kind="goal_claim", status="pending", dedup_key=f"goal_claim:{claim_id}",
+                       payload={"claim_id": claim_id}, now=now)
+               for pid in _parents(con, family_id))
+
+
 # --- сборка сообщений -------------------------------------------------------------------------------------------------
 def _flag(con: sqlite3.Connection, red_flag_id: str) -> tuple[str, str, dict, str] | None:
     r = con.execute(
@@ -211,6 +227,32 @@ def _render_advice(con: sqlite3.Connection, payload: dict, miniapp_url: str) -> 
     return text, [[Button("Да", callback_data=f"adv:y:{a['id']}"), Button("Нет", callback_data=f"adv:n:{a['id']}")]] + ([row2] if row2 else [])
 
 
+def _goal_row(con: sqlite3.Connection, device_id: str) -> sqlite3.Row | None:
+    return con.execute("SELECT d.label, t.display_name AS tname, f.timezone AS tz FROM device d JOIN teen t ON t.id=d.teen_id "
+                       "JOIN family f ON f.id=d.family_id WHERE d.id=?", (device_id,)).fetchone()
+
+
+def _render_goal_done(con: sqlite3.Connection, payload: dict) -> str:
+    dev = _goal_row(con, payload["device_id"])
+    g = con.execute("SELECT title FROM day_goal WHERE id=?", (payload["goal_id"],)).fetchone()
+    if dev is None or g is None:
+        return "Цель дня выполнена. Подробности недоступны. Посмотреть: /goal"
+    return texts.goal_done(dev["tname"], dev["label"], g["title"], payload["day"])
+
+
+def _render_goal_claim(con: sqlite3.Connection, payload: dict) -> tuple[str, list[list[Button]]]:
+    c = con.execute("SELECT * FROM day_goal_claim WHERE id=?", (payload["claim_id"],)).fetchone()
+    dev = _goal_row(con, c["device_id"]) if c else None
+    g = con.execute("SELECT title, items_json FROM day_goal WHERE id=?", (c["goal_id"],)).fetchone() if c else None
+    if c is None or dev is None or g is None:
+        return "Подросток просит засчитать пункт цели дня. Подробности недоступны. Посмотреть: /goal", []
+    item = next((i["title"] for i in json.loads(g["items_json"]) if i["id"] == c["item_id"]), "")
+    text = texts.goal_claim(dev["tname"], dev["label"], g["title"], item, c["status"])
+    if c["status"] != "pending":
+        return text, []
+    return text, [[Button("Засчитать", callback_data=f"gc:y:{c['id']}"), Button("Нет", callback_data=f"gc:n:{c['id']}")]]
+
+
 def render(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
     """(chat_id, текст) для строки очереди. Нет данных — нейтральный текст, а не молчание."""
     chat_id, text, _ = render_full(con, row)
@@ -221,6 +263,10 @@ def render_full(con: sqlite3.Connection, row: sqlite3.Row, miniapp_url: str = ""
     if row["kind"] == "advice":
         parent = con.execute("SELECT telegram_user_id FROM parent WHERE id=?", (row["parent_id"],)).fetchone()
         text, rows = _render_advice(con, json.loads(row["payload_json"]), miniapp_url)
+        return int(parent["telegram_user_id"]), text, rows
+    if row["kind"] == "goal_claim":
+        parent = con.execute("SELECT telegram_user_id FROM parent WHERE id=?", (row["parent_id"],)).fetchone()
+        text, rows = _render_goal_claim(con, json.loads(row["payload_json"]))
         return int(parent["telegram_user_id"]), text, rows
     return (*_render_plain(con, row), [])
 
@@ -254,6 +300,8 @@ def _render_plain(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
         return chat_id, texts.tamper(dev["tname"], dev["label"], payload["kind"], payload["occurred_at"], texts.tz_of(dev["tz"]))
     if kind == "appeal":
         return chat_id, _render_appeal(con, payload)
+    if kind == "goal_done":
+        return chat_id, _render_goal_done(con, payload)
     if kind == "digest":
         items: list[tuple[str, str, dict]] = []
         tz = "UTC"
@@ -344,5 +392,7 @@ async def flush(db: Database, sender: Sender, *, digest_window_seconds: int = 18
                 health.record(con, "notify", "success", reason=kind, family_id=fam)
                 if kind == "advice":
                     health.record(con, "advice", "success", reason="delivered", family_id=fam)
+                elif kind in ("goal_done", "goal_claim"):
+                    health.record(con, "day_goal", "success", reason=f"delivered:{kind}", family_id=fam)
             res.sent += 1
     return res

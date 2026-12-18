@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import AwareDatetime, StrictBool, StrictInt, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import AliasChoices, AwareDatetime, StrictBool, StrictInt, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 # Текст без управляющих знаков (кроме перевода строки и табуляции).
 _NO_CTRL = r"^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$"
@@ -96,6 +96,31 @@ class FrpAccountsIn(Strict):
     account_ids: list[Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{5,30}$")]] = Field(min_length=1, max_length=5)
 
 
+class DayGoalIn(Strict):
+    """Цель дня (ADR-019). Пределы проверяет `day_goal.validate`: она одна для HTTP, MCP и бота. Здесь только форма."""
+    title: Text(80, 1)
+    items: list[dict[str, Any]] = Field(min_length=1, max_length=10)
+    weekdays: list[StrictInt] | None = Field(default=None, max_length=7)
+    allowed: list[Text(255, 1)] | None = Field(default=None, max_length=30)
+    grace_minutes: StrictInt | None = None
+    puzzle: dict[str, Any] | None = None
+    reason: Text(500) = ""
+
+
+class DayGoalClearIn(Strict):
+    reason: Text(500) = ""
+
+
+class DayGoalMarkIn(Strict):
+    item_id: Text(16, 1)
+    done: StrictBool = True
+    reason: Text(500) = ""
+
+
+class GoalClaimDecideIn(Strict):
+    accept: StrictBool
+
+
 class UiEventIn(Strict):
     """Лёгкое событие интерфейса Mini App. Только имя, экран и короткий код: ни текстов, ни идентификаторов."""
     name: Literal["screen_opened", "measure_created", "measure_revoked", "enroll_code_shown", "settings_changed",
@@ -104,8 +129,9 @@ class UiEventIn(Strict):
                   "red_flags_enabled", "red_flags_disabled", "location_interval_set", "location_map_opened",
                   "principle_added", "principle_updated", "principle_disabled", "principle_enabled", "precedent_deleted",
                   "advice_draft_opened", "advice_draft_sent",
-                  "day_opened", "day_date_changed", "collect_toggled", "night_window_set"]
-    screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings", "principles", "precedents", "day"] | None = None
+                  "day_opened", "day_date_changed", "collect_toggled", "night_window_set",
+                  "goal_opened", "goal_saved", "goal_cleared", "goal_item_marked", "goal_claim_decided"]
+    screen: Literal["home", "device", "new_measure", "confirm", "add_phone", "settings", "principles", "precedents", "day", "goal"] | None = None
     code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,40}$")] | None = None
 
 
@@ -361,6 +387,66 @@ class MsgCountEvent(_Event):
     unknown_senders: StrictInt = Field(ge=0, le=100000)
 
 
+# --- ADR-019: цель дня. Идентификаторы и числа ограничены; пакет — данные телефона (в payload хранится как `untrusted_package`,
+# на входе принимаем и `package` из ADR, и `untrusted_package`).
+_GOAL_ID = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+_DAY = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+_ITEM_ID = r"^[a-z0-9_]{1,16}$"
+
+
+class _GoalEvent(_Event):
+    goal_id: Annotated[str, StringConstraints(pattern=_GOAL_ID)]
+    day: Annotated[str, StringConstraints(pattern=_DAY)]
+
+    @field_validator("goal_id")
+    @classmethod
+    def _lower_goal(cls, v: str) -> str:
+        return v.lower()
+
+
+class GoalItemProgress(Strict):
+    id: Annotated[str, StringConstraints(pattern=_ITEM_ID)]
+    counted_s: StrictInt = Field(ge=0, le=86400)   # засчитано (минуты с занятиями), накопительно за день
+    open_s: StrictInt = Field(ge=0, le=86400)      # приложение было открыто
+    idle_s: StrictInt = Field(ge=0, le=86400)      # открыто без признаков занятий
+
+
+class GoalProgressEvent(_GoalEvent):
+    type: Literal["goal_progress"]
+    items: list[GoalItemProgress] = Field(max_length=10)
+    activity: Literal["checked", "touch_only", "unknown"]
+    unlocks: StrictInt = Field(ge=0, le=10000)
+    completed: StrictBool
+
+
+class GoalUnlockEvent(_GoalEvent):
+    type: Literal["goal_unlock"]
+    n: StrictInt = Field(ge=1, le=10000)
+    kind: Literal["reminder", "puzzle"]
+    pieces: StrictInt = Field(ge=0, le=400)
+    solve_s: StrictInt = Field(ge=0, le=86400)
+    untrusted_package: Text(255, 1) = Field(validation_alias=AliasChoices("untrusted_package", "package"))
+
+
+class GoalGateEvent(_GoalEvent):
+    type: Literal["goal_gate"]
+    outcome: Literal["unlocked", "opened_goal_app", "left", "claimed"]
+    untrusted_package: Text(255, 1) = Field(validation_alias=AliasChoices("untrusted_package", "package"))
+
+
+class GoalClaimEvent(_GoalEvent):
+    type: Literal["goal_claim"]
+    item_id: Annotated[str, StringConstraints(pattern=_ITEM_ID)]
+
+
+class GoalCompletedEvent(_GoalEvent):
+    type: Literal["goal_completed"]
+    at_server: AwareDatetime   # серверное время, которое телефон взял из ServerClock; для справки, решает сервер
+
+
+GoalEvents = (GoalProgressEvent, GoalUnlockEvent, GoalGateEvent, GoalClaimEvent, GoalCompletedEvent)
+
+
 AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed", "policy_fetch_failed",
                      "safe_mode_entered", "safe_mode_exited", "signals_sent", "signals_send_failed",
                      "enforcement_degraded", "measure_deferred", "setup_incomplete",
@@ -392,7 +478,9 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      "collect_policy_applied", "collect_failed", "vpn_net_overflow", "vpn_stats_unavailable",
                      # ADR-017 п. 5 (связь): право не выдано (причина: call_log | sms | phone_state), запрос журнала упал (call_log | sms),
                      # запасной путь звонков по состоянию телефона (причина: phone_state_listening | register_failed)
-                     "comms_permission", "comms_query_failed", "comms_fallback")
+                     "comms_permission", "comms_query_failed", "comms_fallback",
+                     # ADR-019: окно цели не открылось (причина-код); успехи цели идут событиями goal_*
+                     "goal_gate_failed")
 
 
 class AgentEvent(_Event):
@@ -405,7 +493,8 @@ class AgentEvent(_Event):
 
 SignalEvent = Annotated[
     Union[AppUsageEvent, AppInstalledEvent, LocationEvent, DeviceStateEvent, TamperEvent, RedFlagEvent, AppealEvent,
-          AgentEvent, AppSessionEvent, ScreenEvent, LifecycleEvent, NetUsageEvent, CallEvent, SmsEvent, MsgCountEvent],
+          AgentEvent, AppSessionEvent, ScreenEvent, LifecycleEvent, NetUsageEvent, CallEvent, SmsEvent, MsgCountEvent,
+          GoalProgressEvent, GoalUnlockEvent, GoalGateEvent, GoalClaimEvent, GoalCompletedEvent],
     Field(discriminator="type"),
 ]
 
