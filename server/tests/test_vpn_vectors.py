@@ -11,7 +11,7 @@ VECTORS = Path(__file__).resolve().parents[2] / "vpn" / "app" / "src" / "test" /
 def test_vpn_vectors_match_server_verification():
     v = json.loads(VECTORS.read_text(encoding="utf-8"))
     pub, cases = v["public_key"], v["cases"]
-    for name in ("valid", "controls_only", "newer"):
+    for name in ("valid", "controls_only", "newer", "endpoint_client"):
         assert signing.verify(pub, cases[name]["envelope"], cases[name]["signature"], prefix=vpn.CONFIG_PREFIX), name
     for name in ("tampered_envelope", "signed_with_policy_prefix", "signature_without_prefix", "signed_by_other_key"):
         assert not signing.verify(pub, cases[name]["envelope"], cases[name]["signature"], prefix=vpn.CONFIG_PREFIX), name

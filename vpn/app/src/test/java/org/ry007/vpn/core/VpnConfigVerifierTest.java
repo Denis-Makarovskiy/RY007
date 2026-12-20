@@ -107,6 +107,22 @@ public class VpnConfigVerifierTest {
         assertTrue(sawWindows);
     }
 
+    /** ADR-020: у точки может быть свой client_id; у остальных действует общий client_id туннеля. */
+    @Test public void endpointOwnClientIdOverridesTunnelClientId() throws Exception {
+        VpnConfig cfg = verify("endpoint_client", 0).config;
+        assertNull(cfg.endpoints.get(0).clientId);
+        assertEquals("6f1c2a9e-3b7d-4e58-9a41-0c5d8e7b2f13", cfg.endpoints.get(1).clientId);
+        assertEquals(cfg.clientId, new JSONObject(cfg.goParamsJson(0)).getString("user_id"));   // нет своего — общий
+        JSONObject own = new JSONObject(cfg.goParamsJson(1));
+        assertEquals("10.0.113.11", own.getString("address"));
+        assertEquals("6f1c2a9e-3b7d-4e58-9a41-0c5d8e7b2f13", own.getString("user_id"));
+        assertFalse(cfg.clientId.equals(own.getString("user_id")));
+        // старая конфигурация без client_id у точек: все точки на общем UUID
+        VpnConfig old = verify("valid", 0).config;
+        assertNull(old.endpoints.get(1).clientId);
+        assertEquals(old.clientId, new JSONObject(old.goParamsJson(1)).getString("user_id"));
+    }
+
     /** Золотой файл: Go (ctl.ParseConfig) принимает тот же JSON — тест TestJavaGolden. */
     @Test public void goControlsMatchGoldenFile() throws Exception {
         VpnConfig cfg = verify("valid", 0).config;

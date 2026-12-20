@@ -764,7 +764,7 @@ def test_migration_keeps_signals_and_red_flags(tmp_path):
     con = sqlite3.connect(tmp_path / "m.sqlite3")
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
-    found = migrations.discover()
+    found = [m for m in migrations.discover() if m[2] <= "0016_day_goal.sql"]   # позднее добавленные миграции не мешают
     assert found[-1][2].startswith("0016_day_goal")
     for v, name, fname, data in found[:-1]:
         for st in migrations._statements(data.decode()):  # noqa: SLF001

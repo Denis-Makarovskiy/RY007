@@ -17,6 +17,8 @@ import java.util.List;
 public final class VpnConfig {
     public static final class Endpoint {
         public final String tag, address, sni, publicKey, shortId, fingerprint;
+        /** Свой UUID клиента на этой точке (ADR-020); null — действует общий {@link VpnConfig#clientId}. */
+        public final String clientId;
         public final int port;
 
         Endpoint(JSONObject o) throws JSONException {
@@ -27,6 +29,8 @@ public final class VpnConfig {
             publicKey = o.getString("public_key");
             shortId = o.getString("short_id");
             fingerprint = o.optString("fingerprint", "chrome");
+            String own = o.optString("client_id", "");
+            clientId = own.isEmpty() ? null : own;
         }
     }
 
@@ -87,7 +91,7 @@ public final class VpnConfig {
             JSONObject p = new JSONObject();
             if (hasTunnel()) {
                 Endpoint e = endpoints.get(Math.floorMod(endpointIndex, endpoints.size()));
-                p.put("address", e.address).put("port", e.port).put("user_id", clientId).put("sni", e.sni)
+                p.put("address", e.address).put("port", e.port).put("user_id", e.clientId != null ? e.clientId : clientId).put("sni", e.sni)
                         .put("public_key", e.publicKey).put("short_id", e.shortId).put("fingerprint", e.fingerprint);
             }
             p.put("mtu", mtu);
