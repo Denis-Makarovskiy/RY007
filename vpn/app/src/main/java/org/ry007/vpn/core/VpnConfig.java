@@ -130,7 +130,25 @@ public final class VpnConfig {
                 if (m.has("delay_ms")) o.put("delay_ms", m.getInt("delay_ms"));
                 slow.put(o);
             }
-            out.put("controls", new JSONObject().put("block_sites", sites).put("slowdowns", slow));
+            JSONObject ctl = new JSONObject().put("block_sites", sites).put("slowdowns", slow);
+            // ADR-021: замедление всего интернета. Ключа может не быть (старый сервер или мер нет): тогда в ядро он тоже не идёт.
+            JSONArray dev = controls.optJSONArray("device_slowdowns");
+            if (dev != null && dev.length() > 0) {
+                JSONArray devOut = new JSONArray();
+                for (int i = 0; i < dev.length(); i++) {
+                    JSONObject m = dev.getJSONObject(i);
+                    JSONArray ivs = m.getJSONArray("intervals");
+                    JSONArray ivsMs = new JSONArray();
+                    for (int j = 0; j < ivs.length(); j++) {
+                        JSONArray pair = ivs.getJSONArray(j);
+                        ivsMs.put(new JSONArray().put(ms(pair.getString(0))).put(ms(pair.getString(1))));   // серверное время, не часы телефона
+                    }
+                    devOut.put(new JSONObject().put("id", m.getString("id")).put("kbps", m.getInt("kbps"))
+                            .put("expires_ms", ms(m.getString("expires_at"))).put("intervals_ms", ivsMs));
+                }
+                ctl.put("device_slowdowns", devOut);
+            }
+            out.put("controls", ctl);
             return out.toString();
         } catch (JSONException e) {
             throw new IllegalArgumentException(e);

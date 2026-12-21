@@ -7,7 +7,9 @@ export const KINDS = [
   { id: 'block_site', title: 'Блок сайта', target: 'site', hint: 'Сайт не открывается до конца срока.' },
   { id: 'block_device', title: 'Блок телефона', target: 'device', hint: 'Самая жёсткая мера: телефон закрыт до конца срока.' },
 ];
-export const kindTitle = (id) => (KINDS.find((k) => k.id === id) || { title: id }).title;
+// Меры, которых нет в форме «Новая мера», но которые бывают в списке (ставятся через MCP и бота): device_slowdown, ADR-021.
+const LISTED_ONLY = { device_slowdown: 'Замедление интернета на телефоне' };
+export const kindTitle = (id) => (KINDS.find((k) => k.id === id) || { title: LISTED_ONLY[id] || id }).title;
 
 export const SLOWDOWN_MODES = [
   { id: 'windows', title: 'Окна связи', hint: 'Сеть приложения работает только короткие «окна» раз в несколько минут.' },
@@ -17,6 +19,10 @@ export const SLOWDOWN_MODES = [
 
 export function paramsText(kind, p) {
   if (kind === 'pause_before_launch') return `ожидание ${p.wait_seconds} с`;
+  if (kind === 'device_slowdown') {
+    const w = p.daily_window;
+    return `весь интернет: ${p.kbps} кбит/с` + (w ? `, каждые сутки с ${w.start} до ${w.end} по времени семьи` : '');
+  }
   if (kind !== 'app_slowdown') return '';
   if (p.mode === 'windows') return `окна связи: ${p.window_seconds} с раз в ${p.period_minutes} мин`;
   if (p.mode === 'bandwidth') return `медленная сеть: ${p.kbps} кбит/с`;

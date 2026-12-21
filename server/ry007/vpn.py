@@ -1,7 +1,7 @@
 """Конфигурация VPN для устройства (ADR-008): подписанный конверт `ry007/vpn-config/v1\\n || envelope`.
 
 В конверте: данные туннеля (точки входа и клиентский UUID этого устройства), раздельная маршрутизация и «меры VPN» —
-блок сайтов и замедление приложений, действующие сейчас. Причин мер, принципов и имён в нём нет: приложению VPN нужны
+блок сайтов, замедление приложений и (ADR-021) замедление всего интернета с готовыми отрезками времени, действующие сейчас. Причин мер, принципов и имён в нём нет: приложению VPN нужны
 только исполняемые поля. У точки входа может быть свой UUID клиента `client_id` (ADR-020); нет — действует общий UUID туннеля. Секреты (UUID клиента, ключи точек входа) в git, логи и журнал аудита не попадают: они лежат в
 БД, туда их кладёт только `ry007.vpn_admin` из потока stdin. Нет клиента или точек входа — `tunnel: null`: приложение
 работает в режиме «только меры» (без туннеля), а не «всё хорошо»."""
@@ -15,7 +15,7 @@ import sqlite3
 import uuid
 from typing import Any
 
-from . import clock
+from . import clock, slowdown
 from .errors import ApiError
 
 CONFIG_PREFIX = b"ry007/vpn-config/v1\n"
@@ -49,12 +49,21 @@ def valid_suffix(value: str) -> str | None:
 
 def _controls(con: sqlite3.Connection, device_id: str) -> dict[str, list[dict[str, Any]]]:
     rows = con.execute("SELECT * FROM measure WHERE device_id=? AND status='active' AND expires_at>? AND kind IN "
-                       "('block_site','app_slowdown') ORDER BY created_at, id", (device_id, clock.iso(clock.now()))).fetchall()
+                       "('block_site','app_slowdown','device_slowdown') ORDER BY created_at, id",
+                       (device_id, clock.iso(clock.now()))).fetchall()
     sites: list[dict[str, Any]] = []
     slow: list[dict[str, Any]] = []
+    device_slow: list[dict[str, Any]] = []
     for r in rows:
         if r["kind"] == "block_site":
             sites.append({"id": r["id"], "suffix": r["target"], "expires_at": r["expires_at"]})
+        elif r["kind"] == "device_slowdown":
+            # ADR-021: готовые отрезки в UTC по часам семьи; конфигурация стабильна между семейными полуночами
+            p = json.loads(r["params_json"])
+            pairs = slowdown.row_intervals(con, r)
+            if pairs:
+                device_slow.append({"id": r["id"], "kbps": p["kbps"], "expires_at": r["expires_at"],
+                                    "intervals": slowdown.iso_pairs(pairs)})
         else:
             p = json.loads(r["params_json"])
             item: dict[str, Any] = {"id": r["id"], "package": r["target"], "mode": p["mode"], "expires_at": r["expires_at"]}
@@ -62,7 +71,10 @@ def _controls(con: sqlite3.Connection, device_id: str) -> dict[str, list[dict[st
                 if key in p:
                     item[key] = p[key]
             slow.append(item)
-    return {"block_sites": sites, "slowdowns": slow}
+    out: dict[str, list[dict[str, Any]]] = {"block_sites": sites, "slowdowns": slow}
+    if device_slow:   # ключа нет, пока меры нет: прежние конфигурации остаются побайтно прежними (как client_id у точек, ADR-020)
+        out["device_slowdowns"] = device_slow
+    return out
 
 
 def _tunnel(con: sqlite3.Connection, device_id: str) -> dict[str, Any] | None:

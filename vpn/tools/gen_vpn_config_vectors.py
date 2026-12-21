@@ -77,6 +77,14 @@ def main() -> None:
                 vpn.set_endpoint_client(con, dev["device_id"], "ep2", OWN_CLIENT_ID)
             with clock.frozen(clock.now() + timedelta(minutes=2)):
                 endpoint_client = client.get("/v1/device/vpn-config", headers=auth).json()
+            # ADR-021: замедление всего интернета с суточным окном 20:00-08:00 (пояс семьи в генераторе UTC); остальные случаи
+            # (valid и др.) эту меру не содержат и остаются прежней формы.
+            with clock.frozen(clock.now() + timedelta(minutes=3)):
+                r = client.post("/v1/parent/measures", headers=env.parent_headers(), json=env.new_measure(
+                    dev["device_id"], kind="device_slowdown", target_kind="device", target="", expires_at=exp(days=5),
+                    params={"mode": "bandwidth", "kbps": 256, "daily_window": {"start": "20:00", "end": "08:00"}}))
+                assert r.status_code == 201, r.text
+                device_slowdown = client.get("/v1/device/vpn-config", headers=auth).json()
             env_bytes = signing.b64u_decode(valid["envelope"])
             tampered = json.loads(env_bytes)
             tampered["controls"]["block_sites"] = []   # злоумышленник убрал блок сайта
@@ -91,6 +99,7 @@ def main() -> None:
                     "controls_only": controls_only,
                     "newer": newer,
                     "endpoint_client": endpoint_client,
+                    "device_slowdown": device_slowdown,
                     "tampered_envelope": {**valid, "envelope": signing.b64u_encode(tampered_bytes)},
                     "signed_with_policy_prefix": {**valid, "signature": env.signer.sign(env_bytes, signing.POLICY_PREFIX)},
                     "signature_without_prefix": {**valid, "signature": env.signer.sign(env_bytes, b"")},

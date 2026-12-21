@@ -49,12 +49,18 @@ func (b *Bucket) Reserve(nowMs int64, n int) time.Duration {
 
 // Shaper — то, что обработчик применяет к данным одного соединения: задержка ответа (latency) и лимит скорости
 // (bandwidth). Один Shaper на соединение; ведра общие для приложения.
+//
+// Device (ADR-021) — замедление всего интернета по расписанию. Не nil у каждого соединения, пока в конфигурации есть хоть одна
+// такая мера, даже если сейчас она не действует: на каждом Wait Shaper спрашивает у контроллера, действует ли она по серверному
+// времени, и, если да, дополнительно берёт жетоны из общего ведра устройства. Так включение и выключение на границе отрезка
+// не требует обрывать соединения.
 type Shaper struct {
 	Up, Down *Bucket       // могут быть nil
 	Delay    time.Duration // добавка к «началу» каждого обмена
 	IdleGap  time.Duration // пауза в потоке, после которой начинается новый «обмен»
 	Mono     func() int64  // монотонные мс
 	Sleep    func(time.Duration)
+	Device   func() (up, down *Bucket) // nil или (nil, nil) — замедление всего интернета сейчас не действует
 
 	mu       sync.Mutex
 	lastData [2]int64
@@ -85,9 +91,25 @@ func (s *Shaper) Wait(dir, n int) time.Duration {
 	if dir == DirDown {
 		b = s.Down
 	}
+	// Ведро приложения и ведро устройства работают одновременно: из обоих списывается n байт, ждём дольше из двух ожиданий
+	// (max, а не сумму). Ведро с большим лимитом за время ожидания успевает пополниться, поэтому средняя скорость не выше
+	// min(лимит приложения, лимит устройства); сумма ожиданий занизила бы скорость вдвое.
+	var wait time.Duration
 	if b != nil {
-		d += b.Reserve(now, n)
+		wait = b.Reserve(now, n)
 	}
+	if s.Device != nil {
+		if du, dd := s.Device(); du != nil && dd != nil {
+			db := du
+			if dir == DirDown {
+				db = dd
+			}
+			if w := db.Reserve(now, n); w > wait {
+				wait = w
+			}
+		}
+	}
+	d += wait
 	if d > 0 && s.Sleep != nil {
 		s.Sleep(d)
 	}

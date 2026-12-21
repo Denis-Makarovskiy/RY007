@@ -10,6 +10,7 @@ from pathlib import Path
 from . import clock
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+NO_FK_DIRECTIVE = "-- ry007:foreign_keys=off"   # первая строка миграции: выполнить с выключенными внешними ключами (с проверкой в конце)
 _NAME = re.compile(r"^(\d{4})_([a-z0-9_]+)\.sql$")
 
 
@@ -55,6 +56,7 @@ def run(con: sqlite3.Connection, directory: Path | None = None) -> list[int]:
         )
         for version, slug, filename, data in discover(directory):
             checksum = hashlib.sha256(data).hexdigest()
+            fk_off = False
             con.execute("BEGIN IMMEDIATE")  # два процесса не применят миграцию дважды
             try:
                 row = con.execute("SELECT checksum FROM schema_migrations WHERE version=?", (version,)).fetchone()
@@ -63,8 +65,22 @@ def run(con: sqlite3.Connection, directory: Path | None = None) -> list[int]:
                     if row[0] != checksum:
                         raise RuntimeError(f"миграция {filename} изменена после применения")
                     continue
-                for statement in _statements(data.decode("utf-8")):
+                text = data.decode("utf-8")
+                if text.startswith(NO_FK_DIRECTIVE):
+                    # Пересоздание таблицы, на которую ссылаются другие (12 шагов из документации SQLite): внешние ключи на время
+                    # миграции выключаются (внутри транзакции PRAGMA не действует, поэтому переключаем до неё), а целостность
+                    # проверяется до COMMIT: нарушение откатывает миграцию целиком.
+                    con.execute("ROLLBACK")
+                    con.execute("PRAGMA foreign_keys = OFF")
+                    fk_off = True
+                    con.execute("BEGIN IMMEDIATE")
+                    if con.execute("SELECT 1 FROM schema_migrations WHERE version=?", (version,)).fetchone() is not None:
+                        con.execute("ROLLBACK")
+                        continue
+                for statement in _statements(text):
                     con.execute(statement)
+                if fk_off and con.execute("PRAGMA foreign_key_check").fetchall():
+                    raise RuntimeError(f"миграция {filename}: нарушены внешние ключи, откат")
                 con.execute(
                     "INSERT INTO schema_migrations(version, name, applied_at, checksum) VALUES(?,?,?,?)",
                     (version, slug, clock.iso(clock.now()), checksum),
@@ -75,6 +91,9 @@ def run(con: sqlite3.Connection, directory: Path | None = None) -> list[int]:
                 if con.in_transaction:
                     con.execute("ROLLBACK")
                 raise
+            finally:
+                if fk_off:
+                    con.execute("PRAGMA foreign_keys = ON")
         return applied_now
     finally:
         con.isolation_level = prev

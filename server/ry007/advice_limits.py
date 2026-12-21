@@ -20,8 +20,8 @@ CONSEQUENCES_MAX = 300
 REASON_MAX = 500
 PARENT_REASON_MAX = 500
 CLIENT_REF_MAX = 64
-FORBIDDEN_KINDS = ("block_device",)   # блок всего телефона ИИ не предлагает
-LADDER_RANK = {"warn": 1, "pause_before_launch": 2, "app_slowdown": 3, "block_app": 4, "block_site": 4, "block_device": 5}
+FORBIDDEN_KINDS = ("block_device", "device_slowdown")   # блок и замедление всего телефона ИИ не предлагает (ADR-021: только родитель)
+LADDER_RANK = {"warn": 1, "pause_before_launch": 2, "app_slowdown": 3, "device_slowdown": 3, "block_app": 4, "block_site": 4, "block_device": 5}
 HARD_RANK = 4
 # флажки здоровья (health.flags)
 NOISY_WINDOW = timedelta(days=7)

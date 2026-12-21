@@ -132,6 +132,30 @@ public class VpnConfigVerifierTest {
         }
     }
 
+    /** ADR-021: device_slowdowns уходят в ядро парами в мс по серверному времени; без меры ключа нет (прежние конфигурации). */
+    @Test public void deviceSlowdownIsPassedToCoreInMilliseconds() throws Exception {
+        VpnConfig cfg = verify("device_slowdown", 0).config;
+        JSONObject ctl = new JSONObject(cfg.goControlsJson()).getJSONObject("controls");
+        org.json.JSONArray dev = ctl.getJSONArray("device_slowdowns");
+        assertEquals(1, dev.length());
+        JSONObject m = dev.getJSONObject(0);
+        assertEquals(256, m.getInt("kbps"));
+        assertTrue(m.getLong("expires_ms") > serverMs);
+        org.json.JSONArray ivs = m.getJSONArray("intervals_ms");
+        assertEquals(5, ivs.length());
+        assertEquals(12 * 3_600_000L, ivs.getJSONArray(0).getLong(1) - ivs.getJSONArray(0).getLong(0));   // ночь 20:00-08:00
+        assertEquals(Iso.parseMs("2026-12-09T20:00:00Z"), ivs.getJSONArray(0).getLong(0));
+        assertFalse(new JSONObject(verify("valid", 0).config.goControlsJson()).getJSONObject("controls").has("device_slowdowns"));
+    }
+
+    @Test public void deviceSlowdownControlsMatchGoldenFile() throws Exception {
+        VpnConfig cfg = verify("device_slowdown", 0).config;
+        try (InputStream in = getClass().getResourceAsStream("/controls_device_slowdown_from_java.json")) {
+            JSONObject golden = new JSONObject(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            assertEquals(canon(golden), canon(new JSONObject(cfg.goControlsJson())));
+        }
+    }
+
     private static String canon(JSONObject o) throws Exception {
         return sortedString(o);
     }

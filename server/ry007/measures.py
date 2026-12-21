@@ -1,4 +1,4 @@
-"""Меры — главная сущность. Лестница: warn, pause_before_launch, app_slowdown, block_app / block_site / block_device.
+"""Меры — главная сущность. Лестница: warn, pause_before_launch, app_slowdown, device_slowdown, block_app / block_site / block_device.
 
 `target` пришёл не из доверенного источника (имя пакета или домен): проверяем формат и храним как данные.
 Мера со сроком в прошлом считается истёкшей по `clock.now()`: фоновых задач нет, статус вычисляется при чтении."""
@@ -12,11 +12,13 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import audit, clock
+from . import audit, clock, slowdown
 from .errors import ApiError
 
-KINDS = ("warn", "pause_before_launch", "app_slowdown", "block_app", "block_site", "block_device")
-KIND_TARGET = {"warn": "app", "pause_before_launch": "app", "app_slowdown": "app", "block_app": "app",
+KINDS = ("warn", "pause_before_launch", "app_slowdown", "device_slowdown", "block_app", "block_site", "block_device")
+# Меры, которые выполняет только приложение VPN (ADR-021): в подписанную политику агента не попадают (старый агент их не знает).
+VPN_ONLY_KINDS = ("device_slowdown",)
+KIND_TARGET = {"warn": "app", "pause_before_launch": "app", "app_slowdown": "app", "device_slowdown": "device", "block_app": "app",
                "block_site": "site", "block_device": "device"}
 
 _PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
@@ -75,6 +77,8 @@ def validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
     if kind == "pause_before_launch":
         _only_keys(params, {"wait_seconds"})
         return {"wait_seconds": _int_in(params, "wait_seconds", WAIT_SECONDS) if "wait_seconds" in params else DEFAULT_WAIT_SECONDS}
+    if kind == "device_slowdown":
+        return _device_slowdown_params(params)
     # app_slowdown
     mode = params.get("mode")
     if mode == "windows":
@@ -93,6 +97,26 @@ def validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
         _only_keys(params, {"mode", "delay_ms"})
         return {"mode": "latency", "delay_ms": _int_in(params, "delay_ms", SLOWDOWN_DELAY_MS)}
     raise _bad("params.mode: windows, bandwidth или latency.")
+
+
+def _device_slowdown_params(params: dict[str, Any]) -> dict[str, Any]:
+    """device_slowdown (ADR-021): только полоса пропускания, суточное окно необязательно (часы семьи, может переходить через полночь)."""
+    _only_keys(params, {"mode", "kbps", "daily_window"})
+    if params.get("mode") != "bandwidth":
+        raise _bad("params.mode: для device_slowdown только bandwidth.")
+    out: dict[str, Any] = {"mode": "bandwidth", "kbps": _int_in(params, "kbps", SLOWDOWN_KBPS)}
+    if "daily_window" in params:
+        w = params["daily_window"]
+        if not isinstance(w, dict):
+            raise _bad("params.daily_window: {start: ЧЧ:ММ, end: ЧЧ:ММ}.")
+        _only_keys(w, {"start", "end"})
+        for key in ("start", "end"):
+            if not isinstance(w.get(key), str) or not slowdown.HHMM.match(w[key]):
+                raise _bad(f"params.daily_window.{key}: время «ЧЧ:ММ», например 20:00.")
+        if w["start"] == w["end"]:
+            raise _bad("params.daily_window: начало и конец не должны совпадать.")
+        out["daily_window"] = {"start": w["start"], "end": w["end"]}
+    return out
 
 
 def create(
@@ -173,8 +197,15 @@ def to_dict(row: sqlite3.Row) -> dict:
     }
 
 
+def _with_schedule(con: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    d = to_dict(row)
+    if row["kind"] == "device_slowdown":   # ADR-021: расписание по серверным часам и признак «подтверждено телефоном»
+        d["schedule"] = slowdown.view(con, row)
+    return d
+
+
 def get(con: sqlite3.Connection, measure_id: str) -> dict:
-    return to_dict(con.execute("SELECT * FROM measure WHERE id=?", (measure_id,)).fetchone())
+    return _with_schedule(con, con.execute("SELECT * FROM measure WHERE id=?", (measure_id,)).fetchone())
 
 
 def list_active(con: sqlite3.Connection, family_id: str, device_id: str | None = None) -> list[dict]:
@@ -184,7 +215,7 @@ def list_active(con: sqlite3.Connection, family_id: str, device_id: str | None =
         sql += " AND device_id=?"
         args.append(device_id)
     rows = con.execute(sql + " ORDER BY created_at, id", args).fetchall()
-    return [to_dict(r) for r in rows]
+    return [_with_schedule(con, r) for r in rows]
 
 
 def revoke(con: sqlite3.Connection, *, family_id: str, measure_id: str, actor_type: str, actor_id: str | None,
@@ -209,8 +240,11 @@ def policy_for_device(con: sqlite3.Connection, device_id: str) -> dict:
     dev = con.execute("SELECT d.family_id, f.show_reasons_to_teen FROM device d JOIN family f ON f.id=d.family_id WHERE d.id=?",
                       (device_id,)).fetchone()
     show = bool(dev["show_reasons_to_teen"])
-    rows = con.execute("SELECT * FROM measure WHERE device_id=? AND status='active' AND expires_at>? ORDER BY created_at, id",
-                       (device_id, clock.iso(clock.now()))).fetchall()
+    # device_slowdown выполняет только приложение VPN (ADR-021): агент такой меры не знает и пропустил бы её с пометкой
+    # some_measures_unknown, поэтому в его политику она не входит.
+    marks = ",".join("?" * len(VPN_ONLY_KINDS))
+    rows = con.execute(f"SELECT * FROM measure WHERE device_id=? AND status='active' AND expires_at>? AND kind NOT IN ({marks}) "
+                       "ORDER BY created_at, id", (device_id, clock.iso(clock.now()), *VPN_ONLY_KINDS)).fetchall()
     items = []
     for r in rows:
         item = {"id": r["id"], "target_kind": r["target_kind"], "target": r["target"], "kind": r["kind"],

@@ -133,7 +133,7 @@ def ingest(con: sqlite3.Connection, *, family_id: str, device_id: str, events: l
 # новая версия конфигурации (причина: tunnel | controls_only). S3-RELEASE: vpn_install_ok / agent_update_ok (причина vNN: какая версия
 # встала), сбои vpn_install_failed / agent_update_failed идут как сбой с причиной (digest_mismatch, cert_mismatch, install_blocked...).
 _AGENT_OK = {"access_code_applied", "policy_applied", "signals_sent", "safe_mode_exited", "vpn_applied", "vpn_dns_blocked", "vpn_window_switches",
-             "vpn_config_applied", "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_install_ok", "agent_update_ok",
+             "vpn_config_applied", "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_device_shaped", "vpn_install_ok", "agent_update_ok",
              "key_rotated", "server_moved", "frp_applied", "location_policy_applied", "location_services_enabled",
              "collect_policy_applied"}   # ADR-009: смена ключа подписи и адреса сервера (причина: planned_N | failover_N)
 # не сбой и не успех работы: measure_deferred (мера принята, применить нечем, ADR-006), vpn_route (смена пути VPN: app | local | none),
