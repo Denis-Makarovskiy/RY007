@@ -60,6 +60,7 @@ type Counters struct {
 	ClosedQUIC, ClosedDoT          atomic.Int64
 	DNSBlocked                     atomic.Int64
 	Shaped                         atomic.Int64
+	DeviceShaped                   atomic.Int64 // куски данных, прошедшие под действующим device_slowdown (ADR-021)
 	UIDUnknown, NameUnknown        atomic.Int64
 	ServerDownOpen, InternalErrors atomic.Int64
 	Swept                          atomic.Int64
@@ -77,10 +78,17 @@ type Controller struct {
 	mu      sync.RWMutex
 	cfg     *Config
 	buckets map[string]*Bucket // ключ: пакет|up|down
+	dev     *deviceShaping     // одна пара вёдер устройства (ADR-021); nil, пока в конфигурации нет device_slowdowns
 
 	reg   registry
 	nu    netUsage
 	Stats Counters
+}
+
+// deviceShaping — общие для всех соединений вёдра замедления всего интернета на текущем лимите kbps.
+type deviceShaping struct {
+	kbps     int
+	up, down *Bucket
 }
 
 // New создаёт контроллер. sleep == nil — Shaper не спит (удобно в тестах; в боевой сборке передают time.Sleep).
@@ -116,6 +124,9 @@ func (c *Controller) SetConfig(cfg *Config) {
 		cfg.CollectDomains = c.cfg.CollectDomains
 	}
 	c.cfg, c.buckets = cfg, nb
+	if len(cfg.DeviceSlowdowns) == 0 {
+		c.dev = nil // мер нет: вёдра не нужны; иначе пара остаётся, если лимит не менялся (см. deviceBuckets)
+	}
 	c.mu.Unlock()
 	c.Sweep() // новая мера действует и на уже открытые соединения
 }
@@ -124,6 +135,61 @@ func (c *Controller) config() (*Config, map[string]*Bucket) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.cfg, c.buckets
+}
+
+// deviceKbpsAt — самый строгий лимит среди device_slowdowns, действующих в момент nowMs (по серверному времени); 0 — нет.
+// Нет серверного времени (nowMs <= 0) — «неизвестно», не режем (как окна связи).
+func deviceKbpsAt(cfg *Config, nowMs int64) int {
+	if nowMs <= 0 {
+		return 0
+	}
+	best := 0
+	for _, d := range cfg.DeviceSlowdowns {
+		if d.ExpiresMs <= nowMs || (best != 0 && d.Kbps >= best) {
+			continue
+		}
+		for _, iv := range d.Intervals {
+			if iv.FromMs <= nowMs && nowMs < iv.ToMs {
+				best = d.Kbps
+				break
+			}
+		}
+	}
+	return best
+}
+
+// hasDeviceSlowdowns: в конфигурации есть неистёкшая мера device_slowdown (действует она сейчас или нет). Неизвестное время
+// считаем «есть»: Shaper всё равно спросит время на каждом Wait.
+func hasDeviceSlowdowns(cfg *Config, nowMs int64) bool {
+	for _, d := range cfg.DeviceSlowdowns {
+		if nowMs <= 0 || d.ExpiresMs > nowMs {
+			return true
+		}
+	}
+	return false
+}
+
+// deviceBuckets — для Shaper на каждом Wait: вёдра устройства, если по серверному времени сейчас действует device_slowdown,
+// иначе (nil, nil). Лимит — самый строгий из действующих; пока он тот же, вёдра общие и переживают SetConfig и границы отрезков.
+func (c *Controller) deviceBuckets() (up, down *Bucket) {
+	cfg, _ := c.config()
+	kbps := deviceKbpsAt(cfg, c.clock.Now())
+	if kbps == 0 {
+		return nil, nil
+	}
+	c.Stats.DeviceShaped.Add(1)
+	c.mu.RLock()
+	d := c.dev
+	c.mu.RUnlock()
+	if d != nil && d.kbps == kbps {
+		return d.up, d.down
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dev == nil || c.dev.kbps != kbps {
+		c.dev = &deviceShaping{kbps: kbps, up: NewBucket(kbps), down: NewBucket(kbps)}
+	}
+	return c.dev.up, c.dev.down
 }
 
 // activeFor возвращает действующие замедления приложения (по любому из его пакетов) в момент nowMs.
@@ -244,6 +310,14 @@ func (c *Controller) Decide(conn Conn) (d Decision) {
 		if d.Shaper != nil {
 			c.Stats.Shaped.Add(1)
 		}
+	}
+	// 7. Замедление всего интернета (ADR-021): Shaper нужен каждому соединению, пока мера есть в конфигурации, даже если
+	// сейчас она не действует: включается и выключается на границе отрезка без обрыва соединений.
+	if hasDeviceSlowdowns(cfg, now) {
+		if d.Shaper == nil {
+			d.Shaper = &Shaper{IdleGap: 300 * time.Millisecond, Mono: c.mono, Sleep: c.sleep}
+		}
+		d.Shaper.Device = c.deviceBuckets
 	}
 	return d
 }
@@ -403,10 +477,18 @@ func (c *Controller) Snapshot() map[string]int64 {
 	m := map[string]int64{
 		"direct": s.Direct.Load(), "proxy": s.Proxy.Load(), "closed": s.Closed.Load(), "closed_site": s.ClosedSite.Load(),
 		"closed_window": s.ClosedWindow.Load(), "closed_quic": s.ClosedQUIC.Load(), "closed_dot": s.ClosedDoT.Load(),
-		"dns_blocked": s.DNSBlocked.Load(), "shaped": s.Shaped.Load(), "uid_unknown": s.UIDUnknown.Load(),
+		"dns_blocked": s.DNSBlocked.Load(), "shaped": s.Shaped.Load(), "device_shaped": s.DeviceShaped.Load(), "uid_unknown": s.UIDUnknown.Load(),
 		"name_unknown": s.NameUnknown.Load(), "server_down_open": s.ServerDownOpen.Load(),
 		"internal_errors": s.InternalErrors.Load(), "swept": s.Swept.Load(),
 		"net_overflow": c.nu.overflow.Load(), "net_no_time": c.nu.noTime.Load(),
+	}
+	// device_slowdown_active — не счётчик, а состояние в момент отчёта: 1, если по серверному времени сейчас замедление всего
+	// интернета действует (ADR-021). Нет серверного времени — 0 («неизвестно» сервер отличает по отсутствию device_shaped).
+	cfg, _ := c.config()
+	if deviceKbpsAt(cfg, c.clock.Now()) > 0 {
+		m["device_slowdown_active"] = 1
+	} else {
+		m["device_slowdown_active"] = 0
 	}
 	return m
 }

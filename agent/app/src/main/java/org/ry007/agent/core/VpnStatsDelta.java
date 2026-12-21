@@ -15,6 +15,7 @@ public final class VpnStatsDelta {
         m.put("closed_site", "vpn_closed_site");
         m.put("closed_window", "vpn_closed_window");
         m.put("shaped", "vpn_shaped");
+        m.put("device_shaped", "vpn_device_shaped");   // ADR-021: замедление всего интернета; сервер по нему подтверждает «применено»
         m.put("dns_blocked", "vpn_dns_blocked");
         m.put("name_unknown", "vpn_name_unknown");
         m.put("uid_unknown", "vpn_uid_unknown");

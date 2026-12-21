@@ -42,6 +42,18 @@ type Slowdown struct {
 	ExpiresMs int64
 }
 
+// Interval — полуоткрытый отрезок [FromMs, ToMs) в мс по серверному времени.
+type Interval struct{ FromMs, ToMs int64 }
+
+// DeviceSlowdown — действующая мера «замедлить весь интернет телефона» (ADR-021): Kbps в отрезках Intervals (серверное
+// время), всё это не позже ExpiresMs. Отрезки считает сервер (часовой пояс семьи, летнее время); телефон поясов не знает.
+type DeviceSlowdown struct {
+	ID        string
+	Kbps      int
+	ExpiresMs int64
+	Intervals []Interval
+}
+
 // Split — раздельная маршрутизация: что идёт через сервер, что напрямую.
 type Split struct {
 	Mode           string
@@ -55,7 +67,9 @@ type Config struct {
 	Split      Split
 	BlockSites []BlockSite
 	Slowdowns  []Slowdown
-	CloseQUIC  bool
+	// DeviceSlowdowns — замедление всего интернета по расписанию (ADR-021). Нет поля в JSON — пусто (старый сервер).
+	DeviceSlowdowns []DeviceSlowdown
+	CloseQUIC       bool
 	// CollectDomains — сбор сети по приложениям и часам (ADR-017 п. 3), по умолчанию выключен.
 	CollectDomains bool
 	collectSet     bool // поле было в JSON; нет поля — при смене конфигурации остаётся прежнее значение
@@ -84,19 +98,27 @@ type rawConfig struct {
 			DelayMs   int    `json:"delay_ms"`
 			ExpiresMs int64  `json:"expires_ms"`
 		} `json:"slowdowns"`
+		DeviceSlowdowns []struct {
+			ID          string     `json:"id"`
+			Kbps        int        `json:"kbps"`
+			ExpiresMs   int64      `json:"expires_ms"`
+			IntervalsMs [][2]int64 `json:"intervals_ms"`
+		} `json:"device_slowdowns"`
 	} `json:"controls"`
 	CloseQUIC      *bool `json:"close_quic"`
 	CollectDomains *bool `json:"collect_domains"`
 }
 
 const (
-	maxItems    = 5000
-	maxKbps     = 1_000_000
-	maxDelayMs  = 60_000
-	minPeriodMs = 60_000
-	maxPeriodMs = 3_600_000
-	minWindowMs = 1_000
-	defaultQUIC = true
+	maxItems           = 5000
+	maxDeviceSlowdowns = 16 // мер device_slowdown на устройство
+	maxIntervals       = 64 // отрезков на меру
+	maxKbps            = 1_000_000
+	maxDelayMs         = 60_000
+	minPeriodMs        = 60_000
+	maxPeriodMs        = 3_600_000
+	minWindowMs        = 1_000
+	defaultQUIC        = true
 )
 
 // ParseConfig разбирает JSON и проверяет всё до применения. Непонятная запись не «угадывается»: ошибка, конфигурация не
@@ -178,6 +200,25 @@ func ParseConfig(data []byte) (*Config, error) {
 			return nil, errors.New("bad_config: slowdown.mode")
 		}
 		c.Slowdowns = append(c.Slowdowns, d)
+	}
+	if len(r.Controls.DeviceSlowdowns) > maxDeviceSlowdowns {
+		return nil, errors.New("bad_config: device_slowdowns.too_many")
+	}
+	for _, d := range r.Controls.DeviceSlowdowns {
+		if d.ID == "" || d.ExpiresMs <= 0 || d.Kbps < 1 || d.Kbps > maxKbps || len(d.IntervalsMs) == 0 || len(d.IntervalsMs) > maxIntervals {
+			return nil, errors.New("bad_config: device_slowdowns")
+		}
+		out := DeviceSlowdown{ID: d.ID, Kbps: d.Kbps, ExpiresMs: d.ExpiresMs}
+		var prevTo int64
+		for _, iv := range d.IntervalsMs {
+			// от < до, по возрастанию и без наложений: иначе отрезок «угадывать» нельзя
+			if iv[0] <= 0 || iv[0] >= iv[1] || iv[0] < prevTo {
+				return nil, errors.New("bad_config: device_slowdowns.intervals")
+			}
+			prevTo = iv[1]
+			out.Intervals = append(out.Intervals, Interval{FromMs: iv[0], ToMs: iv[1]})
+		}
+		c.DeviceSlowdowns = append(c.DeviceSlowdowns, out)
 	}
 	return c, nil
 }

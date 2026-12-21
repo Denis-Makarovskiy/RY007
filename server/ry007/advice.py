@@ -137,7 +137,7 @@ def create(con: sqlite3.Connection, *, settings: Settings, family_id: str, token
     if kind not in measures.KINDS:
         raise ApiError(422, "invalid_measure", f"kind: одно из {list(measures.KINDS)}.")
     if kind in lim.FORBIDDEN_KINDS:
-        raise ApiError(403, "forbidden_kind", "Блок всего телефона ИИ не предлагает: это решает родитель.")
+        raise ApiError(403, "forbidden_kind", "Блок или замедление всего телефона ИИ не предлагает: это решает родитель.")
     try:
         target_kind, clean_target = measures.validate_target(kind, measures.KIND_TARGET[kind], target or "")
         clean_params = measures.validate_params(kind, params or {})

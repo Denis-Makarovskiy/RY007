@@ -27,7 +27,7 @@ class MeasureIn(Strict):
     device_id: Text(64, 1)
     target_kind: Literal["app", "site", "device"]
     target: Text(255) = ""
-    kind: Literal["warn", "pause_before_launch", "app_slowdown", "block_app", "block_site", "block_device"]
+    kind: Literal["warn", "pause_before_launch", "app_slowdown", "device_slowdown", "block_app", "block_site", "block_device"]
     params: dict[str, Any] = Field(default_factory=dict)
     reason: Text(500, 1)
     principle_ref: Text(200) | None = None
@@ -453,7 +453,7 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      "vpn_applied", "vpn_apply_failed", "vpn_dns_blocked", "vpn_dns_failed", "vpn_window_switches",
                      # S1F: приложение VPN org.ry007.vpn (ADR-008)
                      "vpn_state", "vpn_config_applied", "vpn_config_failed", "vpn_route",
-                     "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_name_unknown", "vpn_uid_unknown",
+                     "vpn_closed_site", "vpn_closed_window", "vpn_shaped", "vpn_device_shaped", "vpn_name_unknown", "vpn_uid_unknown",
                      "vpn_internal_errors", "vpn_probe_error",
                      # S3-RELEASE: установка и обновление APK приложения VPN и самого агента (причина: код сбоя или vNN)
                      "vpn_install_ok", "vpn_install_failed", "agent_update_ok", "agent_update_failed",

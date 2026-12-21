@@ -187,6 +187,7 @@ MEASURE_RU = {
     "warn": "предупреждение",
     "pause_before_launch": "пауза перед запуском",
     "app_slowdown": "замедление приложения",
+    "device_slowdown": "замедление интернета на телефоне",
     "block_app": "блок приложения",
     "block_site": "блок сайта",
     "block_device": "блок телефона",
@@ -239,6 +240,12 @@ def params_text(kind: str, params: dict) -> str:
             return f"медленная сеть: {params.get('kbps')} кбит/с"
         if mode == "latency":
             return f"задержка запросов: {params.get('delay_ms')} мс"
+    if kind == "device_slowdown":
+        txt = f"весь интернет: {params.get('kbps')} кбит/с"
+        w = params.get("daily_window")
+        if isinstance(w, dict):
+            txt += f", каждые сутки с {w.get('start')} до {w.get('end')} по времени семьи"
+        return txt
     return ""
 
 

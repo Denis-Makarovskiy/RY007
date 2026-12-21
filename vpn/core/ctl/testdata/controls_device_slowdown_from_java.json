@@ -1,0 +1,76 @@
+{
+ "controls": {
+  "block_sites": [
+   {
+    "expires_ms": 1796983200000,
+    "id": "x",
+    "suffix": "example.org"
+   }
+  ],
+  "device_slowdowns": [
+   {
+    "expires_ms": 1797242580000,
+    "id": "x",
+    "intervals_ms": [
+     [
+      1796846400000,
+      1796889600000
+     ],
+     [
+      1796932800000,
+      1796976000000
+     ],
+     [
+      1797019200000,
+      1797062400000
+     ],
+     [
+      1797105600000,
+      1797148800000
+     ],
+     [
+      1797192000000,
+      1797235200000
+     ]
+    ],
+    "kbps": 256
+   }
+  ],
+  "slowdowns": [
+   {
+    "expires_ms": 1796983200000,
+    "id": "x",
+    "mode": "windows",
+    "package": "org.example.chat",
+    "period_ms": 300000,
+    "window_ms": 30000
+   },
+   {
+    "expires_ms": 1796983200000,
+    "id": "x",
+    "kbps": 256,
+    "mode": "bandwidth",
+    "package": "org.example.video"
+   },
+   {
+    "delay_ms": 400,
+    "expires_ms": 1796983200000,
+    "id": "x",
+    "mode": "latency",
+    "package": "org.example.news"
+   }
+  ]
+ },
+ "split": {
+  "direct_suffixes": [
+   "bank.example"
+  ],
+  "mode": "list",
+  "vpn_cidrs": [
+   "10.51.100.0/24"
+  ],
+  "vpn_suffixes": [
+   "blocked.example"
+  ]
+ }
+}
