@@ -249,17 +249,17 @@ ssh <логин>@<сервер-vpn> 'sudo ry007-clients list'                   
 
 ```
 ssh <логин>@<сервер-vpn> 'sudo <команда client-params другого продукта>' \
-  | ssh <логин>@<сервер-ry007> 'sudo -u ry007 env PYTHONPATH=/opt/ry007/app/server /opt/ry007/venv/bin/python -m ry007.vpn_admin endpoint-import --from-pipidaster'
+  | ssh <логин>@<сервер-ry007> 'sudo -u ry007 env RY007_DB_PATH=/var/lib/ry007/ry007.sqlite3 PYTHONPATH=/opt/ry007/app/server /opt/ry007/venv/bin/python -m ry007.vpn_admin endpoint-import --from-pipidaster'
 ```
 
 (Точную команду `client-params` и её флаги берёт тот, кто знает сервер VPN, по `docs/pilot/guides/vpn-server.md` другого продукта; мы её не вызываем из этой инструкции.)
 
-`--from-pipidaster` принимает формат другого продукта `{"v":1,"endpoints":[{"id","address","port","sni","public_key","short_id","fingerprint","transport"}]}`: `id` становится `tag`, `transport` отбрасывается только если он `vless-reality-vision` (так его пишет `client-params`), `tcp-reality`, `vision` или `xtls-rprx-vision`. Другая версия, другой транспорт или неизвестное поле — отказ без записи. Без флага `endpoint-import` принимает только наш формат (список с `tag`). Секреты команда не печатает. Замечание: `vpn_admin status` только читает и миграции не запускает (на непроинициализированной базе печатает «неизвестно»), остальные команды `vpn_admin` при запуске миграции выполняют.
+`--from-pipidaster` принимает формат другого продукта `{"v":1,"endpoints":[{"id","address","port","sni","public_key","short_id","fingerprint","transport"}]}`: `id` становится `tag`, `transport` отбрасывается только если он `vless-reality-vision` (так его пишет `client-params`), `tcp-reality`, `vision` или `xtls-rprx-vision`. Другая версия, другой транспорт или неизвестное поле — отказ без записи. Без флага `endpoint-import` принимает только наш формат (список с `tag`). Секреты команда не печатает. **`RY007_DB_PATH` обязателен:** без него `vpn_admin` откроет `data/ry007.sqlite3` относительно текущего каталога, то есть пустую базу, а не боевую. Замечание: `vpn_admin status` только читает и миграции не запускает (на непроинициализированной базе печатает «неизвестно»), остальные команды `vpn_admin` при запуске миграции выполняют.
 
 Клиенты RY007 создаются в базе по мере привязки устройств (`client-new --device <id>`), а на сервер VPN уходят потоком:
 
 ```
-ssh <логин>@<сервер-ry007> 'sudo -u ry007 env PYTHONPATH=/opt/ry007/app/server /opt/ry007/venv/bin/python -m ry007.vpn_admin export-clients' \
+ssh <логин>@<сервер-ry007> 'sudo -u ry007 env RY007_DB_PATH=/var/lib/ry007/ry007.sqlite3 PYTHONPATH=/opt/ry007/app/server /opt/ry007/venv/bin/python -m ry007.vpn_admin export-clients' \
   | ssh <логин>@<сервер-vpn> 'sudo ry007-clients --dry-run apply'     # посмотреть план
 # ... то же без --dry-run, когда план верный
 ```
@@ -275,7 +275,7 @@ ssh <логин>@<сервер-ry007> 'sudo -u ry007 env PYTHONPATH=/opt/ry007/a
 Порядок (все значения — по потоку stdin, не в аргументах; ниже `<…>` — подстановки):
 
 ```
-RY='sudo -u ry007 env PYTHONPATH=/opt/ry007/app/server /opt/ry007/venv/bin/python -m ry007.vpn_admin'
+RY='sudo -u ry007 env RY007_DB_PATH=/var/lib/ry007/ry007.sqlite3 PYTHONPATH=/opt/ry007/app/server /opt/ry007/venv/bin/python -m ry007.vpn_admin'
 # 0. Приложение VPN со своим UUID на точке (ADR-020) уже стоит на телефоне. Иначе новые точки ставить нельзя (см. ADR-020).
 # 1. Копия текущего списка точек (в файл на своём компьютере, не на терминал):
 ssh <логин>@<сервер-ry007> "$RY endpoint-export" > endpoints.backup.json
