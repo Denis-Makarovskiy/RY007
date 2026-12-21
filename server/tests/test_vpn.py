@@ -226,4 +226,143 @@ def test_status_counts_after_setup(env, device):
     admin(env, "endpoint-import", stdin=json.dumps([ENDPOINT]))
     admin(env, "client-new", "--device", device["device_id"])
     code, out = admin(env, "status")
-    assert code == 0 and json.loads(out) == {"endpoints": 1, "clients": 1, "routes_version": 0}
+    assert code == 0 and json.loads(out) == {"endpoints": 1, "clients": 1, "routes_version": 0, "endpoint_clients": 0}
+
+
+# ---- свой UUID клиента на точке входа, --prepend, endpoint-export (ADR-020; все значения выдуманные) ----
+
+OWN = "6f1c2a9e-3b7d-4e58-9a41-0c5d8e7b2f13"
+EP2 = {**ENDPOINT, "tag": "ep2", "address": "10.0.113.11"}
+NEW1 = {**ENDPOINT, "tag": "tr-1", "address": "192.0.2.10", "sni": "www.example.org"}
+NEW2 = {**ENDPOINT, "tag": "ru-3", "address": "198.51.100.7", "sni": "www.example.org"}
+
+
+def _eps(env, device):
+    _, cfg = fetch(env, device["device_token"])
+    return cfg["tunnel"]["endpoints"]
+
+
+def _setup(env, device):
+    admin(env, "endpoint-import", stdin=json.dumps([ENDPOINT, EP2]))
+    admin(env, "client-new", "--device", device["device_id"])
+
+
+def _audit_text(env) -> str:
+    with env.ctx.db.read() as con:
+        return json.dumps([dict(r) for r in con.execute("SELECT action, details_json FROM audit_log WHERE action LIKE 'vpn.%'")])
+
+
+def test_endpoint_client_only_on_its_endpoint(env, device):
+    _setup(env, device)
+    assert all("client_id" not in e for e in _eps(env, device))          # нет переопределения — ключа нет
+    code, out = admin(env, "client-endpoint-set", "--device", device["device_id"], "--endpoint", "ep2", stdin=OWN.upper() + "\n")
+    assert code == 0 and out.strip() == "клиент для ep2: задан" and OWN not in out
+    eps = _eps(env, device)
+    assert "client_id" not in eps[0] and eps[1]["client_id"] == OWN       # каноничный нижний регистр
+    _, cfg = fetch(env, device["device_token"])
+    assert cfg["tunnel"]["client_id"] != OWN
+    assert OWN not in _audit_text(env) and OWN.upper() not in _audit_text(env)
+    assert "vpn.endpoint_client_set" in _audit_text(env)
+    assert json.loads(admin(env, "status")[1])["endpoint_clients"] == 1
+    code, out = admin(env, "client-endpoint-unset", "--device", device["device_id"], "--endpoint", "ep2")
+    assert code == 0 and all("client_id" not in e for e in _eps(env, device))
+    assert "vpn.endpoint_client_unset" in _audit_text(env)
+    assert not vpn.unset_endpoint_client(env.ctx.db.connect(), device["device_id"], "ep2")
+
+
+def test_endpoint_client_set_replaces_and_unknown_tag_ignored(env, device):
+    _setup(env, device)
+    other = "11111111-2222-4333-8444-555555555555"
+    admin(env, "client-endpoint-set", "--device", device["device_id"], "--endpoint", "ep2", stdin=OWN)
+    admin(env, "client-endpoint-set", "--device", device["device_id"], "--endpoint", "ep2", stdin=other)
+    admin(env, "client-endpoint-set", "--device", device["device_id"], "--endpoint", "gone-1", stdin=OWN)   # тега нет в списке
+    eps = _eps(env, device)
+    assert [e.get("client_id") for e in eps] == [None, other]
+
+
+@pytest.mark.parametrize("bad", ["", "not-a-uuid", OWN.replace("-", ""), "{" + OWN + "}", OWN + "\n" + OWN, OWN[:-1]])
+def test_endpoint_client_bad_uuid_rejected(env, device, bad):
+    _setup(env, device)
+    code, out = admin(env, "client-endpoint-set", "--device", device["device_id"], "--endpoint", "ep2", stdin=bad)
+    assert code == 1 and json.loads(admin(env, "status")[1])["endpoint_clients"] == 0
+
+
+def test_endpoint_client_bad_tag_and_inactive_device(env, device):
+    _setup(env, device)
+    assert admin(env, "client-endpoint-set", "--device", device["device_id"], "--endpoint", "BAD TAG", stdin=OWN)[0] == 1
+    assert admin(env, "client-endpoint-set", "--device", "no-such-device", "--endpoint", "ep2", stdin=OWN)[0] == 1
+    admin(env, "client-revoke", "--device", device["device_id"])         # нет действующего клиента VPN
+    assert admin(env, "client-endpoint-set", "--device", device["device_id"], "--endpoint", "ep2", stdin=OWN)[0] == 1
+    with env.ctx.db.transaction() as con:
+        con.execute("UPDATE device SET status='revoked' WHERE id=?", (device["device_id"],))
+    assert admin(env, "client-endpoint-set", "--device", device["device_id"], "--endpoint", "ep2", stdin=OWN)[0] == 1
+
+
+def test_endpoint_client_set_refuses_tty(env, device, monkeypatch):
+    _setup(env, device)
+    monkeypatch.setattr("sys.stdin", type("T", (), {"isatty": lambda self: True, "read": lambda self: OWN})())
+    db = Database(env.settings.db_path)
+    with pytest.raises(SystemExit):
+        vpn_admin.run(["client-endpoint-set", "--device", device["device_id"], "--endpoint", "ep2"], db, io.StringIO())
+
+
+def test_revoke_and_reactivate_delete_overrides(env, device):
+    _setup(env, device)
+    dev = device["device_id"]
+    admin(env, "client-endpoint-set", "--device", dev, "--endpoint", "ep2", stdin=OWN)
+    admin(env, "client-revoke", "--device", dev)
+    assert json.loads(admin(env, "status")[1])["endpoint_clients"] == 0
+    admin(env, "client-new", "--device", dev)                              # повторная активация
+    assert all("client_id" not in e for e in _eps(env, device))
+    # а если строка осталась (например, откат БД): активация всё равно очищает
+    with env.ctx.db.transaction() as con:
+        con.execute("UPDATE vpn_client SET revoked_at='2026-01-01T00:00:00Z' WHERE device_id=?", (dev,))
+        con.execute("INSERT INTO vpn_endpoint_client(device_id, endpoint_tag, user_uuid, created_at) VALUES(?,?,?,?)",
+                    (dev, "ep2", OWN, "2026-01-01T00:00:00Z"))
+    admin(env, "client-new", "--device", dev)
+    assert json.loads(admin(env, "status")[1])["endpoint_clients"] == 0
+
+
+def test_prepend_order_and_replacement(env, device):
+    _setup(env, device)
+    code, out = admin(env, "endpoint-import", "--prepend", stdin=json.dumps([NEW1, NEW2]))
+    assert code == 0 and "точек входа: 4" in out
+    assert [e["tag"] for e in _eps(env, device)] == ["tr-1", "ru-3", "ep1", "ep2"]
+    # тот же тег — заменяется и встаёт на новую позицию
+    new_ep2 = {**EP2, "address": "192.0.2.99"}
+    admin(env, "endpoint-import", "--prepend", stdin=json.dumps([new_ep2]))
+    eps = _eps(env, device)
+    assert [e["tag"] for e in eps] == ["ep2", "tr-1", "ru-3", "ep1"] and eps[0]["address"] == "192.0.2.99"
+    assert "vpn.endpoints_imported" in _audit_text(env)
+
+
+def test_prepend_limit_validation_and_pipidaster(env, device):
+    _setup(env, device)
+    many = [{**ENDPOINT, "tag": f"n-{i}"} for i in range(7)]
+    assert admin(env, "endpoint-import", "--prepend", stdin=json.dumps(many))[0] == 1       # 7+2 > 8
+    assert admin(env, "endpoint-import", "--prepend", stdin=json.dumps([{**NEW1, "port": 0}]))[0] == 1
+    assert [e["tag"] for e in _eps(env, device)] == ["ep1", "ep2"]                          # ошибка — без записи
+    assert admin(env, "endpoint-import", "--prepend", "--from-pipidaster", stdin=json.dumps(PIPI))[0] == 0
+    assert [e["tag"] for e in _eps(env, device)] == ["kz-1", "kz-2", "ep1", "ep2"]
+
+
+def test_endpoint_export_roundtrip_and_tty(env, device):
+    _setup(env, device)
+    code, dump = admin(env, "endpoint-export")
+    assert code == 0 and [e["tag"] for e in json.loads(dump)] == ["ep1", "ep2"]
+    with pytest.raises(SystemExit):
+        admin(env, "endpoint-export", tty_out=True)
+    admin(env, "endpoint-import", "--prepend", stdin=json.dumps([NEW1]))
+    assert len(_eps(env, device)) == 3
+    assert admin(env, "endpoint-import", stdin=dump)[0] == 0                                  # откат
+    assert [e["tag"] for e in _eps(env, device)] == ["ep1", "ep2"]
+    assert admin(env, "endpoint-export")[1] == dump
+    audit = _audit_text(env)
+    assert "vpn.endpoints_exported" in audit and PUB not in audit and "10.0.113" not in audit
+
+
+def test_status_endpoint_clients_unknown_without_table(env):
+    with env.ctx.db.transaction() as con:
+        con.execute("DROP TABLE vpn_endpoint_client")
+    code, out = admin(env, "status")
+    assert code == 0 and json.loads(out)["endpoint_clients"] is None

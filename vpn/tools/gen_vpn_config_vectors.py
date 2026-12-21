@@ -26,6 +26,7 @@ from ry007.app import create_app  # noqa: E402
 from ry007.config import Settings  # noqa: E402
 
 NOW = "2026-12-09T10:00:00Z"
+OWN_CLIENT_ID = "6f1c2a9e-3b7d-4e58-9a41-0c5d8e7b2f13"   # выдуманный uuid4: свой клиент на точке ep2
 OUT = ROOT / "vpn" / "app" / "src" / "test" / "resources" / "vpn_config_vectors.json"
 
 
@@ -72,6 +73,10 @@ def main() -> None:
             valid = client.get("/v1/device/vpn-config", headers=auth).json()
             with clock.frozen(clock.now() + timedelta(minutes=1)):
                 newer = client.get("/v1/device/vpn-config", headers=auth).json()
+            with ctx.db.transaction() as con:   # вторая точка входа с собственным UUID клиента (ADR-020); первая — общий
+                vpn.set_endpoint_client(con, dev["device_id"], "ep2", OWN_CLIENT_ID)
+            with clock.frozen(clock.now() + timedelta(minutes=2)):
+                endpoint_client = client.get("/v1/device/vpn-config", headers=auth).json()
             env_bytes = signing.b64u_decode(valid["envelope"])
             tampered = json.loads(env_bytes)
             tampered["controls"]["block_sites"] = []   # злоумышленник убрал блок сайта
@@ -85,6 +90,7 @@ def main() -> None:
                     "valid": valid,
                     "controls_only": controls_only,
                     "newer": newer,
+                    "endpoint_client": endpoint_client,
                     "tampered_envelope": {**valid, "envelope": signing.b64u_encode(tampered_bytes)},
                     "signed_with_policy_prefix": {**valid, "signature": env.signer.sign(env_bytes, signing.POLICY_PREFIX)},
                     "signature_without_prefix": {**valid, "signature": env.signer.sign(env_bytes, b"")},

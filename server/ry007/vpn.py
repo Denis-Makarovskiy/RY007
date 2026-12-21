@@ -2,7 +2,7 @@
 
 В конверте: данные туннеля (точки входа и клиентский UUID этого устройства), раздельная маршрутизация и «меры VPN» —
 блок сайтов и замедление приложений, действующие сейчас. Причин мер, принципов и имён в нём нет: приложению VPN нужны
-только исполняемые поля. Секреты (UUID клиента, ключи точек входа) в git, логи и журнал аудита не попадают: они лежат в
+только исполняемые поля. У точки входа может быть свой UUID клиента `client_id` (ADR-020); нет — действует общий UUID туннеля. Секреты (UUID клиента, ключи точек входа) в git, логи и журнал аудита не попадают: они лежат в
 БД, туда их кладёт только `ry007.vpn_admin` из потока stdin. Нет клиента или точек входа — `tunnel: null`: приложение
 работает в режиме «только меры» (без туннеля), а не «всё хорошо»."""
 from __future__ import annotations
@@ -70,10 +70,16 @@ def _tunnel(con: sqlite3.Connection, device_id: str) -> dict[str, Any] | None:
     eps = con.execute("SELECT * FROM vpn_endpoint WHERE active=1 ORDER BY position, tag").fetchall()
     if client is None or not eps:
         return None
-    return {"client_id": client["user_uuid"], "flow": "xtls-rprx-vision", "mtu": 1400,
-            "endpoints": [{"tag": e["tag"], "address": e["address"], "port": e["port"], "sni": e["sni"],
-                           "public_key": e["public_key"], "short_id": e["short_id"], "fingerprint": e["fingerprint"]}
-                          for e in eps]}
+    own = {r["endpoint_tag"]: r["user_uuid"] for r in
+           con.execute("SELECT endpoint_tag, user_uuid FROM vpn_endpoint_client WHERE device_id=?", (device_id,))}
+    out = []
+    for e in eps:
+        item = {"tag": e["tag"], "address": e["address"], "port": e["port"], "sni": e["sni"],
+                "public_key": e["public_key"], "short_id": e["short_id"], "fingerprint": e["fingerprint"]}
+        if e["tag"] in own:   # свой UUID точки (ADR-020); нет — ключа нет, старые конфигурации не меняются
+            item["client_id"] = own[e["tag"]]
+        out.append(item)
+    return {"client_id": client["user_uuid"], "flow": "xtls-rprx-vision", "mtu": 1400, "endpoints": out}
 
 
 def _split(con: sqlite3.Connection) -> dict[str, Any]:
@@ -129,6 +135,22 @@ def adapt_pipidaster_endpoints(data: Any) -> list[dict[str, Any]]:
         item["tag"] = e["id"]
         out.append(item)
     return out
+
+
+def existing_endpoints(con: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Текущие точки входа в формате `import_endpoints` (по порядку позиций) — для `--prepend` и `endpoint-export`."""
+    return [{"tag": e["tag"], "address": e["address"], "port": e["port"], "sni": e["sni"], "public_key": e["public_key"],
+             "short_id": e["short_id"], "fingerprint": e["fingerprint"]}
+            for e in con.execute("SELECT * FROM vpn_endpoint ORDER BY position, tag")]
+
+
+def prepend_endpoints(con: sqlite3.Connection, items: list[dict[str, Any]]) -> int:
+    """Новые точки — в начало, за ними прежние в прежнем порядке; совпавший тег заменяется новой точкой (на новой позиции).
+    Проверка и предел 1–8 — как в `import_endpoints` (по итоговому списку)."""
+    if not isinstance(items, list):
+        raise _bad("endpoints: список из 1–8 точек.")
+    new_tags = {e.get("tag") for e in items if isinstance(e, dict)}
+    return import_endpoints(con, items + [e for e in existing_endpoints(con) if e["tag"] not in new_tags])
 
 
 def import_endpoints(con: sqlite3.Connection, items: list[dict[str, Any]]) -> int:
@@ -196,6 +218,39 @@ def import_routes(con: sqlite3.Connection, data: dict[str, Any]) -> int:
     return version
 
 
+def _uuid(value: str) -> str:
+    try:
+        u = uuid.UUID(value.strip())
+    except (ValueError, AttributeError):
+        raise _bad("client_uuid: ожидается UUID.") from None
+    if str(u) != value.strip().lower():
+        raise _bad("client_uuid: ожидается UUID в каноническом виде (8-4-4-4-12).")
+    return str(u)
+
+
+def _active_client(con: sqlite3.Connection, device_id: str) -> None:
+    dev = con.execute("SELECT status FROM device WHERE id=?", (device_id,)).fetchone()
+    if dev is None or dev["status"] != "active":
+        raise ApiError(404, "not_found", "Устройство не найдено или отозвано.")
+    if con.execute("SELECT 1 FROM vpn_client WHERE device_id=? AND revoked_at IS NULL", (device_id,)).fetchone() is None:
+        raise ApiError(404, "not_found", "У устройства нет действующего клиента VPN.")
+
+
+def set_endpoint_client(con: sqlite3.Connection, device_id: str, tag: str, user_uuid: str) -> None:
+    """Свой UUID устройства на точке `tag` (ADR-020). Повтор заменяет значение. UUID — секрет: не логируем."""
+    if not _TAG.match(tag):
+        raise _bad("endpoint: [a-z0-9-], до 32 символов.")
+    value = _uuid(user_uuid)
+    _active_client(con, device_id)
+    con.execute("INSERT INTO vpn_endpoint_client(device_id, endpoint_tag, user_uuid, created_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(device_id, endpoint_tag) DO UPDATE SET user_uuid=excluded.user_uuid, created_at=excluded.created_at",
+                (device_id, tag, value, clock.iso(clock.now())))
+
+
+def unset_endpoint_client(con: sqlite3.Connection, device_id: str, tag: str) -> bool:
+    return con.execute("DELETE FROM vpn_endpoint_client WHERE device_id=? AND endpoint_tag=?", (device_id, tag)).rowcount > 0
+
+
 def ensure_client(con: sqlite3.Connection, device_id: str) -> tuple[str, bool]:
     """Клиент устройства: (label, создан_ли_сейчас). Повторный вызов идемпотентен (UUID не меняется)."""
     dev = con.execute("SELECT status FROM device WHERE id=?", (device_id,)).fetchone()
@@ -207,6 +262,7 @@ def ensure_client(con: sqlite3.Connection, device_id: str) -> tuple[str, bool]:
             return row["label"], False
         con.execute("UPDATE vpn_client SET user_uuid=?, revoked_at=NULL, created_at=? WHERE device_id=?",
                     (str(uuid.uuid4()), clock.iso(clock.now()), device_id))
+        con.execute("DELETE FROM vpn_endpoint_client WHERE device_id=?", (device_id,))   # старые значения чужих серверов не воскрешаем
         return row["label"], True
     label = client_label(device_id)
     con.execute("INSERT INTO vpn_client(device_id, user_uuid, label, created_at) VALUES(?,?,?,?)",
@@ -215,6 +271,7 @@ def ensure_client(con: sqlite3.Connection, device_id: str) -> tuple[str, bool]:
 
 
 def revoke_client(con: sqlite3.Connection, device_id: str) -> bool:
+    con.execute("DELETE FROM vpn_endpoint_client WHERE device_id=?", (device_id,))
     return con.execute("UPDATE vpn_client SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",
                        (clock.iso(clock.now()), device_id)).rowcount > 0
 
