@@ -158,6 +158,8 @@ public final class Ry007VpnService extends VpnService {
                 armTimers();
                 return;
             }
+            // список точек сменился (или конфигурации ещё не было): начинаем с первой, иначе новая первичная точка не пробуется до сбоя
+            if (!VpnConfig.sameEndpointOrder(applied, cfg)) endpointIndex = 0;
             teardown();
             Vpn.setState("starting", "");
             if (!startCore(cfg)) {

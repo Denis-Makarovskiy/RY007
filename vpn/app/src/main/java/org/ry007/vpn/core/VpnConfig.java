@@ -81,6 +81,19 @@ public final class VpnConfig {
         return Collections.unmodifiableList(r);
     }
 
+    /**
+     * Один и тот же упорядоченный список точек входа (тег, адрес, порт)? Нужно, чтобы при смене списка начинать с первой точки,
+     * а при неизменном (поменялись только клиент, mtu, split, меры) сохранять текущую. null у любой стороны — не то же самое.
+     */
+    public static boolean sameEndpointOrder(VpnConfig a, VpnConfig b) {
+        if (a == null || b == null || a.endpoints.size() != b.endpoints.size()) return false;
+        for (int i = 0; i < a.endpoints.size(); i++) {
+            Endpoint x = a.endpoints.get(i), y = b.endpoints.get(i);
+            if (!x.tag.equals(y.tag) || !x.address.equals(y.address) || x.port != y.port) return false;
+        }
+        return true;
+    }
+
     public boolean hasTunnel() {
         return clientId != null;
     }
