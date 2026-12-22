@@ -165,6 +165,13 @@ def day_report(ctx: Ctx, p: McpPrincipal, device_id: str, date: str | None = Non
     return rep | {"note": "null и unknown значат «данных нет», а не «ноль». coverage.reasons объясняет, чего не хватает. " + DATA_NOTICE}
 
 
+def measures_report(ctx: Ctx, p: McpPrincipal, device_id: str, date: str | None = None) -> dict:
+    """Итог по мерам за сутки (ADR-022), доступен обеим ролям."""
+    rep = parent_service.measures_report(ctx, p.actor(), device_id, date)
+    return rep | {"note": "unknown значит «проверить нечем или нет данных», не «не сработало» и не «всё хорошо». consistent: данные не "
+                          "противоречат, но это не доказательство. " + DATA_NOTICE}
+
+
 def _bool_or_none(name: str, v: object) -> None:
     if v is not None and not isinstance(v, bool):
         raise ApiError(422, "validation_error", f"{name}: true или false.")

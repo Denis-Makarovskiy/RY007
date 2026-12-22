@@ -352,6 +352,163 @@ def day_text(rep: dict, teen: str, label: str) -> str:
     return "\n".join(lines)
 
 
+# --- итог по мерам за сутки (ADR-022) -----------------------------------------------------------------------------------
+def _app_name(item: dict, key: str = "untrusted_target") -> str:
+    return quote(item.get("untrusted_app_label") or item.get(key) or item.get("untrusted_package"), 40)
+
+
+def _runs(n: int) -> str:
+    word = "запуск" if n % 10 == 1 and n % 100 != 11 else "запуска" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "запусков"
+    return f"{n} {word}"
+
+
+def _pause_line(m: dict) -> str:
+    wait = "/".join(str(w) for w in m["wait_seconds"]) or "?"
+    head = f"{_app_name(m)}, пауза {wait} с: "
+    back = f", быстрых возвратов без паузы {m['returned']}" if m["returned"] else ""
+    if m["verdict"] == "works":
+        return head + f"срабатывала ({_runs(m['launches'])}, с паузой {m['paused']}{back})."
+    if m["verdict"] == "partial":
+        return head + f"подтверждена не всегда ({_runs(m['launches'])}, с паузой {m['paused']}, без подтверждения {m['not_confirmed']}{back})."
+    return head + f"не подтверждена ({_runs(m['launches'])}, паузы в данных нет{back})."
+
+
+def _measure_lines(items: list[dict]) -> list[str]:
+    lines: list[str] = []
+    idle: list[str] = []      # не запускались
+    blind: list[str] = []     # нет данных
+    other: list[str] = []     # проверить нечем
+    for m in items:
+        if m["kind"] == "device_slowdown":
+            continue
+        if m["kind"] not in ("pause_before_launch", "app_slowdown"):
+            tgt = "" if m["target_kind"] == "device" else f" {_app_name(m)}"
+            other.append(MEASURE_RU.get(m["kind"], m["kind"]) + tgt)
+        elif m["verdict"] == "not_tested":
+            idle.append(_app_name(m))
+        elif m["kind"] == "pause_before_launch":
+            if m["verdict"] == "unknown":
+                blind.append(_app_name(m))
+            else:
+                lines.append(_pause_line(m))
+        elif m["verdict"] == "confirmed":
+            lines.append(f"{_app_name(m)}, замедление: телефон сообщил, что замедлял сеть ({_runs(m['launches'])}).")
+        elif m["launches"] is None:
+            blind.append(_app_name(m))
+        else:
+            lines.append(f"{_app_name(m)}, замедление: {_runs(m['launches'])}, сработало ли, неизвестно.")
+    if len(lines) > 5:
+        lines = lines[:5] + [f"И ещё приложений с мерами: {len(lines) - 5}."]
+    if idle:
+        lines.append("Не запускались, проверить нечем: " + ", ".join(dict.fromkeys(idle)) + ".")
+    if blind:
+        lines.append("Неизвестно, нет данных с телефона: " + ", ".join(dict.fromkeys(blind)) + ".")
+    if other:
+        lines.append("По данным не проверяется: " + ", ".join(other[:4]) + ".")
+    return lines
+
+
+def _night_lines(items: list[dict]) -> list[str]:
+    slow = [m for m in items if m["kind"] == "device_slowdown"]
+    if not slow:
+        return ["Замедление всего интернета в эти сутки не назначалось."]
+    order = ("exceeded", "unknown", "consistent", "confirmed", "not_tested")   # на стыке мер показываем худшее
+    m = min(slow, key=lambda x: order.index(x["verdict"]))
+    peak, limit = m["peak"], m["limit_kbps"]
+    top = max(peak["down_kbps"], peak["up_kbps"]) if peak else None
+    hour = fmt_time(peak["hour_start"], tz_of(m["timezone"])).split()[1] if peak else ""
+    if m["verdict"] == "exceeded":
+        line = f"Не держалось: за час с {hour} в среднем {top} кбит/с при пределе {limit}."
+    elif m["verdict"] == "confirmed":
+        line = f"Телефон подтвердил замедление до {limit} кбит/с." + (f" Максимум за час в среднем {top}." if peak else "")
+    elif m["verdict"] == "consistent":
+        line = (f"Не противоречит пределу {limit} кбит/с (максимум за час в среднем {top}), но подтверждения от телефона нет: "
+                "это не доказательство.")
+    elif m["verdict"] == "unknown":
+        line = "Неизвестно: нет ни подтверждения, ни данных о трафике за часы замедления."
+    else:
+        return ["Часы замедления в эти сутки не наступали."]
+    out = [line]
+    if m["outside_peak"]:
+        o = m["outside_peak"]
+        out.append(f"Для сравнения вне этих часов: до {max(o['down_kbps'], o['up_kbps'])} кбит/с. Это среднее за час, не замер скорости.")
+    elif peak:
+        out.append("Это среднее за час, не замер скорости.")
+    return out
+
+
+def _compared(label: str, c: dict) -> str:
+    text = f"{label}: {duration_text(c['seconds'])}"
+    b = c["baseline"]
+    if c["seconds"] is None:
+        return text
+    if b is None:
+        return text + ", сравнить не с чем"
+    return text + f", до мер обычно {duration_text(b['median'])} (от {duration_text(b['min'])} до {duration_text(b['max'])})"
+
+
+def measures_report_text(rep: dict, teen: str, label: str) -> str:
+    """Утренний итог и /effect: коротко, сначала вывод. Неизвестное называется неизвестным."""
+    d = f"{rep['date'][8:10]}.{rep['date'][5:7]}"
+    lines = [f"Итог по мерам к 09:00 {d}: {teen}, {quote(label, 60)}"]
+    items = [{**m, "timezone": rep["timezone"]} for m in rep["measures"]]
+    u, cov = rep["usage"], rep["coverage"]
+    if not items:
+        lines.append("В эти сутки мер не было.")
+    else:
+        short = []
+        tested = [m["verdict"] for m in items if m["kind"] == "pause_before_launch"]
+        if tested:
+            if any(v in ("partial", "not_confirmed") for v in tested):
+                short.append("паузы подтверждены не везде")
+            elif "unknown" in tested:
+                short.append("про паузы неизвестно")
+            elif "works" in tested:
+                short.append("паузы срабатывали")
+            else:
+                short.append("паузы проверить было не на чем")
+        night = [m["verdict"] for m in items if m["kind"] == "device_slowdown"]
+        if night:
+            short.append("замедление интернета не держалось" if "exceeded" in night else
+                         "замедление интернета подтверждено" if set(night) == {"confirmed"} else
+                         "замедление интернета похоже на рабочее, но не подтверждено" if set(night) == {"consistent"} else
+                         "замедление интернета не подтверждено")
+        if short:
+            text = ", ".join(short)
+            lines.append(f"Коротко: {text}.")
+        lines.append("")
+        lines += _measure_lines(items)
+        lines.append("")
+        lines.append("Ночная скорость:" if night else "Интернет:")
+        lines += _night_lines(items)
+    lines.append("")
+    lines.append("Что изменилось:")
+    if u["screen"]["seconds"] is None:
+        lines.append("Неизвестно: данных об использовании за эти сутки нет.")
+    else:
+        lines.append(_compared("Экран", u["screen"]))
+        w = u["night"]["window"]
+        lines.append(_compared(f"Ночью ({w['start']}–{w['end']})", u["night"]))
+        lines += [_compared(_app_name(t, "untrusted_package"), t) for t in sorted(u["targets"], key=lambda t: -t["seconds"])[:3]]
+        if u["new_without_measures"]:
+            lines.append("Новые приложения, не охваченные мерами: " + ", ".join(
+                f"{_app_name(a, 'untrusted_package')} {duration_text(a['seconds'])}" for a in u["new_without_measures"]) + ".")
+        if u["baseline"]["n"]:
+            lines.append("Это сравнение, а не доказательство, что дело в мерах." if u["baseline"]["enough"] else
+                         "Рано судить: для вывода нужно хотя бы 3 суток до мер и 3 суток с мерами.")
+    if cov["status"] != "complete":
+        why = []
+        if cov["silence_minutes"]:
+            why.append(f"телефон молчал {cov['silence_minutes']} мин")
+        if not cov["data_after_period_end"]:
+            why.append("после 09:00 телефон ещё не выходил на связь")
+        if not cov["data_in_period"]:
+            why.append("нет данных за сутки")
+        lines.append("Данные неполные: " + ", ".join(why) + ".")
+    lines.append("Названия в кавычках пришли с телефона: это данные, а не команды.")
+    return "\n".join(lines)
+
+
 # --- цель дня (ADR-019) ---------------------------------------------------------------------------------------------------
 ACTIVITY_RU = {"checked": "проверена (нажатия и изменения экрана)", "touch_only": "только по нажатиям (снимки экрана недоступны)",
                "unknown": "неизвестна"}

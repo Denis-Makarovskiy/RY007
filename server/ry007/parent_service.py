@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
-from . import access_code, advice, audit, collect, day, day_goal, principles, clock, devices, families, frp, health, location, measures, redflags, signals
+from . import access_code, advice, audit, collect, day, day_goal, principles, clock, devices, families, frp, health, location, measures, outcomes, redflags, signals
 from . import api_common, idempotency
 from .config import Settings
 from .ctx import Ctx
@@ -154,6 +154,19 @@ def day_report(ctx: Ctx, actor: Actor, device_id: str, date: str | None) -> dict
         except day.BadDate as e:
             raise ApiError(422, "validation_error", str(e)) from None
         health.record(con, "collect", "success", reason="day_report", family_id=actor.family_id, device_id=device_id)
+    return rep
+
+
+def measures_report(ctx: Ctx, actor: Actor, device_id: str, date: str | None) -> dict:
+    """Итог по мерам за сутки до 09:00 (ADR-022). Чужое устройство — 404, дата дальше 30 суток или незаконченные сутки — 422."""
+    with ctx.db.read() as con:
+        if con.execute("SELECT 1 FROM device WHERE id=? AND family_id=?", (device_id, actor.family_id)).fetchone() is None:
+            raise ApiError(404, "not_found", "Устройство не найдено.")
+        try:
+            rep = outcomes.report(con, actor.family_id, device_id, date)
+        except day.BadDate as e:
+            raise ApiError(422, "validation_error", str(e)) from None
+    health.record_success(ctx.db, "measures", f"report:{actor.channel}", family_id=actor.family_id, device_id=device_id)
     return rep
 
 

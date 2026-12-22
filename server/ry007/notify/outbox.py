@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol, Sequence
 
-from .. import clock, health
+from .. import clock, health, outcomes
 from ..db import Database
 from . import texts
 
@@ -128,6 +128,30 @@ def enqueue_device_back(con: sqlite3.Connection, family_id: str, device_id: str,
                        payload={"device_id": device_id, "kind": "device_back", "occurred_at": back_at, "since": since,
                                 "back_at": back_at, "minutes": minutes, "reason": reason}, now=now)
                for pid in _parents(con, family_id))
+
+
+def enqueue_measures_report(con: sqlite3.Connection, *, family_id: str, device_id: str, day: str) -> int:
+    """Утренний итог по мерам (ADR-022). Вид `tamper` с видом `measures_report` (не обход контроля): новая миграция не нужна.
+    Отчёт считается при отправке. Один на устройство, дату и родителя."""
+    now = clock.iso(clock.now())
+    return sum(_insert(con, family_id=family_id, parent_id=pid, kind="tamper", status="pending",
+                       dedup_key=f"measures_report:{device_id}:{day}",
+                       payload={"device_id": device_id, "kind": "measures_report", "date": day, "occurred_at": now}, now=now)
+               for pid in _parents(con, family_id))
+
+
+def _render_measures_report(con: sqlite3.Connection, payload: dict) -> str:
+    """Сбой расчёта не должен останавливать всю очередь: нейтральный текст и запись в здоровье."""
+    family_id = None
+    try:
+        dev = con.execute("SELECT d.label, d.family_id, t.display_name AS tname FROM device d JOIN teen t ON t.id=d.teen_id "
+                          "WHERE d.id=?", (payload["device_id"],)).fetchone()
+        family_id = dev["family_id"]
+        rep = outcomes.report(con, family_id, payload["device_id"], payload["date"])
+        return texts.measures_report_text(rep, dev["tname"], dev["label"])
+    except Exception as e:  # noqa: BLE001
+        health.record(con, "measures", "failure", reason=f"render:{type(e).__name__}", family_id=family_id)
+        return "Итог по мерам за прошедшие сутки собрать не получилось: сработали ли меры, неизвестно. Посмотреть позже: /effect"
 
 
 def enqueue_appeal(con: sqlite3.Connection, *, family_id: str, device_id: str, signal_id: str, measure_id: str) -> int:
@@ -282,6 +306,8 @@ def _render_plain(con: sqlite3.Connection, row: sqlite3.Row) -> tuple[int, str]:
             return chat_id, "Получен красный флажок, подробности недоступны. Посмотрите /flags."
         teen, label, flag, tz = found
         return chat_id, texts.urgent_red_flag(teen, label, flag, texts.tz_of(tz))
+    if kind == "tamper" and payload["kind"] == "measures_report":   # не попытка обхода (ADR-022)
+        return chat_id, _render_measures_report(con, payload)
     if kind == "tamper":
         dev = con.execute("SELECT d.label, t.display_name AS tname, f.timezone AS tz FROM device d JOIN teen t ON t.id=d.teen_id "
                           "JOIN family f ON f.id=d.family_id WHERE d.id=?", (payload["device_id"],)).fetchone()
@@ -390,6 +416,8 @@ async def flush(db: Database, sender: Sender, *, digest_window_seconds: int = 18
                             "WHERE id=?", (clock.iso(clock.now()), nid))
                 fam = con.execute("SELECT family_id FROM notification_outbox WHERE id=?", (nid,)).fetchone()["family_id"]
                 health.record(con, "notify", "success", reason=kind, family_id=fam)
+                if con.execute("SELECT 1 FROM notification_outbox WHERE id=? AND dedup_key LIKE 'measures_report:%'", (nid,)).fetchone():
+                    health.record(con, "measures", "success", reason="delivered", family_id=fam)
                 if kind == "advice":
                     health.record(con, "advice", "success", reason="delivered", family_id=fam)
                 elif kind in ("goal_done", "goal_claim"):

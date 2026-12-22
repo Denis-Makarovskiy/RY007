@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from .. import advice, audit, clock, devices, families, health, parent_service, provisioning
+from .. import advice, audit, clock, devices, families, health, outcomes, parent_service, provisioning
 from .. import advice_limits
 from ..ctx import Ctx
 from ..errors import ApiError
@@ -35,6 +35,7 @@ HELP = ("Что я умею:\n"
         "/status — устройства и когда они выходили на связь\n"
         "/flags — последние красные флажки\n"
         "/day — итоги дня по телефонам (/day вчера, /day 2026-12-14)\n"
+        "/effect — итог по мерам: сработали ли и что изменилось (/effect вчера, /effect 2026-12-14)\n"
         "/goal — цель дня: прогресс за сегодня по телефонам\n"
         "/mcp_token — токен для подключения Claude или GPT (показывается один раз)\n"
         "/advisor_token — токен ИИ-помощника, который только советует (показывается один раз)\n"
@@ -122,6 +123,8 @@ class BotHandler:
             return self._flags(tg_id, actor)
         if command == "day":
             return self._day(tg_id, actor, text)
+        if command == "effect":
+            return self._effect(tg_id, actor, text)
         if command == "goal":
             return self._goal(tg_id, actor)
         if command == "mcp_token":
@@ -389,6 +392,25 @@ class BotHandler:
         for d in devs:
             rep = parent_service.day_report(self.ctx, actor, d["id"], date)
             out.append(texts.day_text(rep, teens.get(d["teen_id"], "Подросток"), d["label"]))
+        body = "\n\n".join(out)
+        return [Reply(tg_id, body if len(body) <= 3900 else body[:3880].rstrip() + "…")]
+
+    def _effect(self, tg_id: int, actor: Actor, text: str) -> list[Reply]:
+        """/effect [вчера | ГГГГ-ММ-ДД]: итог по мерам за сутки до 09:00 по каждому телефону (ADR-022). Дата — день окончания суток;
+        без неё — последние закончившиеся, «вчера» — предыдущие перед ними."""
+        parts = text.split(maxsplit=1)
+        arg = parts[1].strip().lower() if len(parts) > 1 else ""
+        date = arg or None
+        with self.ctx.db.read() as con:
+            if arg in ("вчера", "yesterday"):
+                tz = texts.tz_of(con.execute("SELECT timezone FROM family WHERE id=?", (actor.family_id,)).fetchone()["timezone"])
+                date = (outcomes.latest_date(clock.now(), tz) - timedelta(days=1)).isoformat()
+            teens = {t["id"]: t["display_name"] for t in con.execute("SELECT id, display_name FROM teen WHERE family_id=?", (actor.family_id,))}
+            devs = [d for d in parent_service.list_devices(con, actor) if d.get("status") != "revoked"]
+        if not devs:
+            return [Reply(tg_id, "Устройств пока нет. Привязать телефон: /add_phone")]
+        out = [texts.measures_report_text(parent_service.measures_report(self.ctx, actor, d["id"], date),
+                                          teens.get(d["teen_id"], "Подросток"), d["label"]) for d in devs]
         body = "\n\n".join(out)
         return [Reply(tg_id, body if len(body) <= 3900 else body[:3880].rstrip() + "…")]
 

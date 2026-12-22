@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
-from . import clock, silence
+from . import clock, health, outcomes, silence, slowdown
 from .notify import outbox
 
 BACK_LOOKBACK = timedelta(days=30)     # «снова на связи» ищем для пауз, о которых сообщили не раньше 30 суток назад
@@ -50,6 +50,42 @@ def scan_silence(con: sqlite3.Connection, *, hours: int) -> dict:
         minutes = int((clock.parse_iso(back_at) - clock.parse_iso(r["since"])).total_seconds() // 60)
         res["back"] += outbox.enqueue_device_back(con, r["family_id"], r["device_id"], r["since"], back_at, minutes, reason, now_iso)
     return res
+
+
+REPORT_WAIT_UNTIL = time(12, 0)   # до этого часа ждём, пока телефон выйдет на связь после конца суток
+REPORT_NOT_AFTER = time(21, 0)    # позже утренний итог не шлём (сервис лежал): есть /effect
+
+
+def scan_measures_report(con: sqlite3.Connection, now: datetime | None = None, *, enabled: bool = True) -> int:
+    """Утренний итог по мерам (ADR-022): раз на устройство и дату каждому родителю, после 09:00 по часам семьи. Здесь только
+    постановка в очередь (отчёт считается при отправке). Возвращает число новых строк."""
+    if not enabled:
+        return 0
+    now = now or clock.now()
+    n = 0
+    for d in con.execute("SELECT id, family_id, last_seen_at FROM device WHERE status='active'").fetchall():
+        try:
+            tz = slowdown.family_tz(con, d["family_id"])
+            local = now.astimezone(tz)
+            if not outcomes.PERIOD_END <= local.time() < REPORT_NOT_AFTER:
+                continue
+            day = local.date().isoformat()
+            # дешёвая проверка до всего остального: всем родителям за сегодня уже поставлено
+            if not con.execute("SELECT 1 FROM parent p WHERE p.family_id=? AND NOT EXISTS(SELECT 1 FROM notification_outbox n "
+                               "WHERE n.parent_id=p.id AND n.dedup_key=?) LIMIT 1",
+                               (d["family_id"], f"measures_report:{d['id']}:{day}")).fetchone():
+                continue
+            ps, pe = outcomes.period_bounds(local.date(), tz)
+            if not con.execute("SELECT 1 FROM measure WHERE device_id=? AND created_at<? AND expires_at>? "
+                               "AND (revoked_at IS NULL OR (revoked_at>? AND revoked_at>created_at)) LIMIT 1",
+                               (d["id"], clock.iso(pe), clock.iso(ps), clock.iso(ps))).fetchone():
+                continue
+            if local.time() < REPORT_WAIT_UNTIL and (d["last_seen_at"] is None or d["last_seen_at"] < clock.iso(pe)):
+                continue
+            n += outbox.enqueue_measures_report(con, family_id=d["family_id"], device_id=d["id"], day=day)
+        except Exception as e:  # noqa: BLE001 — одно устройство не останавливает остальные
+            health.record(con, "measures", "failure", reason=f"scan:{type(e).__name__}", family_id=d["family_id"], device_id=d["id"])
+    return n
 
 
 def admin_flags_decision(current: list[str], last_sent: frozenset[str] | None, last_sent_at: datetime | None,
