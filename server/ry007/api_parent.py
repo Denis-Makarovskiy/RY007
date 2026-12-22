@@ -156,6 +156,12 @@ def device_day(device_id: str, ctx: Context, p: Parent, date: Annotated[str | No
     return parent_service.day_report(ctx, _actor(p), device_id, date)
 
 
+@router.get("/devices/{device_id}/measures-report")
+def device_measures_report(device_id: str, ctx: Context, p: Parent, date: Annotated[str | None, Query(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")] = None) -> dict:
+    """Итог по мерам (ADR-022): 24 часа до 09:00 по часам семьи в дату `date`, по умолчанию последние закончившиеся."""
+    return parent_service.measures_report(ctx, _actor(p), device_id, date)
+
+
 # --- цель дня (ADR-019) -----------------------------------------------------------------------------------------------
 @router.get("/devices/{device_id}/day-goal")
 def day_goal_get(device_id: str, ctx: Context, p: Parent) -> dict:

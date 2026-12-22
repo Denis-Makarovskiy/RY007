@@ -70,7 +70,7 @@ def test_tools_list_has_all_tools_and_ru_descriptions(mcp):
     assert names == {"devices_list", "device_state", "measures_list", "measure_create", "measure_revoke", "signals_recent",
                      "red_flags_list", "settings_get", "settings_set", "enroll_code_create", "principles_list", "principle_add",
                      "principle_update", "advice_create", "advice_list", "precedents_list", "precedent_delete", "day_report",
-                     "day_goal_get", "day_goal_set", "day_goal_clear", "day_goal_mark"}
+                     "day_goal_get", "day_goal_set", "day_goal_clear", "day_goal_mark", "measures_report"}
     assert all(any("а" <= ch <= "я" for ch in t["description"].lower()) for t in tools_)
     mc = next(t for t in tools_ if t["name"] == "measure_create")
     assert {"reason", "expires_in_minutes", "parent_confirmed"} <= set(mc["inputSchema"]["required"])

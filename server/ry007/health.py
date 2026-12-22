@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location", "advice", "collect", "vpn_server", "day_goal")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location", "advice", "collect", "vpn_server", "day_goal", "measures")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5

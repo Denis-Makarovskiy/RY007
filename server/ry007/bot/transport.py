@@ -95,6 +95,13 @@ async def _watch_once(ctx: Ctx, sender: TelegramSender, state: dict) -> None:
         except Exception as e:  # noqa: BLE001 — цикл не должен умирать; в журнал только имя класса
             log.error("watch failed: %s", type(e).__name__)
             health.record_failure(ctx.db, "notify", "watch_failed")
+    if s.measures_report:   # ADR-022: утренний итог по мерам
+        try:
+            with ctx.db.transaction() as con:
+                watch.scan_measures_report(con)
+        except Exception as e:  # noqa: BLE001
+            log.error("measures report scan failed: %s", type(e).__name__)
+            health.record_failure(ctx.db, "measures", "scan_failed")
     if s.admin_telegram_id is not None:
         try:
             with ctx.db.read() as con:
