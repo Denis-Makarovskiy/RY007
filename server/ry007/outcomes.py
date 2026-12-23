@@ -32,6 +32,7 @@ PAUSE_SLACK = 3                            # секунд: сеанс агент
 FLASH_SECONDS = 3                          # приложение мелькнуло, и его накрыл экран паузы: это не отдельный запуск
 SHAPING_TOLERANCE = 1.15                   # среднее за час выше предела на 15% — замедление точно не держалось
 BASELINE_DAYS = 7
+BASELINE_LATE_START = timedelta(hours=3)   # данные начались позже начала суток больше чем на столько: сутки неполные
 MIN_DAYS = 3                               # меньше стольких суток до мер или с мерами — «рано судить»
 CHAIN_GAP = timedelta(hours=24)            # перерыв между мерами не больше суток — одна цепочка
 NEW_APP_SECONDS = 300
@@ -320,9 +321,14 @@ def report(con: sqlite3.Connection, family_id: str, device_id: str, date: str | 
     if chain is not None:
         first = latest_date(chain, tz) + timedelta(days=1)   # период, в котором цепочка началась: не «до» и не «с мерами»
         measured_days = max((d - first).days, 0)
+        # сутки, в середине которых сбор сеансов только начался (или старое уже вычищено), неполные: в «до мер» их не берём
+        since = con.execute("SELECT MIN(phone_occurred_at) FROM signal WHERE device_id=? AND type IN ('app_session', 'screen')",
+                            (device_id,)).fetchone()[0]
         for k in range(1, BASELINE_DAYS + 1):
             bd = first - timedelta(days=k)
             a, b = period_bounds(bd, tz)
+            if since is None or clock.parse_iso(since) > a + BASELINE_LATE_START:
+                break
             past, has = _load_usage(con, device_id, a, b)
             if has:
                 base.append(_totals(past, a, b, _night_spans(bd, tz, fam["night_start"], fam["night_end"], a, b)))
