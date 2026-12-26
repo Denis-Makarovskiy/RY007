@@ -9,9 +9,11 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 import org.ry007.agent.Agent;
 import org.ry007.agent.AgentLog;
+import org.ry007.agent.core.GroupLimit;
 import org.ry007.agent.core.RedFlagsPolicy;
 import org.ry007.agent.goal.GoalRuntime;
 import org.ry007.agent.goal.ScreenProbe;
+import org.ry007.agent.limit.GroupLimitRuntime;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -45,6 +47,19 @@ public class RedFlagAccessibilityService extends AccessibilityService {
     public static void refresh() {
         RedFlagAccessibilityService s = self.get();
         if (s != null) s.applyConfig();
+    }
+
+    /** ADR-023: посмотреть страницу магазина через delayMs (она могла загрузиться без событий для нас). */
+    public static void scanStore(long delayMs) {
+        final RedFlagAccessibilityService s = self.get();
+        if (s == null) return;
+        s.handler.postDelayed(() -> {
+            try {
+                GroupLimitRuntime.get(s).onStoreWindow(s);
+            } catch (RuntimeException e) {
+                AgentLog.e("a11y store scan", e);
+            }
+        }, delayMs);
     }
 
     /** Войти в режим обхода: временно слушать и окно настроек (ADR-013, 17.12). Возврат фильтра — {@link #leaveGrantMode()}. */
@@ -102,6 +117,8 @@ public class RedFlagAccessibilityService extends AccessibilityService {
             java.util.Set<String> pk = new java.util.LinkedHashSet<>(RedFlagRuntime.get(this).eventPackages());   // флажки и счётчики связи (ADR-017)
             pk.addAll(GoalRuntime.get(this).eventPackages());   // ADR-019: приложения цели дня (только факт действий, без содержимого)
             if (grantMode) pk.add(NotifAccessGranter.SETTINGS_PKG);   // на время обхода слушаем ещё и окно настроек
+            String store = GroupLimitRuntime.get(this).storeEventPackage();   // ADR-023: только пока идёт окно установки
+            if (store != null) pk.add(store);
             // выключено или списка нет: слушаем только собственный пакет (то есть никого), а не «все приложения»
             info.packageNames = !pk.isEmpty() ? pk.toArray(new String[0]) : new String[]{getPackageName()};
             setServiceInfo(info);
@@ -117,6 +134,10 @@ public class RedFlagAccessibilityService extends AccessibilityService {
             final String pkg = event.getPackageName().toString();
             if (grantMode && NotifAccessGranter.isActive() && NotifAccessGranter.SETTINGS_PKG.equals(pkg)) {
                 NotifAccessGranter.get().onSettingsWindow(this);   // только клики по НАШЕМУ переключателю; текст в движок не идёт
+                return;
+            }
+            if (GroupLimit.PLAY_PACKAGE.equals(pkg) && GroupLimitRuntime.get(this).storeWindowActive()) {
+                GroupLimitRuntime.get(this).onStoreWindow(this);   // ADR-023: только кнопка «Установить»; текст в движок не идёт
                 return;
             }
             if (isInteraction(event.getEventType())) {

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from . import clock
 from .db import Database
 
-FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location", "advice", "collect", "vpn_server", "day_goal", "measures")
+FEATURES = ("enroll", "policy", "signals", "bot", "mcp", "notify", "miniapp", "agent", "vpn_config", "consent", "access_code", "red_flags", "location", "advice", "collect", "vpn_server", "day_goal", "measures", "group_limit")
 # Пороги флажков для нас (RY007-ASSUMPTION: числа подберём по первым данным).
 ENROLL_MIN_ATTEMPTS = 5
 ENROLL_FAILURE_RATE = 0.5
@@ -389,6 +389,8 @@ def flags(con: sqlite3.Connection, *, frp_configured: bool = False) -> list[str]
     result.extend(collect_flags(con))
     from . import day_goal   # ADR-019: цель дня
     result.extend(day_goal.health_flags(con))
+    from . import group_limit   # ADR-023: общий лимит на развлечения
+    result.extend(group_limit.health_flags(con))
     totals = summary(con)["features"]
     for feat, flag in (("bot", "bot_error_rate_high"), ("mcp", "mcp_error_rate_high"), ("miniapp", "miniapp_error_rate_high"),
                         ("agent", "agent_error_rate_high")):

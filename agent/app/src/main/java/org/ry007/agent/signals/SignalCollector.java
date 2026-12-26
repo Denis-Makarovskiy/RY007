@@ -101,6 +101,7 @@ public final class SignalCollector {
             safely("location", () -> collectLocation(now));
             safely("comms", () -> collectComms(now));
             safely("goal", () -> org.ry007.agent.goal.GoalRuntime.get(agent.context).reportProgress());   // ADR-019: прогресс цели дня
+            safely("group_limit", () -> org.ry007.agent.limit.GroupLimitRuntime.get(agent.context).reportProgress());   // ADR-023
             safely("stats", () -> flushStats(now));
         }
     }

@@ -7,8 +7,8 @@ export const KINDS = [
   { id: 'block_site', title: 'Блок сайта', target: 'site', hint: 'Сайт не открывается до конца срока.' },
   { id: 'block_device', title: 'Блок телефона', target: 'device', hint: 'Самая жёсткая мера: телефон закрыт до конца срока.' },
 ];
-// Меры, которых нет в форме «Новая мера», но которые бывают в списке (ставятся через MCP и бота): device_slowdown, ADR-021.
-const LISTED_ONLY = { device_slowdown: 'Замедление интернета на телефоне' };
+// Меры, которых нет в форме «Новая мера», но которые бывают в списке (ставятся через MCP): device_slowdown (ADR-021), group_limit (ADR-023).
+const LISTED_ONLY = { device_slowdown: 'Замедление интернета на телефоне', group_limit: 'Общий лимит на развлечения' };
 export const kindTitle = (id) => (KINDS.find((k) => k.id === id) || { title: LISTED_ONLY[id] || id }).title;
 
 export const SLOWDOWN_MODES = [
@@ -23,11 +23,24 @@ export function paramsText(kind, p) {
     const w = p.daily_window;
     return `весь интернет: ${p.kbps} кбит/с` + (w ? `, каждые сутки с ${w.start} до ${w.end} по времени семьи` : '');
   }
+  if (kind === 'group_limit') {
+    const then = p.redirect_package === 'com.duolingo' ? 'Duolingo' : p.redirect_package;
+    const cats = (p.auto_categories || []).map((c) => ({ game: 'игры', video: 'видео' }[c] || c)).join(' и ');
+    return `${p.minutes} мин в сутки на всю группу, потом открывается ${then}; приложений в списке: ${(p.packages || []).length}` + (cats ? `, плюс все ${cats}` : '');
+  }
   if (kind !== 'app_slowdown') return '';
   if (p.mode === 'windows') return `окна связи: ${p.window_seconds} с раз в ${p.period_minutes} мин`;
   if (p.mode === 'bandwidth') return `медленная сеть: ${p.kbps} кбит/с`;
   if (p.mode === 'latency') return `задержка: ${(p.delay_ms / 1000).toLocaleString('ru-RU')} с`;
   return '';
+}
+
+/** Общий лимит: сколько потрачено за сегодня. Нет данных — «неизвестно», а не 0. Пустая строка у прочих мер. */
+export function progressText(pr) {
+  if (!pr) return '';
+  const subs = pr.redirects == null ? '' : `, подмен: ${pr.redirects}`;
+  if (pr.used_minutes == null) return `Сегодня: неизвестно (лимит ${pr.limit_minutes} мин)${subs}`;
+  return `Сегодня: ${pr.used_minutes} из ${pr.limit_minutes} мин${subs}`;
 }
 
 export const TOPICS = {

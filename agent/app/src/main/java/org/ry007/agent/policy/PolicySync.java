@@ -13,6 +13,7 @@ import org.ry007.agent.core.SafeModeGuard;
 import org.ry007.agent.core.ServerFailover;
 import org.ry007.agent.dpc.FrpPolicy;
 import org.ry007.agent.dpc.OwnerBaseline;
+import org.ry007.agent.limit.GroupLimitRuntime;
 import org.ry007.agent.net.ApiClient;
 import org.ry007.agent.pairing.Credentials;
 
@@ -92,10 +93,12 @@ public final class PolicySync {
         applyDayGoal(env);   // ADR-019: негодный раздел цели дня считаем и пишем в журнал (цели нет)
         applyCollect(env);   // ADR-017: выключатели сбора (домены, связь); нет раздела — выключено
         applyLocation(env);   // ADR-015: период геолокации; до OwnerBaseline, чтобы службы и запрет настроек шли за новым периодом
+        applyGroupLimit(env);   // ADR-023: до OwnerBaseline, чтобы запрет удаления Duolingo шёл за новой мерой
         OwnerBaselineReport.report(agent, OwnerBaseline.apply(agent));
         applyAccessCode(env);   // ADR-012: параметры кода доступа к приложению; раздела нет - код снят
         FrpPolicy.apply(agent, env.frpAccounts);   // ADR-010: защита от сброса; пустой список ничего не снимает
         Outcome out = apply(env, v.envelopeJson);
+        GroupLimitRuntime.get(agent.context).onPolicyChanged();   // лимит уже исчерпан, а приложение открыто: подменить сразу
         ServerMove.tryMove(agent, cr);   // плановый переезд: первый адрес подписанного списка не совпадает с текущим
         return out;
     }
@@ -109,6 +112,15 @@ public final class PolicySync {
             }
         } catch (RuntimeException e) {
             AgentLog.e("day goal policy apply failed", e);
+        }
+    }
+
+    /** Раздел {@code device.group_limit} (на каждом проходе: версия политики от него не зависит). */
+    private void applyGroupLimit(PolicyEnvelope env) {
+        try {
+            GroupLimitRuntime.get(agent.context).storePolicy(env);
+        } catch (RuntimeException e) {
+            AgentLog.e("group limit policy apply failed", e);
         }
     }
 
@@ -211,6 +223,12 @@ public final class PolicySync {
             enforcer.reconcile(EnforcementPlan.empty());
         } catch (Exception e) {
             AgentLog.e("lift on revoke failed", e);
+        }
+        try {
+            GroupLimitRuntime.get(agent.context).clearPolicy();
+            OwnerBaseline.applyGroupLimit(agent);
+        } catch (RuntimeException e) {
+            AgentLog.e("group limit lift on revoke failed", e);
         }
     }
 

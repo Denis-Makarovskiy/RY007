@@ -1,4 +1,5 @@
-"""Меры — главная сущность. Лестница: warn, pause_before_launch, app_slowdown, device_slowdown, block_app / block_site / block_device.
+"""Меры — главная сущность. Лестница: warn, pause_before_launch, app_slowdown, device_slowdown, block_app / block_site / block_device;
+вне лестницы — group_limit (общий дневной лимит на развлечения, ADR-023).
 
 `target` пришёл не из доверенного источника (имя пакета или домен): проверяем формат и храним как данные.
 Мера со сроком в прошлом считается истёкшей по `clock.now()`: фоновых задач нет, статус вычисляется при чтении."""
@@ -12,14 +13,16 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import audit, clock, slowdown
+from . import audit, clock, collect, group_limit, slowdown
 from .errors import ApiError
 
-KINDS = ("warn", "pause_before_launch", "app_slowdown", "device_slowdown", "block_app", "block_site", "block_device")
-# Меры, которые выполняет только приложение VPN (ADR-021): в подписанную политику агента не попадают (старый агент их не знает).
-VPN_ONLY_KINDS = ("device_slowdown",)
+KINDS = ("warn", "pause_before_launch", "app_slowdown", "device_slowdown", "block_app", "block_site", "block_device", "group_limit")
+# Меры, которых нет в списке `measures` подписанной политики агента: старый агент их не знает и пометил бы неизвестными.
+# device_slowdown выполняет только приложение VPN (ADR-021), group_limit идёт разделом `device.group_limit` (ADR-023).
+NOT_IN_POLICY_MEASURES = ("device_slowdown", "group_limit")
 KIND_TARGET = {"warn": "app", "pause_before_launch": "app", "app_slowdown": "app", "device_slowdown": "device", "block_app": "app",
-               "block_site": "site", "block_device": "device"}
+               "block_site": "site", "block_device": "device",
+               "group_limit": "device"}
 
 _PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 _LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -69,8 +72,10 @@ def validate_target(kind: str, target_kind: str, target: str) -> tuple[str, str]
 
 
 def validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
-    if len(json.dumps(params, ensure_ascii=False)) > 1000:
+    if len(json.dumps(params, ensure_ascii=False)) > (group_limit.PARAMS_JSON_MAX if kind == "group_limit" else 1000):
         raise _bad("params слишком большие.")
+    if kind == "group_limit":
+        return _group_limit_params(params)
     if kind in ("warn", "block_app", "block_site", "block_device"):
         _only_keys(params, set())
         return {}
@@ -119,6 +124,36 @@ def _device_slowdown_params(params: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _packages(value: Any, name: str, limit: int) -> list[str]:
+    if not isinstance(value, list):
+        raise _bad(f"params.{name}: список имён пакетов.")
+    out: list[str] = []
+    for pkg in value:
+        if not isinstance(pkg, str) or len(pkg) > 255 or not _PACKAGE.fullmatch(pkg):
+            raise _bad(f"params.{name}: имя пакета Android вида com.example.app.")
+        if pkg not in out:
+            out.append(pkg)
+    if len(out) > limit:
+        raise _bad(f"params.{name}: не больше {limit} пакетов.")
+    return out
+
+
+def _group_limit_params(params: dict[str, Any]) -> dict[str, Any]:
+    """group_limit (ADR-023): обязательны только `minutes`; остальное сервер подставляет и сохраняет."""
+    _only_keys(params, {"minutes", "redirect_package", "auto_categories", "packages", "exclude"})
+    redirect = params.get("redirect_package", group_limit.DEFAULT_REDIRECT)
+    redirect = _packages([redirect], "redirect_package", 1)[0]
+    categories = params.get("auto_categories", list(group_limit.CATEGORIES))
+    if not isinstance(categories, list) or any(c not in group_limit.CATEGORIES for c in categories):
+        raise _bad(f"params.auto_categories: подмножество {list(group_limit.CATEGORIES)}.")
+    packages = _packages(params.get("packages", list(group_limit.DEFAULT_PACKAGES)), "packages", group_limit.PACKAGES_MAX)
+    if redirect in packages:
+        raise _bad("params.redirect_package не может быть в списке packages.")
+    return {"minutes": _int_in(params, "minutes", group_limit.MINUTES), "redirect_package": redirect,
+            "auto_categories": [c for c in group_limit.CATEGORIES if c in categories], "packages": packages,
+            "exclude": _packages(params.get("exclude", []), "exclude", group_limit.EXCLUDE_MAX)}
+
+
 def create(
     con: sqlite3.Connection,
     *,
@@ -164,6 +199,8 @@ def create(
     if principle_id is not None and con.execute("SELECT 1 FROM principle WHERE id=? AND family_id=? AND active=1",
                                                 (principle_id, family_id)).fetchone() is None:
         raise ApiError(422, "no_principle", "Принцип не найден или выключен.")
+    if kind == "group_limit" and group_limit.active_row(con, device_id) is not None:
+        raise ApiError(409, "conflict", "Общий лимит на этом устройстве уже действует: снимите его, чтобы задать новый.")
     measure_id = str(uuid.uuid4())
     con.execute(
         "INSERT INTO measure(id, family_id, device_id, target_kind, target, kind, params_json, reason, principle_ref, "
@@ -177,6 +214,8 @@ def create(
                 request_id=request_id,
                 details={"device_id": device_id, "kind": kind, "target_kind": target_kind, "target": target,
                          "params": clean, "expires_at": exp, **extra})
+    if kind == "group_limit":
+        collect.drop_cache(con, family_id, device_id)
     return get(con, measure_id)
 
 
@@ -201,6 +240,8 @@ def _with_schedule(con: sqlite3.Connection, row: sqlite3.Row) -> dict:
     d = to_dict(row)
     if row["kind"] == "device_slowdown":   # ADR-021: расписание по серверным часам и признак «подтверждено телефоном»
         d["schedule"] = slowdown.view(con, row)
+    elif row["kind"] == "group_limit":     # ADR-023: сколько потрачено за сутки семьи со слов телефона
+        d["progress"] = group_limit.view(con, row)
     return d
 
 
@@ -232,6 +273,8 @@ def revoke(con: sqlite3.Connection, *, family_id: str, measure_id: str, actor_ty
     audit.write(con, family_id=family_id, actor_type=actor_type, actor_id=actor_id, action="measure.revoke",
                 object_type="measure", object_id=measure_id, reason=reason or None, request_id=request_id,
                 details={"device_id": row["device_id"], "kind": row["kind"]})
+    if row["kind"] == "group_limit":
+        collect.drop_cache(con, family_id, row["device_id"])
     return get(con, measure_id)
 
 
@@ -240,11 +283,10 @@ def policy_for_device(con: sqlite3.Connection, device_id: str) -> dict:
     dev = con.execute("SELECT d.family_id, f.show_reasons_to_teen FROM device d JOIN family f ON f.id=d.family_id WHERE d.id=?",
                       (device_id,)).fetchone()
     show = bool(dev["show_reasons_to_teen"])
-    # device_slowdown выполняет только приложение VPN (ADR-021): агент такой меры не знает и пропустил бы её с пометкой
-    # some_measures_unknown, поэтому в его политику она не входит.
-    marks = ",".join("?" * len(VPN_ONLY_KINDS))
+    # NOT_IN_POLICY_MEASURES: агент пропустил бы незнакомую меру с пометкой some_measures_unknown.
+    marks = ",".join("?" * len(NOT_IN_POLICY_MEASURES))
     rows = con.execute(f"SELECT * FROM measure WHERE device_id=? AND status='active' AND expires_at>? AND kind NOT IN ({marks}) "
-                       "ORDER BY created_at, id", (device_id, clock.iso(clock.now()), *VPN_ONLY_KINDS)).fetchall()
+                       "ORDER BY created_at, id", (device_id, clock.iso(clock.now()), *NOT_IN_POLICY_MEASURES)).fetchall()
     items = []
     for r in rows:
         item = {"id": r["id"], "target_kind": r["target_kind"], "target": r["target"], "kind": r["kind"],

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 
 from . import apk as apk_offers
-from . import access_code, audit, clock, collect, day_goal, devices, frp, health, location, measures, redflags, signals, signing, trust, vpn
+from . import access_code, audit, clock, collect, day_goal, devices, frp, group_limit, health, location, measures, redflags, signals, signing, trust, vpn
 from .api_common import run_idempotent
 from .auth_device import DevicePrincipal, require_device
 from .ctx import Ctx, get_ctx
@@ -79,6 +79,10 @@ def policy(ctx: Context, dev: Annotated[DevicePrincipal, Depends(require_device(
         if goal:
             dv["day_goal"] = goal
             health.record(con, "day_goal", "success", reason="policy_section", family_id=dev.family_id, device_id=dev.device_id)
+        limit = group_limit.section(con, dev.family_id, dev.device_id, pol["show_reasons"])   # ADR-023: общий лимит; нет раздела — лимита нет
+        if limit:
+            dv["group_limit"] = limit
+            health.record(con, "group_limit", "success", reason="policy_section", family_id=dev.family_id, device_id=dev.device_id)
         if dv:   # всё внутри подписи; на версию политики не влияет
             pol["device"] = dv
         envelope = json.dumps(pol, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")

@@ -22,6 +22,7 @@ import org.ry007.agent.AgentLog;
 import org.ry007.agent.core.EnforcementPlan;
 import org.ry007.agent.core.GoalGate;
 import org.ry007.agent.goal.GoalRuntime;
+import org.ry007.agent.limit.GroupLimitRuntime;
 import org.ry007.agent.sched.Boot;
 import org.ry007.agent.signals.SignalCollector;
 import org.ry007.agent.ui.GateActivity;
@@ -44,6 +45,7 @@ public class WatchService extends Service {
 
     private Agent agent;
     private GoalRuntime goal;
+    private GroupLimitRuntime limit;
     private volatile String goalFg = "";   // приложение, для которого окно цели уже решено (повторные события того же приложения пропускаем)
     private HandlerThread thread;
     private final BroadcastReceiver lifecycleReceiver = new org.ry007.agent.sched.LifecycleReceiver();
@@ -72,6 +74,11 @@ public class WatchService extends Service {
             } catch (RuntimeException e) {
                 AgentLog.e("goal tick", e);
             }
+            try {
+                limit.tick();   // ADR-023: общий лимит группы
+            } catch (RuntimeException e) {
+                AgentLog.e("group limit tick", e);
+            }
             handler.postDelayed(this, TICK_MS);
         }
     };
@@ -83,16 +90,22 @@ public class WatchService extends Service {
                 cursor = System.currentTimeMillis();
                 handler.removeCallbacks(poll);
                 handler.post(poll);
+                limit.setScreenOn(true);
             } else if (Intent.ACTION_SCREEN_OFF.equals(a)) {
                 screenOn = false;
                 handler.removeCallbacks(poll);
                 agent.gate.reset();
                 goalFg = "";
                 goal.onScreenOff();
+                limit.setScreenOn(false);
+            } else if (Intent.ACTION_USER_PRESENT.equals(a)) {
+                limit.setScreenOn(true);
             } else if (Intent.ACTION_PACKAGE_ADDED.equals(a)) {
+                final String added = intent.getData() == null ? null : intent.getData().getSchemeSpecificPart();
                 handler.post(() -> {
                     new SignalCollector(agent).collectInstalls();
                     Boot.tick(getApplicationContext());
+                    limit.onPackageAdded(added);
                 });
             } else {   // смена времени или часового пояса
                 handler.post(() -> Boot.tick(getApplicationContext()));
@@ -115,6 +128,7 @@ public class WatchService extends Service {
         super.onCreate();
         agent = Agent.get(this);
         goal = GoalRuntime.get(this);
+        limit = GroupLimitRuntime.get(this);
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Работа агента", NotificationManager.IMPORTANCE_MIN);
         ch.setShowBadge(false);
@@ -145,10 +159,13 @@ public class WatchService extends Service {
         self = this;
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         screenOn = pm == null || pm.isInteractive();
+        limit.attach(handler);
+        limit.setScreenOn(screenOn);
         cursor = System.currentTimeMillis();
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_SCREEN_ON);
         f.addAction(Intent.ACTION_SCREEN_OFF);
+        f.addAction(Intent.ACTION_USER_PRESENT);
         f.addAction(Intent.ACTION_TIME_CHANGED);
         f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
         registerReceiver(receiver, f);
@@ -188,10 +205,13 @@ public class WatchService extends Service {
                 String pkg = e.getPackageName();
                 if (plan == null) plan = agent.currentPlan();
                 if (!pkg.equals(getPackageName())) goal.onForeground(pkg);   // счётчик активности цели (ADR-019)
+                boolean blocked = plan.blockDevice != null || plan.suspend.containsKey(pkg);
+                // ADR-023: порядок — блок устройства, приостановка, лимит группы, пауза, цель дня. Забрал лимит — прочие окна не показываем.
+                if (!pkg.equals(getPackageName()) && checkLimit(pkg, blocked)) continue;
                 EnforcementPlan.Gate g = agent.gate.onForeground(pkg, ts, plan.gates);
                 if (g != null) {
                     showGate(pkg, g);   // меры по риску главнее окна цели; цель проверится при следующем запуске, когда экран меры пройден
-                } else if (plan.blockDevice == null && !plan.suspend.containsKey(pkg)) {
+                } else if (!blocked) {
                     checkGoal(pkg, false);
                 }
             } else if (e.getEventType() == UsageEvents.Event.ACTIVITY_PAUSED) {
@@ -203,12 +223,25 @@ public class WatchService extends Service {
         cursor = Math.max(maxTs + 1, now - 3000);   // небольшое перекрытие: запоздавшие события; повторы безвредны (шлюз идемпотентен)
     }
 
+    private boolean checkLimit(String pkg, boolean blocked) {
+        try {
+            return limit.onForeground(pkg, blocked);
+        } catch (RuntimeException e) {
+            AgentLog.e("group limit check", e);
+            return false;
+        }
+    }
+
     /** Окно цели дня (ADR-019) для приложения, вышедшего на передний план. force — повторная проверка после конца разблокировки. */
     private void checkGoal(String pkg, boolean force) {
         try {
             if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) return;
             if (!force && pkg.equals(goalFg)) return;
             if (GoalActivity.showing) return;   // окно уже открыто: не пересобирать пазл
+            if (pkg.equals(limit.protectionTarget())) {   // ADR-023: сюда увёл лимит; до замка цели, иначе взаимная блокировка
+                goalFg = pkg;
+                return;
+            }
             GoalGate.Decision d = goal.evaluate(pkg);
             goalFg = pkg;
             if (d.gated()) showGoal(pkg);
@@ -268,6 +301,7 @@ public class WatchService extends Service {
     @Override
     public void onDestroy() {
         if (self == this) self = null;
+        if (limit != null) limit.detach();
         try {
             unregisterReceiver(receiver);
         } catch (RuntimeException ignored) { /* не был зарегистрирован */ }

@@ -18,7 +18,7 @@ from datetime import UTC, date as Date, datetime, time, timedelta
 from statistics import median
 from zoneinfo import ZoneInfo
 
-from . import clock, silence, slowdown
+from . import clock, group_limit, silence, slowdown
 from .day import BadDate
 from .system_apps import is_system
 
@@ -32,6 +32,7 @@ PAUSE_SLACK = 3                            # секунд: сеанс агент
 FLASH_SECONDS = 3                          # приложение мелькнуло, и его накрыл экран паузы: это не отдельный запуск
 SHAPING_TOLERANCE = 1.15                   # среднее за час выше предела на 15% — замедление точно не держалось
 BASELINE_DAYS = 7
+LIMIT_SLACK_MIN = 2                        # ADR-023: успех — не больше лимита плюс 2 минуты
 MIN_DAYS = 3                               # меньше стольких суток до мер или с мерами — «рано судить»
 CHAIN_GAP = timedelta(hours=24)            # перерыв между мерами не больше суток — одна цепочка
 NEW_APP_SECONDS = 300
@@ -295,6 +296,22 @@ def _device_slowdown_item(con: sqlite3.Connection, device_id: str, group: list[d
             "outside_peak": _peak(outside)}
 
 
+# --- общий лимит на развлечения (ADR-023) -----------------------------------------------------------------------------
+def _group_limit_item(con: sqlite3.Connection, device_id: str, group: list[dict], d: Date) -> dict:
+    """Сутки семьи d-1 (большая часть периода 09:00–09:00): потраченное против лимита и подмены. Нет данных — unknown."""
+    p = group_limit.progress(con, device_id, [m["row"]["id"] for m in group], group[-1]["params"]["minutes"],
+                             (d - timedelta(days=1)).isoformat())
+    if p["used_minutes"] is None:
+        verdict = "unknown"
+    elif p["used_minutes"] > p["limit_minutes"] + LIMIT_SLACK_MIN:
+        verdict = "exceeded"
+    elif not p["exhausted"]:
+        verdict = "not_tested"
+    else:
+        verdict = "confirmed" if p["redirects"] else "consistent"
+    return {"verdict": verdict, **{k: p[k] for k in ("day", "used_minutes", "limit_minutes", "exhausted", "redirects", "last_outcome")}}
+
+
 # --- отчёт ------------------------------------------------------------------------------------------------------------
 def report(con: sqlite3.Connection, family_id: str, device_id: str, date: str | Date | None = None) -> dict:
     now = clock.now()
@@ -358,6 +375,8 @@ def report(con: sqlite3.Connection, family_id: str, device_id: str, date: str | 
             item |= _pause_item(group, sessions, ps, pe, known)
         elif kind == "device_slowdown":
             item |= _device_slowdown_item(con, device_id, group, tz, ps, pe)
+        elif kind == "group_limit":
+            item |= _group_limit_item(con, device_id, group, d)
         elif kind == "app_slowdown":
             force = _union(_clip([(m["start"], m["end"]) for m in group], ps, pe))
             launches = sum(1 for s in sessions if s["pkg"] == target and any(a <= s["start"] < b for a, b in force))
