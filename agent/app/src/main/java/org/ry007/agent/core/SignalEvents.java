@@ -1,5 +1,6 @@
 package org.ry007.agent.core;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -317,6 +318,42 @@ public final class SignalEvents {
     public static JSONObject goalCompleted(long atMs, String goalId, String day) {
         try {
             return base("goal_completed", atMs).put("goal_id", cut(goalId, 64)).put("day", cut(day, 10)).put("at_server", Iso.format(atMs));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    // --- общий лимит группы (ADR-023) ------------------------------------------------------------------------------------
+
+    /**
+     * group_limit_progress: при каждой синхронизации, пока мера есть. {@code usedSeconds} < 0 — неизвестно (нет доступа к статистике),
+     * уходит null и {@code no_usage_access}. apps — не больше 10, по убыванию; названия пакетов — данные с телефона.
+     */
+    public static JSONObject groupLimitProgress(long atMs, String measureId, String day, long limitSeconds, long usedSeconds,
+                                                int redirects, java.util.Map<String, Long> appSeconds) {
+        try {
+            boolean known = usedSeconds >= 0;
+            JSONArray apps = new JSONArray();
+            if (known && appSeconds != null) {
+                java.util.List<java.util.Map.Entry<String, Long>> l = new java.util.ArrayList<>(appSeconds.entrySet());
+                l.sort((a, b) -> a.getValue().equals(b.getValue()) ? a.getKey().compareTo(b.getKey()) : Long.compare(b.getValue(), a.getValue()));
+                for (java.util.Map.Entry<String, Long> e : l) {
+                    if (apps.length() >= 10) break;
+                    if (e.getValue() > 0) apps.put(new JSONObject().put("untrusted_package", cut(e.getKey(), 255))
+                            .put("seconds", Math.min(86400, e.getValue())));
+                }
+            }
+            return base("group_limit_progress", atMs).put("measure_id", cut(measureId, 64)).put("day", cut(day, 10))
+                    .put("limit_s", Math.max(0, Math.min(86400, limitSeconds)))
+                    .put("used_s", known ? (Object) Long.valueOf(Math.min(86400, usedSeconds)) : JSONObject.NULL)
+                    .put("access", known ? "ok" : "no_usage_access").put("redirects", Math.max(0, Math.min(100000, redirects)))
+                    .put("apps", apps);
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** group_limit_redirect: outcome — opened | store | home | failed. */
+    public static JSONObject groupLimitRedirect(long atMs, String measureId, String day, long usedSeconds, String pkg, String outcome) {
+        try {
+            return base("group_limit_redirect", atMs).put("measure_id", cut(measureId, 64)).put("day", cut(day, 10))
+                    .put("used_s", Math.max(0, Math.min(86400, usedSeconds))).put("untrusted_package", cut(pkg, 255)).put("outcome", outcome);
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 }

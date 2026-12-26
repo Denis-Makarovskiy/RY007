@@ -15,6 +15,7 @@ import org.ry007.agent.T;
 import org.ry007.agent.core.Measure;
 import org.ry007.agent.core.SetupChecklist;
 import org.ry007.agent.dpc.OwnerBaseline;
+import org.ry007.agent.limit.GroupLimitRuntime;
 import org.ry007.agent.pairing.Credentials;
 import org.ry007.agent.pairing.Enroller;
 import org.ry007.agent.sched.Boot;
@@ -145,7 +146,16 @@ public class MainActivity extends Activity {
         col.addView(UiKit.spacer(this, 8));
         col.addView(UiKit.text(this, T.MEASURES_TITLE, 20, true));
         List<Measure> ms = agent.activeMeasures();
-        if (ms.isEmpty()) col.addView(UiKit.text(this, T.NO_MEASURES, 16, false));
+        final GroupLimitRuntime.Status limit = GroupLimitRuntime.get(this).status();   // ADR-023; null и при выключенном показе причин
+        if (ms.isEmpty() && limit == null) col.addView(UiKit.text(this, T.NO_MEASURES, 16, false));
+        if (limit != null) {
+            col.addView(UiKit.text(this, T.limitLine(limit.usedMinutes, limit.limitMinutes), 17, true));
+            col.addView(UiKit.text(this, (limit.reason != null ? T.reason(limit.reason) + ". " : "") + T.until(UiKit.when(limit.expiresAtMs)), 15, false));
+            col.addView(UiKit.button(this, T.APPEAL, v -> {
+                boolean sent = Appeals.send(agent, limit.measureId, "");
+                Toast.makeText(this, sent ? T.APPEAL_SENT : T.APPEAL_WAIT, Toast.LENGTH_LONG).show();
+            }));
+        }
         for (final Measure m : ms) {
             col.addView(UiKit.text(this, kindName(m) + (m.target.isEmpty() ? "" : ": " + m.target) + vpnNote(m), 17, true));
             col.addView(UiKit.text(this, (m.reason != null ? T.reason(m.reason) + ". " : "") + T.until(UiKit.when(m.expiresAtMs)), 15, false));
