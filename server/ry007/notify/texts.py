@@ -191,6 +191,7 @@ MEASURE_RU = {
     "block_app": "блок приложения",
     "block_site": "блок сайта",
     "block_device": "блок телефона",
+    "group_limit": "общий лимит на развлечения",
 }
 MEASURE_STATUS_RU = {"active": "действует", "expired": "срок истёк", "revoked": "снята"}
 
@@ -240,6 +241,11 @@ def params_text(kind: str, params: dict) -> str:
             return f"медленная сеть: {params.get('kbps')} кбит/с"
         if mode == "latency":
             return f"задержка запросов: {params.get('delay_ms')} мс"
+    if kind == "group_limit":
+        then = "Duolingo" if params.get("redirect_package") == "com.duolingo" else params.get("redirect_package")
+        cats = [{"game": "игры", "video": "видео"}[c] for c in params.get("auto_categories", [])]
+        return (f"{params.get('minutes', '?')} мин в сутки на всю группу, потом открывается {then or '?'}; "
+                f"приложений в списке: {len(params.get('packages', []))}" + (f", плюс все {' и '.join(cats)}" if cats else ""))
     if kind == "device_slowdown":
         txt = f"весь интернет: {params.get('kbps')} кбит/с"
         w = params.get("daily_window")
@@ -373,6 +379,14 @@ def _pause_line(m: dict) -> str:
     return head + f"не подтверждена ({_runs(m['launches'])}, паузы в данных нет{back})."
 
 
+def _limit_line(m: dict) -> str:
+    head = f"Общий лимит развлечений за {m['day'][8:10]}.{m['day'][5:7]}: "
+    subs = "" if m["redirects"] is None else f", подмен {m['redirects']}"
+    if m["used_minutes"] is None:
+        return head + f"сколько потрачено из {m['limit_minutes']} мин, неизвестно{subs}."
+    return head + f"потрачено {m['used_minutes']} из {m['limit_minutes']} мин{subs}."
+
+
 def _measure_lines(items: list[dict]) -> list[str]:
     lines: list[str] = []
     idle: list[str] = []      # не запускались
@@ -380,6 +394,9 @@ def _measure_lines(items: list[dict]) -> list[str]:
     other: list[str] = []     # проверить нечем
     for m in items:
         if m["kind"] == "device_slowdown":
+            continue
+        if m["kind"] == "group_limit":
+            lines.append(_limit_line(m))
             continue
         if m["kind"] not in ("pause_before_launch", "app_slowdown"):
             tgt = "" if m["target_kind"] == "device" else f" {_app_name(m)}"

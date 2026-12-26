@@ -1,7 +1,7 @@
 import { h, uuid, fmtDateTime, fmtAge } from '../util.js';
 import { openExternal } from '../telegram.js';
 import { api } from '../api.js';
-import { kindTitle, paramsText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText, redFlagsText, RED_FLAGS_NOTIF_HELP, redFlagsNeedsNotifHelp, CONTACT_TOPICS, locationText, osmUrl, silenceReasonText, commsStatusText, CHARGING_SOURCES, HEADPHONES } from '../labels.js';
+import { kindTitle, paramsText, progressText, TOPICS, SEVERITY, reasonText, errText, SETUP_ITEMS, vpnText, ownerText, codeStatusText, frpStatusText, redFlagsText, RED_FLAGS_NOTIF_HELP, redFlagsNeedsNotifHelp, CONTACT_TOPICS, locationText, osmUrl, silenceReasonText, commsStatusText, CHARGING_SOURCES, HEADPHONES } from '../labels.js';
 import { statusBadge } from './home.js';
 import { track } from '../events.js';
 
@@ -50,6 +50,7 @@ function measureCard(m, ctx, reload, principleTexts) {
   box.append(
     h('div', { class: 'row' }, h('strong', { class: 'grow' }, kindTitle(m.kind)), h('span', { class: 'chip' }, m.created_by === 'ai' ? 'Поставил ИИ' : 'Поставил родитель')),
     detail && h('div', { class: 'detail' }, detail),
+    m.progress && h('div', { class: 'small', 'data-progress-of': m.id }, progressText(m.progress)),
     h('div', {}, h('span', { class: 'muted' }, 'Причина: '), m.reason),
     m.principle_id && h('div', { class: 'small', 'data-principle-of': m.id }, `Принцип: ${principleTexts && principleTexts.get(m.principle_id) || 'текст недоступен'}`),
     h('div', { class: 'small' }, `До ${fmtDateTime(m.expires_at, ctx.me.family.timezone)}`),

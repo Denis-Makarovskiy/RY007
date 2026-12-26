@@ -104,6 +104,16 @@ public final class SessionsFromEvents {
         return open;
     }
 
+    /** Начало открытого сеанса (имеет смысл, только когда {@link #openPackage} не null). */
+    long openSince() {
+        return since;
+    }
+
+    /** Когда открытое приложение ушло с переднего плана (сеанс ещё держим); 0 — оно на переднем плане. */
+    long openPausedAt() {
+        return pausedAt;
+    }
+
     public void add(int type, String pkg, long ts) {
         if (ts <= 0 || ts < lastTs) return;   // старое событие (повторное чтение окна)
         long prevTs = lastTs;

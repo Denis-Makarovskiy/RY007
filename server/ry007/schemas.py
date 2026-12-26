@@ -27,7 +27,7 @@ class MeasureIn(Strict):
     device_id: Text(64, 1)
     target_kind: Literal["app", "site", "device"]
     target: Text(255) = ""
-    kind: Literal["warn", "pause_before_launch", "app_slowdown", "device_slowdown", "block_app", "block_site", "block_device"]
+    kind: Literal["warn", "pause_before_launch", "app_slowdown", "device_slowdown", "block_app", "block_site", "block_device", "group_limit"]
     params: dict[str, Any] = Field(default_factory=dict)
     reason: Text(500, 1)
     principle_ref: Text(200) | None = None
@@ -447,6 +447,41 @@ class GoalCompletedEvent(_GoalEvent):
 GoalEvents = (GoalProgressEvent, GoalUnlockEvent, GoalGateEvent, GoalClaimEvent, GoalCompletedEvent)
 
 
+# --- ADR-023: общий лимит на развлечения. Пакеты — данные телефона.
+class _GroupLimitEvent(_Event):
+    measure_id: Annotated[str, StringConstraints(pattern=_GOAL_ID)]
+    day: Annotated[str, StringConstraints(pattern=_DAY)]
+
+    @field_validator("measure_id")
+    @classmethod
+    def _lower_measure(cls, v: str) -> str:
+        return v.lower()
+
+
+class GroupLimitApp(Strict):
+    untrusted_package: Text(255, 1)
+    seconds: StrictInt = Field(ge=0, le=86400)
+
+
+class GroupLimitProgressEvent(_GroupLimitEvent):
+    type: Literal["group_limit_progress"]
+    limit_s: StrictInt = Field(ge=0, le=86400)
+    used_s: StrictInt | None = Field(default=None, ge=0, le=86400)   # None — неизвестно
+    access: Literal["ok", "no_usage_access"]
+    redirects: StrictInt = Field(ge=0, le=100000)
+    apps: list[GroupLimitApp] = Field(default_factory=list, max_length=10)
+
+
+class GroupLimitRedirectEvent(_GroupLimitEvent):
+    type: Literal["group_limit_redirect"]
+    used_s: StrictInt = Field(ge=0, le=86400)
+    untrusted_package: Text(255, 1)
+    outcome: Literal["opened", "store", "home", "failed"]
+
+
+GroupLimitEvents = (GroupLimitProgressEvent, GroupLimitRedirectEvent)
+
+
 AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed", "policy_fetch_failed",
                      "safe_mode_entered", "safe_mode_exited", "signals_sent", "signals_send_failed",
                      "enforcement_degraded", "measure_deferred", "setup_incomplete",
@@ -480,7 +515,9 @@ AGENT_EVENT_NAMES = ("policy_applied", "policy_rejected", "policy_apply_failed",
                      # запасной путь звонков по состоянию телефона (причина: phone_state_listening | register_failed)
                      "comms_permission", "comms_query_failed", "comms_fallback",
                      # ADR-019: окно цели не открылось (причина-код); успехи цели идут событиями goal_*
-                     "goal_gate_failed")
+                     "goal_gate_failed",
+                     # ADR-023: установка Duolingo из Google Play (причина: clicked | installed | no_button | ambiguous | timeout)
+                     "group_limit_install")
 
 
 class AgentEvent(_Event):
@@ -494,7 +531,8 @@ class AgentEvent(_Event):
 SignalEvent = Annotated[
     Union[AppUsageEvent, AppInstalledEvent, LocationEvent, DeviceStateEvent, TamperEvent, RedFlagEvent, AppealEvent,
           AgentEvent, AppSessionEvent, ScreenEvent, LifecycleEvent, NetUsageEvent, CallEvent, SmsEvent, MsgCountEvent,
-          GoalProgressEvent, GoalUnlockEvent, GoalGateEvent, GoalClaimEvent, GoalCompletedEvent],
+          GoalProgressEvent, GoalUnlockEvent, GoalGateEvent, GoalClaimEvent, GoalCompletedEvent,
+          GroupLimitProgressEvent, GroupLimitRedirectEvent],
     Field(discriminator="type"),
 ]
 

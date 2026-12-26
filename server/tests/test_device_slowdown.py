@@ -347,7 +347,7 @@ def test_migration_0018_keeps_measures_and_foreign_keys(tmp_path):
     with pytest.raises(sqlite3.IntegrityError):   # до миграции новый вид меры не проходит
         con.execute("INSERT INTO measure(id, family_id, device_id, target_kind, target, kind, params_json, reason, created_by, created_at, "
                     "expires_at, status) VALUES('x','f','d','device','','device_slowdown','{}','р','parent',?,?,'active')", (now, now))
-    assert migrations.run(con) == [18]
+    assert migrations.run(con) == [18, 19]
     assert con.execute("SELECT id, kind, advice_id, principle_id FROM measure").fetchall()[0]["advice_id"] == "a"
     assert con.execute("PRAGMA foreign_key_check").fetchall() == []
     assert con.execute("SELECT measure_id FROM advice").fetchone()[0] == "m1"

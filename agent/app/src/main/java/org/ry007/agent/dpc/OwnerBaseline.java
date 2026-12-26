@@ -13,6 +13,7 @@ import org.ry007.agent.core.CollectPolicy;
 import org.ry007.agent.core.GrantDecision;
 import org.ry007.agent.core.LocationPolicy;
 import org.ry007.agent.core.VpnApp;
+import org.ry007.agent.limit.GroupLimitRuntime;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -60,6 +61,7 @@ public final class OwnerBaseline {
             missing.add("uninstall_not_blocked");
         }
         protectVpnApp(c, dpm, admin, missing);
+        protectRedirectApp(agent, dpm, admin, missing);
         List<String> restrictions = new ArrayList<>();
         restrictions.add(UserManager.DISALLOW_FACTORY_RESET);
         restrictions.add(UserManager.DISALLOW_SAFE_BOOT);
@@ -78,7 +80,7 @@ public final class OwnerBaseline {
             if (Build.VERSION.SDK_INT >= 30) {
                 dpm.setAutoTimeEnabled(admin, true);   // время сети включено и закреплено запретом смены
                 // нельзя остановить или стереть данные: агент и (если установлено) приложение VPN. Метод ЗАМЕНЯЕТ весь список.
-                dpm.setUserControlDisabledPackages(admin, protectedPackages(c));
+                dpm.setUserControlDisabledPackages(admin, protectedPackages(agent));
             }
         } catch (RuntimeException e) {
             AgentLog.e("auto time / user control", e);
@@ -119,9 +121,53 @@ public final class OwnerBaseline {
         if (on != has) setRestriction(dpm, admin, um, UserManager.DISALLOW_CONFIG_LOCATION, on, missing);
     }
 
+    private static final String K_REDIRECT_BLOCKED = "gl_uninstall_blocked";
+
+    /**
+     * ADR-023: пока действует общий лимит, открываемое взамен приложение нельзя удалить, остановить и очистить. Вызывается сразу при
+     * смене меры (агент лимита) и при синхронизации. Снимаем только то, что ставили сами.
+     */
+    public static void applyGroupLimit(Agent agent) {
+        Context c = agent.context;
+        DevicePolicyManager dpm = (DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        if (dpm == null || !dpm.isDeviceOwnerApp(c.getPackageName())) return;
+        ComponentName admin = admin(c);
+        List<String> missing = new ArrayList<>();
+        protectRedirectApp(agent, dpm, admin, missing);
+        try {
+            if (Build.VERSION.SDK_INT >= 30) dpm.setUserControlDisabledPackages(admin, protectedPackages(agent));
+        } catch (RuntimeException e) {
+            AgentLog.e("user control redirect", e);
+            missing.add("user_control_missing");
+        }
+        if (!missing.isEmpty()) agent.eventThrottled("enforcement_degraded", missing.get(0), 3_600_000);
+    }
+
+    private static void protectRedirectApp(Agent agent, DevicePolicyManager dpm, ComponentName admin, List<String> missing) {
+        String want = GroupLimitRuntime.get(agent.context).protectionTarget();
+        String was = agent.state.get(K_REDIRECT_BLOCKED);
+        try {
+            if (was != null && !was.isEmpty() && !was.equals(want)) {
+                dpm.setUninstallBlocked(admin, was, false);
+                agent.state.remove(K_REDIRECT_BLOCKED);
+            }
+            if (want != null && !dpm.isUninstallBlocked(admin, want)) {
+                agent.state.put(K_REDIRECT_BLOCKED, want);   // сначала запомнить: иначе после сбоя запрет останется навсегда
+                dpm.setUninstallBlocked(admin, want, true);
+                if (!dpm.isUninstallBlocked(admin, want)) missing.add("redirect_uninstall_not_blocked");
+            }
+        } catch (RuntimeException e) {
+            AgentLog.e("setUninstallBlocked redirect", e);
+            missing.add("redirect_uninstall_not_blocked");
+        }
+    }
+
     /** Пакеты, которые подросток не может остановить и у которых не может стереть данные. Приложение VPN — только когда оно есть. */
-    static List<String> protectedPackages(Context c) {
+    static List<String> protectedPackages(Agent agent) {
+        Context c = agent.context;
         List<String> r = new ArrayList<>();
+        String redirect = GroupLimitRuntime.get(c).protectionTarget();
+        if (redirect != null) r.add(redirect);
         r.add(c.getPackageName());
         if (isInstalled(c, VpnApp.PACKAGE)) r.add(VpnApp.PACKAGE);
         return r;

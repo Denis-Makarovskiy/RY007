@@ -7,7 +7,7 @@ package org.ry007.agent;
 public final class T {
     private T() {}
 
-    public static final int TERMS_VERSION = 2;   // 2: цель дня и проверка активности (ADR-019)
+    public static final int TERMS_VERSION = 3;   // 2: цель дня и проверка активности (ADR-019); 3: общий лимит на развлечения (ADR-023)
 
     public static final String APP_NAME = "RY007";
     public static final String TERMS_TITLE = "Условия пользования телефоном";
@@ -37,6 +37,9 @@ public final class T {
             + "выполнена, при запуске других приложений появляется окно с напоминанием, а после первого раза нужно собрать пазл. "
             + "Когда идёт цель дня, телефон проверяет, что ты действительно занимаешься: смотрит на нажатия и изменения экрана в "
             + "приложении цели. Снимки экрана не сохраняются и никуда не отправляются, родитель видит только минуты.\n\n"
+            + "Лимит на развлечения. Родитель может задать общее время в день на игры, видео, соцсети и мессенджеры. Когда оно "
+            + "кончается, вместо такого приложения открывается учебное (по умолчанию Duolingo), и удалить его, пока действует лимит, "
+            + "нельзя. Если его нет на телефоне, агент откроет Google Play и сам нажмёт «Установить».\n\n"
             + "Агент нельзя удалить или отключить: он управляет устройством. Экстренный вызов работает всегда.";
     public static final String AGREE = "Согласен";
     public static final String DISAGREE = "Не согласен";
@@ -72,6 +75,17 @@ public final class T {
     public static String codeWait(long seconds) {
         return seconds >= 60 ? "Слишком много неверных вводов. Подождите " + ((seconds + 59) / 60) + " мин."
                 : "Слишком много неверных вводов. Подождите " + seconds + " с.";
+    }
+
+    // Общий лимит на развлечения (ADR-023); показываются только при включённом показе причин
+    public static String limitRedirect(String reason) {
+        return "Время на развлечения на сегодня вышло." + (reason != null ? " " + reason(reason) : "");
+    }
+    public static String limitWarning(String reason) {
+        return "Осталась минута развлечений на сегодня." + (reason != null ? " " + reason(reason) : "");
+    }
+    public static String limitLine(int usedMinutes, int limitMinutes) {
+        return "Развлечения: " + (usedMinutes < 0 ? "неизвестно" : String.valueOf(usedMinutes)) + " из " + limitMinutes + " мин";
     }
 
     public static final String BLOCKED_TITLE = "Телефон заблокирован родителем";

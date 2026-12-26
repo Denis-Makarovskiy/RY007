@@ -87,6 +87,23 @@ public final class PolicyEnvelope {
                    List<String> serverUrls, String nextKeyId, String nextPublicKey, List<String> frpAccounts,
                    boolean accessCodePresent, AccessCode accessCode, RedFlagsPolicy redFlags, int locationIntervalMin,
                    CollectPolicy collect, DayGoal dayGoal, boolean dayGoalInvalid) {
+        this(deviceId, version, serverTimeMs, showReasons, measures, skipped, serverUrls, nextKeyId, nextPublicKey, frpAccounts,
+                accessCodePresent, accessCode, redFlags, locationIntervalMin, collect, dayGoal, dayGoalInvalid, null, false);
+    }
+
+    /**
+     * Раздел {@code device.group_limit} (ADR-023) как пришёл (JSON), только годный; null — раздела нет или он негоден (тогда
+     * {@link #groupLimitInvalid} true). Раздел не влияет на version, поэтому агент хранит его отдельно от «последней рабочей» политики.
+     */
+    public final String groupLimitJson;
+    public final boolean groupLimitInvalid;
+
+    PolicyEnvelope(String deviceId, String version, long serverTimeMs, boolean showReasons, List<Measure> measures, int skipped,
+                   List<String> serverUrls, String nextKeyId, String nextPublicKey, List<String> frpAccounts,
+                   boolean accessCodePresent, AccessCode accessCode, RedFlagsPolicy redFlags, int locationIntervalMin,
+                   CollectPolicy collect, DayGoal dayGoal, boolean dayGoalInvalid, String groupLimitJson, boolean groupLimitInvalid) {
+        this.groupLimitJson = groupLimitJson;
+        this.groupLimitInvalid = groupLimitInvalid;
         this.dayGoal = dayGoal;
         this.dayGoalInvalid = dayGoalInvalid;
         this.collect = collect == null ? CollectPolicy.OFF : collect;
@@ -179,10 +196,17 @@ public final class PolicyEnvelope {
             dayGoal = DayGoal.parse(device.optJSONObject("day_goal"));
             dayGoalInvalid = dayGoal == null;
         }
+        String groupLimit = null;
+        boolean groupLimitInvalid = false;
+        if (device != null && device.has("group_limit") && !device.isNull("group_limit")) {
+            JSONObject gl = device.optJSONObject("group_limit");
+            if (GroupLimit.parse(gl) != null) groupLimit = gl.toString();
+            else groupLimitInvalid = true;
+        }
         return new PolicyEnvelope(o.getString("device_id"), o.getString("version"), server, show, list, skipped, urls, nextId, nextPub,
                 frpAccounts(device), acPresent, ac, RedFlagsPolicy.parse(device == null ? null : device.optJSONObject("red_flags")),
                 LocationPolicy.parse(device == null ? null : device.optJSONObject("location")), CollectPolicy.parse(device),
-                dayGoal, dayGoalInvalid);
+                dayGoal, dayGoalInvalid, groupLimit, groupLimitInvalid);
     }
 
     /** {@code device.frp_accounts}: не больше 5 числовых ID (5-30 цифр). Любой негодный элемент или лишний размер — весь список пуст («нет» лучше негодного). */
