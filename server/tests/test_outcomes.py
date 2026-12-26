@@ -192,6 +192,7 @@ def test_dst_night(env, device):
 # --- что изменилось ---------------------------------------------------------------------------------------------------
 def test_baseline_median_enough_and_new_apps(env, device):
     did = device["device_id"]
+    session(env, did, GAME, at(1, 20), 60)                # сбор начался посреди этих суток: они неполные, в «до» не входят
     for day, minutes in ((2, 60), (3, 120), (4, 90)):
         session(env, did, GAME, at(day, 15), minutes * 60)
         session(env, did, GAME, at(day, 23, 30), 600)
